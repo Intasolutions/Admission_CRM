@@ -1,0 +1,1752 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { 
+  ArrowLeft, Mail, Phone, Building, Calendar, 
+  Clock, Plus, MessageSquare, PhoneCall, MailCheck, 
+  CheckCircle2, AlertCircle, MoreVertical, Database, 
+  FileText, Trash2, Edit3, Edit, User, UserCheck, Search, Filter, MessageCircle,
+  TrendingUp, Paperclip, Download, X, Sparkles, Receipt, Send, Share2,
+  MapPin, GraduationCap
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import toast from 'react-hot-toast';
+import api from '../api/client';
+import QuotationModal from '../components/QuotationModal';
+import LeadModal from '../components/LeadModal';
+
+const LeadDetails = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [lead, setLead] = useState(null);
+  const [activities, setActivities] = useState([]);
+  const [reminders, setReminders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [note, setNote] = useState('');
+  const [activityType, setActivityType] = useState('call');
+  const [showOptions, setShowOptions] = useState(false);
+  const [stages, setStages] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [updatingStage, setUpdatingStage] = useState(false);
+  const [dealValue, setDealValue] = useState('');
+  const [isEditingDealValue, setIsEditingDealValue] = useState(false);
+  const [assignedTo, setAssignedTo] = useState('');
+  const [isEditingAssignedTo, setIsEditingAssignedTo] = useState(false);
+  const [documents, setDocuments] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [quotations, setQuotations] = useState([]);
+  const [selectedQuotation, setSelectedQuotation] = useState(null);
+  const [activeTab, setActiveTab] = useState('activity'); // 'activity' or 'audit'
+  const [uploading, setUploading] = useState(false);
+  const [showQuotationModal, setShowQuotationModal] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isDataModalOpen, setIsDataModalOpen] = useState(false);
+  const [age, setAge] = useState('');
+  const [place, setPlace] = useState('');
+  const [qualification, setQualification] = useState('');
+  
+  // Reminder State
+  const [showReminderModal, setShowReminderModal] = useState(false);
+  const [editingReminderId, setEditingReminderId] = useState(null);
+  const [reminderNote, setReminderNote] = useState('');
+  const [reminderDate, setReminderDate] = useState('');
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+
+  const timelineItems = useMemo(() => {
+    const items = [];
+    
+    // Add activities
+    activities.forEach(act => {
+      items.push({
+        id: `activity-${act.id}`,
+        type: 'activity',
+        timestamp: act.timestamp,
+        activity_type: act.activity_type,
+        note: act.note,
+        raw: act
+      });
+    });
+    
+    // Add documents
+    documents.forEach(doc => {
+      const isRecording = (doc.file_name || '').startsWith('[Recording]');
+      items.push({
+        id: `doc-${doc.id}`,
+        type: 'document',
+        timestamp: doc.uploaded_at,
+        activity_type: isRecording ? 'call' : 'document',
+        note: isRecording 
+          ? `Uploaded call recording: ${doc.file_name.replace('[Recording]', '').trim()}`
+          : `Uploaded document: ${doc.file_name}`,
+        file_url: doc.file,
+        file_name: doc.file_name,
+        file_size: doc.file_size,
+        is_recording: isRecording,
+        raw: doc
+      });
+    });
+    
+    // Sort descending by timestamp
+    return items.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  }, [activities, documents]);
+
+  const callTimelineItems = useMemo(() => {
+    const items = [];
+    
+    // Add VoIP calls
+    if (lead?.call_records) {
+      lead.call_records.forEach(call => {
+        items.push({
+          id: `call-${call.id}`,
+          type: 'voip',
+          timestamp: call.timestamp,
+          duration: call.duration,
+          recording_url: call.recording_url,
+          summary: call.summary,
+          raw: call
+        });
+      });
+    }
+    
+    // Add uploaded call recordings
+    documents.filter(doc => (doc.file_name || '').startsWith('[Recording]')).forEach(doc => {
+      items.push({
+        id: `doc-call-${doc.id}`,
+        type: 'uploaded_call',
+        timestamp: doc.uploaded_at,
+        file_name: doc.file_name.replace('[Recording]', '').trim(),
+        file_url: doc.file,
+        file_size: doc.file_size,
+        raw: doc
+      });
+    });
+    
+    // Sort descending by timestamp
+    return items.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  }, [lead?.call_records, documents]);
+
+  useEffect(() => {
+    fetchData();
+    const handleResize = () => setIsMobile(window.innerWidth < 1024);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [id]);
+
+  const fetchData = async () => {
+    try {
+      const [leadRes, actRes, remRes, stageRes, auditRes, docRes, quoteRes, usersRes] = await Promise.all([
+        api.get(`leads/${id}/`),
+        api.get(`activities/?lead=${id}`),
+        api.get(`reminders/?lead=${id}`),
+        api.get('stages/'),
+        api.get(`leads/${id}/audit_logs/`),
+        api.get(`documents/?lead=${id}`),
+        api.get(`quotations/?lead=${id}`),
+        api.get(`users/`)
+      ]);
+      setLead(leadRes.data);
+      setAuditLogs(auditRes.data);
+      setActivities(actRes.data.filter(a => a.lead == id));
+      setReminders(remRes.data.filter(r => r.lead == id));
+      setStages(stageRes.data);
+      setDocuments(docRes.data);
+      setQuotations(quoteRes.data);
+      setUsers(usersRes.data);
+      setDealValue(leadRes.data.deal_value || '0.00');
+      setAssignedTo(leadRes.data.assigned_to || '');
+      setAge(leadRes.data.age || '');
+      setPlace(leadRes.data.place || '');
+      setQualification(leadRes.data.qualification || '');
+    } catch (err) {
+      console.error(err);
+      if (err.response && err.response.status === 404) {
+        import('react-hot-toast').then(m => m.toast.error("This lead is no longer accessible or has been hidden."));
+        navigate('/leads');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const hasUploadOrRecordingForCurrentStage = () => {
+    if (!lead) return false;
+    if (user && ['admin', 'manager'].includes(user.role)) return true;
+
+    // Find the last "Stage Changed" entry in audit logs
+    const lastStageChange = auditLogs?.find(a => a.action === 'Stage Changed');
+    const cutoff = lastStageChange ? new Date(lastStageChange.timestamp).getTime() : new Date(lead.created_at).getTime();
+
+    const hasDoc = documents?.some(d => new Date(d.uploaded_at).getTime() >= cutoff);
+    const hasCall = lead.call_records?.some(c => new Date(c.timestamp).getTime() >= cutoff);
+
+    return hasDoc || hasCall;
+  };
+
+  const isLstAgent = (user?.username || '').toLowerCase().includes('lst') || user?.role === 'admin' || user?.role === 'manager';
+
+  const isLostOrNextIntake = (stageNameOrObj) => {
+    const raw = typeof stageNameOrObj === 'string' 
+      ? stageNameOrObj 
+      : (stageNameOrObj?.name || lead?.stage_name || '');
+    const clean = (raw || '').toLowerCase().replace(/\s+/g, ' ');
+    return clean.includes('lost') || clean.includes('intake');
+  };
+
+  const isStageUpdateDisabled = (targetStage) => {
+    if (!lead || !user || !targetStage) return false;
+    if (isLstAgent) return false; // LST agent and admins can re-open or transition lost leads
+    
+    // Find lead's current stage object
+    const currentStageObj = stages.find(s => s.id === lead.stage);
+    const currentName = (currentStageObj?.name || lead?.stage_name || '').toLowerCase();
+    const targetName = (targetStage?.name || '').toLowerCase();
+    
+    // Disallow moving to Next Intake if currently in Lost or Next Intake stage
+    if ((currentName.includes('lost') || currentName.includes('intake')) && targetName.includes('intake')) {
+      return true;
+    }
+
+    const isSalesOrAgent = ['sales', 'agent'].includes(user.role);
+    if (!isSalesOrAgent) return false; // Admins and managers can do anything
+    if (!currentStageObj) return false;
+
+    // Check if it's a special stage (Lost, Next Intake, Domestic)
+    const SPECIAL_STAGES = ['lost', 'intake', 'domestic'];
+    const isSpecial = SPECIAL_STAGES.some(s => targetName.includes(s));
+
+    if (isSpecial) return false; // Special stages are always selectable
+
+    // Only allow immediate next stage (current order + 1)
+    return targetStage.order !== currentStageObj.order + 1;
+  };
+
+  const handleUpdateLeadStage = async (stageId) => {
+    const targetStage = stages.find(s => s.id == stageId);
+    if (isStageUpdateDisabled(targetStage)) {
+      const currentName = (stages.find(s => s.id === lead.stage)?.name || lead?.stage_name || '').toLowerCase();
+      const targetName = (targetStage?.name || '').toLowerCase();
+      if (!isLstAgent && (currentName.includes('lost') || currentName.includes('intake')) && targetName.includes('intake')) {
+        toast.error("Leads in Lost or Next Intake stages cannot be moved to Next Intake.");
+        return;
+      }
+      toast.error("You can only move to the next sequential stage.");
+      return;
+    }
+
+    if (!hasUploadOrRecordingForCurrentStage()) {
+      toast.error(`Mandatory: You must upload a call record or document in the current stage before moving to '${targetStage?.name || 'next stage'}'.`);
+      return;
+    }
+
+    let payload = { stage: stageId };
+    
+    if (targetStage && (targetStage.name.toLowerCase().includes('lost') || targetStage.name.toLowerCase().includes('intake') || targetStage.name.toLowerCase().includes('domestic'))) {
+      const reason = window.prompt("Please enter the reason (mandatory):");
+      if (reason === null || reason.trim() === '') {
+        import('react-hot-toast').then(m => m.toast.error('A reason is required for this stage.'));
+        return; // Cancelled prompt or empty reason
+      }
+      payload.lost_reason = reason.trim();
+    }
+
+    setUpdatingStage(true);
+    try {
+      await api.patch(`leads/${id}/`, payload);
+      setShowOptions(false);
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      let errorMsg = 'Failed to update stage';
+      if (err.response && err.response.data) {
+        const data = err.response.data;
+        if (typeof data === 'string') {
+          errorMsg = data;
+        } else if (data.detail) {
+          errorMsg = data.detail;
+        } else if (data.non_field_errors && data.non_field_errors[0]) {
+          errorMsg = data.non_field_errors[0];
+        } else {
+          const firstKey = Object.keys(data)[0];
+          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
+            errorMsg = data[firstKey][0];
+          }
+        }
+      }
+      toast.error(errorMsg);
+    } finally {
+      setUpdatingStage(false);
+    }
+  };
+
+
+  const handleSaveLeadData = async (e) => {
+    if (e) e.preventDefault();
+    try {
+      await api.patch(`leads/${id}/`, {
+        age: age ? parseInt(age) : null,
+        place: place,
+        qualification: qualification
+      });
+      setIsDataModalOpen(false);
+      toast.success("Lead data updated successfully");
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to update lead data");
+    }
+  };
+
+
+  const handleUpdateDealValue = async () => {
+    try {
+      await api.patch(`leads/${id}/`, { deal_value: dealValue });
+      setIsEditingDealValue(false);
+      fetchData();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleUpdateAssignedTo = async () => {
+    try {
+      await api.patch(`leads/${id}/`, { assigned_to: assignedTo || null });
+      setIsEditingAssignedTo(false);
+      fetchData();
+      import('react-hot-toast').then(m => m.toast.success('Assignee updated!'));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const openWhatsApp = async () => {
+    const phone = lead.phone?.replace(/\D/g, '');
+    if (!phone) return;
+    
+    // Log Activity
+    try {
+      await api.post('activities/', {
+        lead: id,
+        activity_type: 'call',
+        note: `Sent a WhatsApp message to ${lead.name}.`
+      });
+      fetchData();
+    } catch (err) {
+      console.error(err);
+    }
+
+    const text = encodeURIComponent(`Hello ${lead.name}, this is ${user?.username} from CRM. I wanted to follow up with you regarding our recent discussion.`);
+    window.open(`https://wa.me/${phone}?text=${text}`, '_blank');
+  };
+
+  const handleVoIPCall = async () => {
+    const phone = lead.phone?.replace(/\D/g, '');
+    if (!phone) return;
+    
+    // Mock VoIP call notification
+    const callingToast = toast.loading(`Initiating VoIP call...`, { 
+      style: { background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)' } 
+    });
+    
+    // Log Activity
+    try {
+      await api.post('activities/', {
+        lead: id,
+        activity_type: 'call',
+        note: `Direct VoIP Call initiated to ${lead.name}.`
+      });
+      
+      setTimeout(() => {
+        toast.dismiss(callingToast);
+        toast.success(`Voice connection established with ${lead.name}`, { icon: '📞' });
+        fetchData();
+      }, 2000);
+      
+    } catch (err) {
+      console.error(err);
+      toast.error('Could not initiate VoIP call.');
+    }
+  };
+
+  const handleFileUpload = async (e, isRecording = false) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('lead', id);
+    let finalName = file.name;
+    if (isRecording) {
+      finalName = `[Recording] ${finalName}`;
+    }
+    formData.append('file_name', finalName);
+    formData.append('file_size', file.size);
+
+    const uploadToast = toast.loading(isRecording ? 'Uploading recording...' : 'Uploading document...');
+    setUploading(true);
+    try {
+      await api.post('documents/', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      toast.success(isRecording ? 'Recording uploaded successfully!' : 'Document uploaded successfully!', { id: uploadToast });
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      let errorMsg = 'Upload failed';
+      if (err.response && err.response.data) {
+        const data = err.response.data;
+        if (typeof data === 'string') {
+          errorMsg = data;
+        } else if (data.detail) {
+          errorMsg = data.detail;
+        } else {
+          errorMsg = JSON.stringify(data);
+        }
+      }
+      toast.error(`Error: ${errorMsg}`, { id: uploadToast });
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteDocument = async (docId) => {
+    if (window.confirm('Delete this document?')) {
+      try {
+        await api.delete(`documents/${docId}/`);
+        fetchData();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleDeleteQuotation = async (qId) => {
+    if (window.confirm("Are you sure you want to delete this quotation?")) {
+      try {
+        await api.delete(`quotations/${qId}/`);
+        fetchData();
+        toast.success("Quotation deleted");
+      } catch (err) {
+        console.error(err);
+        toast.error("Failed to delete quotation");
+      }
+    }
+  };
+
+  const handlePostActivity = async (e) => {
+    e.preventDefault();
+    if (!note) return;
+    try {
+      await api.post('activities/', {
+        lead: id,
+        activity_type: activityType,
+        note: note
+      });
+      setNote('');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteActivity = async (actId) => {
+    if (window.confirm('Are you sure you want to delete this activity from history?')) {
+      try {
+        await api.delete(`activities/${actId}/`);
+        fetchData();
+        toast.success('Activity deleted from history');
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to delete activity');
+      }
+    }
+  };
+
+  const handleDeleteAudit = async (auditId) => {
+    if (window.confirm('Are you sure you want to delete this audit entry?')) {
+      try {
+        await api.delete(`audit-logs/${auditId}/`);
+        fetchData();
+        toast.success('Audit entry deleted');
+      } catch (err) {
+        console.error(err);
+        toast.error('Failed to delete audit entry');
+      }
+    }
+  };
+
+  const handleOpenScheduleReminder = () => {
+    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
+      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost or Next Intake stages.");
+      return;
+    }
+    if (!isLstAgent && !hasUploadOrRecordingForCurrentStage()) {
+      toast.error("Mandatory: You must upload a document or call recording before scheduling a next date.");
+      return;
+    }
+    setShowReminderModal(true);
+  };
+
+  const handleScheduleReminder = async (e) => {
+    e.preventDefault();
+    if (!reminderNote || !reminderDate) return;
+
+    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
+      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost or Next Intake stages.");
+      return;
+    }
+
+    if (!isLstAgent && !hasUploadOrRecordingForCurrentStage()) {
+      toast.error("Mandatory: You must upload a document or call recording before scheduling a follow-up date.");
+      return;
+    }
+    try {
+      const payload = {
+        lead: id,
+        note: reminderNote,
+        scheduled_at: new Date(reminderDate).toISOString()
+      };
+      
+      if (editingReminderId) {
+        await api.patch(`reminders/${editingReminderId}/`, payload);
+      } else {
+        await api.post('reminders/', payload);
+      }
+      
+      setShowReminderModal(false);
+      setEditingReminderId(null);
+      setReminderNote('');
+      setReminderDate('');
+      fetchData();
+    } catch (err) {
+      console.error(err);
+      let errorMsg = 'Failed to schedule reminder';
+      if (err.response && err.response.data) {
+        const data = err.response.data;
+        if (typeof data === 'string') {
+          errorMsg = data;
+        } else if (data.detail) {
+          errorMsg = data.detail;
+        } else if (data.non_field_errors && data.non_field_errors[0]) {
+          errorMsg = data.non_field_errors[0];
+        } else {
+          const firstKey = Object.keys(data)[0];
+          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
+            errorMsg = data[firstKey][0];
+          }
+        }
+      }
+      toast.error(errorMsg);
+    }
+  };
+
+  const openEditReminder = (rem) => {
+    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
+      toast.error("Follow-up / next dates cannot be modified for leads in Lost or Next Intake stages.");
+      return;
+    }
+    setEditingReminderId(rem.id);
+    setReminderNote(rem.note || '');
+    if (rem.scheduled_at) {
+      // Format as YYYY-MM-DDThh:mm
+      const dateObj = new Date(rem.scheduled_at);
+      const tzoffset = (new Date()).getTimezoneOffset() * 60000;
+      const localISOTime = (new Date(dateObj - tzoffset)).toISOString().slice(0, 16);
+      setReminderDate(localISOTime);
+    }
+    setShowReminderModal(true);
+  };
+
+  const handleToggleReminderStatus = async (reminderId, newStatus) => {
+    if (newStatus === 'completed') {
+      toast.error("Completed option is removed. Follow-up is updated via stage progression and uploading records.");
+      return;
+    }
+    try {
+      await api.patch(`reminders/${reminderId}/`, { status: newStatus });
+      fetchData();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteLead = async () => {
+    if (window.confirm("Are you sure you want to delete this lead? This action cannot be undone.")) {
+      try {
+        await api.delete(`leads/${id}/`);
+        navigate('/leads');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  if (loading) return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', gap: '12px', fontSize: '18px', color: 'var(--brand-blue)' }}><div className="loading-spinner"></div>Loading Lead Details...</div>;
+  if (!lead) return <div style={{ padding: '40px', textAlign: 'center' }}><AlertCircle size={48} color="var(--danger)" style={{ marginBottom: '16px', display: 'block', margin: '0 auto' }} /> <h2>Lead not found.</h2> <button onClick={() => navigate('/leads')} className="btn-secondary" style={{ marginTop: '20px' }}>Go back</button></div>;
+
+  return (
+    <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
+      <div className="page-header-responsive" style={{ marginBottom: isMobile ? '24px' : '32px' }}>
+        <button 
+          onClick={() => navigate('/leads')}
+          style={{ flex: isMobile ? 1 : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', padding: isMobile ? '10px 16px' : '8px 16px', borderRadius: isMobile ? '12px' : '20px', fontSize: '14px', fontWeight: '600', border: '1px solid var(--border-color)', transition: 'all 0.2s' }}
+        >
+          <ArrowLeft size={16} /> {isMobile ? 'Back' : 'Back to Leads'}
+        </button>
+        
+        <div style={{ display: 'flex', gap: '12px', position: 'relative', flex: isMobile ? 1 : 'none' }}>
+          <button 
+            className="btn-secondary" 
+            onClick={() => setShowOptions(!showOptions)}
+            style={{ width: isMobile ? '100% ' : 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: isMobile ? '10px 16px' : '8px 16px', borderRadius: '12px' }}
+          >
+            <MoreVertical size={18} /> Options
+          </button>
+          
+          <AnimatePresence>
+            {showOptions && (
+              <motion.div 
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 10 }}
+                style={{ 
+                  position: 'absolute', 
+                  top: '100%', 
+                  right: 0, 
+                  marginTop: '8px', 
+                  background: 'var(--bg-secondary)', 
+                  border: '1px solid var(--border-color)', 
+                  borderRadius: '12px', 
+                  width: '180px', 
+                  boxShadow: '0 10px 30px rgba(0,0,0,0.1)', 
+                  zIndex: 100, 
+                  overflow: 'hidden' 
+                }}
+              >
+                <div style={{ padding: '8px' }}>
+                  <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
+                  <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', padding: '8px 12px', textTransform: 'uppercase', margin: 0 }}>Change Stage</p>
+                  <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                    {stages.map(s => {
+                      const isDisabled = updatingStage || lead.stage === s.id || isStageUpdateDisabled(s);
+                      return (
+                        <button 
+                          key={s.id}
+                          onClick={() => handleUpdateLeadStage(s.id)}
+                          disabled={isDisabled}
+                          style={{ 
+                            width: '100%', 
+                            textAlign: 'left', 
+                            padding: '8px 12px', 
+                            background: lead.stage === s.id ? 'var(--bg-tertiary)' : 'none', 
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            gap: '10px', 
+                            fontSize: '13px', 
+                            color: lead.stage === s.id ? 'var(--brand-blue)' : 'var(--text-primary)',
+                            fontWeight: lead.stage === s.id ? '700' : '400',
+                            border: 'none',
+                            cursor: isDisabled ? 'not-allowed' : 'pointer',
+                            opacity: isDisabled && lead.stage !== s.id ? 0.4 : 1
+                          }}
+                        >
+                        <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: s.color || 'var(--brand-blue)' }} />
+                        {s.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
+                  <button onClick={() => setIsEditModalOpen(true)} style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    <Edit3 size={16} /> Edit Details
+                  </button>
+                  <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
+                  <button onClick={() => { setIsDataModalOpen(true); setShowOptions(false); }} style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    <Database size={16} /> Enter Data
+                  </button>
+                  <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
+                  {user && !['sales', 'agent'].includes(user.role) && (
+                    <button 
+                      onClick={handleDeleteLead}
+                      style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--danger)', cursor: 'pointer' }}
+                    >
+                      <Trash2 size={16} /> Delete Lead
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {/* Follow-up Accountability Banner */}
+      {lead.is_at_risk && (
+        <motion.div 
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          style={{ 
+            marginBottom: '24px', 
+            padding: '16px 24px', 
+            background: 'rgba(245, 158, 11, 0.1)', 
+            border: '1px solid #f59e0b', 
+            borderRadius: '16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '16px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', color: '#b45309' }}>
+            <AlertCircle size={20} />
+            <div>
+              <p style={{ fontWeight: '700', fontSize: '15px', margin: 0 }}>Action Required: No Follow-up Scheduled</p>
+              <p style={{ fontSize: '13px', margin: 0, opacity: 0.8 }}>This lead has been contacted, but no future follow-up task or reminder is set. Don't lose this prospect!</p>
+            </div>
+          </div>
+          <button 
+            onClick={() => setShowReminderModal(true)}
+            style={{ 
+              background: '#f59e0b', 
+              color: 'white', 
+              border: 'none', 
+              padding: '8px 20px', 
+              borderRadius: '12px', 
+              fontWeight: '700', 
+              fontSize: '13px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 4px 10px rgba(245, 158, 11, 0.3)'
+            }}
+          >
+            Quick Schedule
+          </button>
+        </motion.div>
+      )}
+
+      <div className="lead-details-grid">
+        {/* Left Column: Profile */}
+        <motion.div 
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+          className="lead-side-col"
+          style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
+        >
+          <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
+            <div style={{ background: 'linear-gradient(to bottom, var(--brand-blue), var(--accent-secondary))', height: '100px', position: 'relative' }}>
+              <div style={{ 
+                position: 'absolute', 
+                bottom: '-40px', 
+                left: '24px',
+                width: '80px', 
+                height: '80px', 
+                borderRadius: '50%', 
+                background: 'white', 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center', 
+                fontSize: '32px', 
+                fontWeight: '700', 
+                color: 'var(--brand-blue)',
+                boxShadow: '0 4px 10px rgba(0,0,0,0.1)',
+                border: '4px solid white'
+              }}>
+                {lead?.name?.[0]?.toUpperCase() || 'L'}
+              </div>
+            </div>
+            
+            <div style={{ padding: '60px 24px 24px' }}>
+              <h1 style={{ fontSize: '22px', marginBottom: '4px' }}>{lead.name}</h1>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px' }}>
+                <div style={{ position: 'relative' }}>
+                  <select
+                    value={lead.stage}
+                    onChange={(e) => handleUpdateLeadStage(e.target.value)}
+                    disabled={updatingStage}
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: '700',
+                      padding: '4px 24px 4px 10px',
+                      borderRadius: '12px',
+                      background: 'rgba(59, 130, 246, 0.1)',
+                      color: 'var(--brand-blue)',
+                      letterSpacing: '0.02em',
+                      border: 'none',
+                      appearance: 'none',
+                      cursor: 'pointer',
+                      outline: 'none',
+                      backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
+                      backgroundRepeat: 'no-repeat',
+                      backgroundPosition: 'right 8px center',
+                    }}
+                  >
+                    {stages.map((s) => (
+                      <option 
+                        key={s.id} 
+                        value={s.id}
+                        disabled={lead.stage !== s.id && isStageUpdateDisabled(s)}
+                      >
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  {updatingStage && (
+                    <div style={{ position: 'absolute', right: '-20px', top: '50%', transform: 'translateY(-50%)' }}>
+                      <div className="loading-spinner" style={{ width: '12px', height: '12px', borderWidth: '2px' }}></div>
+                    </div>
+                  )}
+                </div>
+                <span style={{ 
+                  fontSize: '11px', 
+                  fontWeight: '700', 
+                  padding: '4px 10px', 
+                  borderRadius: '12px', 
+                  background: lead.lead_score >= 70 ? 'rgba(34, 197, 94, 0.1)' : lead.lead_score >= 40 ? 'rgba(234, 179, 8, 0.1)' : 'rgba(107, 114, 128, 0.1)', 
+                  color: lead.lead_score >= 70 ? '#22c55e' : lead.lead_score >= 40 ? '#eab308' : '#6b7280',
+                  letterSpacing: '0.02em',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}>
+                  Score: {lead.lead_score || 0}
+                </span>
+                <span style={{ 
+                  fontSize: '11px', 
+                  fontWeight: '700', 
+                  padding: '4px 10px', 
+                  borderRadius: '12px', 
+                  background: 'var(--bg-tertiary)', 
+                  color: 'var(--text-secondary)'
+                }}>
+                  {lead.campaign_name || 'Direct Lead'}
+                </span>
+              </div>
+
+              {lead.ai_status_summary && (
+                <div style={{ 
+                  margin: '0 0 24px 0', 
+                  padding: '16px', 
+                  background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.08), rgba(139, 92, 246, 0.08))', 
+                  borderRadius: '16px', 
+                  border: '1px solid rgba(59, 130, 246, 0.15)',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.03)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                    <Sparkles size={14} color="var(--brand-blue)" />
+                    <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--brand-blue)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>AI Intelligence Digest</span>
+                  </div>
+                  <p style={{ fontSize: '14px', margin: 0, lineHeight: '1.6', color: 'var(--text-primary)', fontWeight: '500' }}>{lead.ai_status_summary}</p>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '24px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <h3 style={{ fontSize: '13px', textTransform: 'uppercase', color: 'var(--text-secondary)', margin: 0, letterSpacing: '0.05em' }}>About</h3>
+                  {lead?.collect_demographics !== false && (
+                    <button 
+                      onClick={() => setIsDataModalOpen(true)}
+                      style={{ 
+                        background: '#ef4444', 
+                        color: 'white', 
+                        border: 'none', 
+                        padding: '8px 16px', 
+                        borderRadius: '8px', 
+                        fontSize: '13px', 
+                        fontWeight: '700', 
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        boxShadow: '0 2px 4px rgba(239, 68, 68, 0.2)'
+                      }}
+                    >
+                      <Plus size={14} /> Add Data
+                    </button>
+                  )}
+                </div>
+                
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <Mail size={16} />
+                  </div>
+                  <div>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Email Address</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.email || '—'}</p>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <Phone size={16} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Phone Number</p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.phone || '—'}</p>
+                      {lead.phone && (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button 
+                            onClick={handleVoIPCall}
+                            style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', cursor: 'pointer', padding: '4px', display: 'flex' }}
+                            title="Call via VoIP"
+                          >
+                            <PhoneCall size={16} />
+                          </button>
+                          <button 
+                            onClick={openWhatsApp}
+                            style={{ background: 'none', border: 'none', color: '#25D366', cursor: 'pointer', padding: '4px', display: 'flex' }}
+                            title="Send WhatsApp Message"
+                          >
+                            <MessageCircle size={16} fill="#25D366" color="white" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <Building size={16} />
+                  </div>
+                  <div>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Course</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.company || '—'}</p>
+                  </div>
+                </div>
+                
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <Calendar size={16} />
+                  </div>
+                  <div>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Creation Date</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{new Date(lead.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                  </div>
+                </div>
+
+                {lead?.collect_demographics !== false && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                        <UserCheck size={16} />
+                      </div>
+                      <div>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Age</p>
+                        <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.age || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                        <MapPin size={16} />
+                      </div>
+                      <div>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Place</p>
+                        <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.place || '—'}</p>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                        <GraduationCap size={16} />
+                      </div>
+                      <div>
+                        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Qualification</p>
+                        <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.qualification || '—'}</p>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {lead.lost_reason && (() => {
+                  const stageName = lead.stage_name?.toLowerCase() || '';
+                  const isDomestic = stageName.includes('domestic');
+                  const isNextIntake = stageName.includes('intake');
+                  const bgColor = isDomestic ? '#dbeafe' : isNextIntake ? '#fef3c7' : '#fee2e2';
+                  const iconColor = isDomestic ? '#3b82f6' : isNextIntake ? '#f59e0b' : '#ef4444';
+                  const label = isDomestic ? 'Domestic Reason' : isNextIntake ? 'Next Intake Reason' : 'Lost Reason';
+                  return (
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginTop: '8px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: bgColor, display: 'flex', alignItems: 'center', justifyContent: 'center', color: iconColor }}>
+                        <AlertCircle size={16} />
+                      </div>
+                      <div>
+                        <p style={{ fontSize: '12px', color: iconColor, marginBottom: '2px', fontWeight: '600' }}>{label}</p>
+                        <p style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)' }}>{lead.lost_reason}</p>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand-blue)' }}>
+                    <TrendingUp size={16} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Deal Value (INR)</p>
+                    {isEditingDealValue ? (
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <input 
+                          type="number" 
+                          value={dealValue}
+                          onChange={e => setDealValue(e.target.value)}
+                          className="glass-input"
+                          style={{ padding: '4px 8px', fontSize: '13px', width: '100px' }}
+                          autoFocus
+                        />
+                        <button onClick={handleUpdateDealValue} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Save</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <p style={{ fontSize: '16px', fontWeight: '700', color: 'var(--brand-blue)' }}>₹{parseFloat(lead.deal_value || 0).toLocaleString('en-IN')}</p>
+                        <button onClick={() => setIsEditingDealValue(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                          <Edit3 size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <User size={16} />
+                  </div>
+                  <div>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Created By</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.created_by_name || 'System / Imported'}</p>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
+                    <UserCheck size={16} />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Assigned To</p>
+                    {isEditingAssignedTo ? (
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        <select
+                          className="glass-input"
+                          value={assignedTo}
+                          onChange={e => setAssignedTo(e.target.value)}
+                          style={{ padding: '4px 8px', fontSize: '13px', width: '140px', borderRadius: '4px' }}
+                        >
+                          <option value="">Unassigned</option>
+                          {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+                        </select>
+                        <button onClick={handleUpdateAssignedTo} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Save</button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.assigned_to_name || 'Unassigned'}</p>
+                        <button onClick={() => setIsEditingAssignedTo(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                          <Edit3 size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="glass-card" style={{ padding: '24px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Database size={16} color="var(--brand-blue)" /> Custom Information
+              </h3>
+              <button onClick={() => setIsEditModalOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <Edit3 size={12} /> Edit
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {lead.custom_values?.length > 0 ? (
+                lead.custom_values.map(val => (
+                  <div key={val.id}>
+                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>{val.field_label}</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{val.value}</p>
+                  </div>
+                ))
+              ) : (
+                <div style={{ padding: '16px', background: 'var(--bg-tertiary)', borderRadius: '8px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '13px' }}>
+                  No custom fields defined.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="glass-card" style={{ padding: '24px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Paperclip size={16} color="var(--brand-blue)" /> Documents
+              </h3>
+              <div style={{ display: 'flex', gap: '12px' }}>
+                <label style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Phone size={14} /> Upload Recording
+                  <input type="file" accept="audio/*,video/*" hidden onChange={(e) => handleFileUpload(e, true)} disabled={uploading} />
+                </label>
+                <label style={{ cursor: 'pointer', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Plus size={14} /> Upload
+                  <input type="file" hidden onChange={(e) => handleFileUpload(e, false)} disabled={uploading} />
+                </label>
+              </div>
+            </div>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {documents.length > 0 ? (
+                documents.map(doc => (
+                  <div key={doc.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand-blue)' }}>
+                      <FileText size={16} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <p style={{ fontSize: '13px', fontWeight: '600', marginBottom: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{doc.file_name}</p>
+                      <p style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{(doc.file_size / 1024).toFixed(1)} KB</p>
+                    </div>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <a href={doc.file} target="_blank" rel="noreferrer" style={{ color: 'var(--text-secondary)', padding: '4px' }}>
+                        <Download size={14} />
+                      </a>
+                      <button onClick={() => handleDeleteDocument(doc.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', padding: '4px', cursor: 'pointer' }}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div style={{ padding: '16px', background: 'var(--bg-tertiary)', borderRadius: '8px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '13px' }}>
+                  No documents uploaded.
+                </div>
+              )}
+            </div>
+          </div>
+        </motion.div>    
+        {/* Activity Timeline Column */}
+        <motion.div 
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="lead-main-col"
+          style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
+        >
+          <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
+            <div style={{ padding: '20px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
+              <h3 style={{ fontSize: '16px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FileText size={18} color="var(--brand-blue)" /> Activity Composer
+              </h3>
+            </div>
+            
+            <form onSubmit={handlePostActivity}>
+              <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)' }}>
+                {[
+                  { id: 'call', icon: PhoneCall, label: 'Call' },
+                  { id: 'email', icon: MailCheck, label: 'Email' },
+                  { id: 'meeting', icon: Calendar, label: 'Meeting' },
+                  { id: 'task', icon: CheckCircle2, label: 'Note' }
+                ].map(type => (
+                  <button
+                    key={type.id}
+                    type="button"
+                    onClick={() => setActivityType(type.id)}
+                    style={{
+                      flex: 1,
+                      padding: '16px 8px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '4px',
+                      background: activityType === type.id ? 'rgba(30, 58, 138, 0.03)' : 'transparent',
+                      border: 'none',
+                      borderBottom: `2px solid ${activityType === type.id ? 'var(--brand-blue)' : 'transparent'}`,
+                      color: activityType === type.id ? 'var(--brand-blue)' : 'var(--text-secondary)',
+                      fontWeight: activityType === type.id ? '700' : '500',
+                      transition: 'all 0.2s',
+                    }}
+                  >
+                    <type.icon size={16} />
+                    <span style={{ fontSize: '12px' }}>{type.label}</span>
+                  </button>
+                ))}
+              </div>
+              
+              <div style={{ padding: '24px' }}>
+                <textarea 
+                  className="glass-input" 
+                  placeholder={
+                    activityType === 'call' ? 'What was discussed on the call?' :
+                    activityType === 'email' ? 'Draft your email notes here...' :
+                    activityType === 'meeting' ? 'What are the meeting outcomes?' : 'Type your internal notes...'
+                  }
+                  style={{ minHeight: '140px', marginBottom: '16px', resize: 'vertical', border: '1px solid var(--border-color)', fontSize: '15px' }}
+                  value={note}
+                  onChange={e => setNote(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handlePostActivity(e);
+                    }
+                  }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '16px' }}>
+                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Press <kbd style={{ background: 'var(--bg-tertiary)', padding: '2px 4px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>Enter</kbd> to save</span>
+                  <button type="submit" className="btn-primary" style={{ padding: '10px 32px', borderRadius: '24px' }}>
+                    Save Activity
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px' }}>
+              <h3 style={{ fontSize: '16px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
+                <Clock size={18} color="var(--text-secondary)" /> {activeTab === 'activity' ? 'Interaction History' : 'Audit Trail'}
+              </h3>
+              
+              <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', maxWidth: isMobile ? 'calc(100vw - 40px)' : 'none' }}>
+                <button 
+                  onClick={() => setActiveTab('activity')}
+                  style={{ 
+                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
+                    background: activeTab === 'activity' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
+                    color: activeTab === 'activity' ? 'white' : 'var(--text-secondary)',
+                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
+                  }}
+                >
+                  Interactions
+                </button>
+                <button 
+                  onClick={() => setActiveTab('audit')}
+                  style={{ 
+                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
+                    background: activeTab === 'audit' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
+                    color: activeTab === 'audit' ? 'white' : 'var(--text-secondary)',
+                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
+                  }}
+                >
+                  Audit
+                </button>
+                <button 
+                  onClick={() => setActiveTab('calls')}
+                  style={{ 
+                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
+                    background: activeTab === 'calls' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
+                    color: activeTab === 'calls' ? 'white' : 'var(--text-secondary)',
+                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
+                  }}
+                >
+                  Calls
+                </button>
+              </div>
+            </div>
+            
+            <div style={{ position: 'relative', paddingLeft: '32px' }}>
+              <div style={{ position: 'absolute', top: '16px', bottom: '16px', left: '11px', width: '2px', background: 'var(--border-color)', zIndex: 0 }} />
+              
+              <AnimatePresence mode="wait">
+                {activeTab === 'activity' ? (
+                  <motion.div key="interactions" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 10 }}>
+                    {timelineItems.length === 0 ? (
+                      <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
+                        No interactions recorded yet.
+                      </div>
+                    ) : (
+                      timelineItems.map((item) => {
+                        const config = {
+                          call: { color: '#3b82f6', icon: PhoneCall, label: 'Call Log' },
+                          email: { color: '#6366f1', icon: MailCheck, label: 'Email Outreach' },
+                          meeting: { color: '#10b981', icon: Calendar, label: 'Meeting' },
+                          task: { color: '#f59e0b', icon: CheckCircle2, label: 'Note' },
+                          document: { color: '#7c3aed', icon: FileText, label: 'Document Uploaded' }
+                        }[item.activity_type || 'document'] || { color: 'var(--text-secondary)', icon: FileText, label: 'Update' };
+
+                        return (
+                          <div key={item.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
+                            <div style={{ 
+                              position: 'absolute', 
+                              left: '-32px', 
+                              top: '0', 
+                              width: '24px', 
+                              height: '24px', 
+                              borderRadius: '50%', 
+                              background: 'white', 
+                              border: `2px solid ${config.color}`, 
+                              display: 'flex', 
+                              alignItems: 'center', 
+                              justifyContent: 'center', 
+                              color: config.color, 
+                              boxShadow: `0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)` 
+                            }}>
+                              <config.icon size={12} />
+                            </div>
+                            <div className="glass-card" style={{ 
+                              padding: '24px', 
+                              marginLeft: '12px', 
+                              borderLeft: `4px solid ${config.color}`,
+                              background: 'white',
+                              boxShadow: '0 4px 12px rgba(0,0,0,0.02)'
+                            }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                <span style={{ fontWeight: '800', fontSize: '11px', color: config.color, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{config.label}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
+                                    {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                  </span>
+                                  {item.type === 'activity' && (
+                                    <button 
+                                      onClick={() => handleDeleteActivity(item.raw.id)}
+                                      style={{ 
+                                        background: 'none', 
+                                        border: 'none', 
+                                        color: 'var(--danger)', 
+                                        cursor: 'pointer', 
+                                        padding: '4px',
+                                        opacity: 0.5,
+                                        transition: 'opacity 0.2s'
+                                      }}
+                                      onMouseOver={(e) => e.currentTarget.style.opacity = 1}
+                                      onMouseOut={(e) => e.currentTarget.style.opacity = 0.5}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                  {item.type === 'document' && (
+                                    <button 
+                                      onClick={() => handleDeleteDocument(item.raw.id)}
+                                      style={{ 
+                                        background: 'none', 
+                                        border: 'none', 
+                                        color: 'var(--danger)', 
+                                        cursor: 'pointer', 
+                                        padding: '4px',
+                                        opacity: 0.5,
+                                        transition: 'opacity 0.2s'
+                                      }}
+                                      onMouseOver={(e) => e.currentTarget.style.opacity = 1}
+                                      onMouseOut={(e) => e.currentTarget.style.opacity = 0.5}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <p style={{ fontSize: '14px', margin: 0, lineHeight: '1.6', color: 'var(--text-primary)' }}>{item.note}</p>
+                              {item.type === 'document' && (
+                                <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                  {item.is_recording ? (
+                                    <div style={{ flex: 1, background: 'var(--bg-tertiary)', padding: '8px', borderRadius: '12px' }}>
+                                      <audio controls src={item.file_url} style={{ width: '100%', height: '32px' }}>
+                                        Your browser does not support the audio element.
+                                      </audio>
+                                    </div>
+                                  ) : (
+                                    <a href={item.file_url} target="_blank" rel="noreferrer" className="btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px', background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textDecoration: 'none' }}>
+                                      <Download size={12} /> Download File
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </motion.div>
+                ) : activeTab === 'audit' ? (
+                  <motion.div key="audit" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}>
+                    {auditLogs.length === 0 ? (
+                      <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
+                        No audit history available.
+                      </div>
+                    ) : (
+                      auditLogs.sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).map((log) => (
+                        <div key={log.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
+                          <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
+                            <Edit3 size={12} />
+                          </div>
+                          <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #ef4444', background: 'white' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                              <span style={{ fontWeight: '800', fontSize: '11px', color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{log.action}</span>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
+                                  {new Date(log.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                </span>
+                                <button 
+                                  onClick={() => handleDeleteAudit(log.id)}
+                                  style={{ 
+                                    background: 'none', 
+                                    border: 'none', 
+                                    color: 'var(--danger)', 
+                                    cursor: 'pointer', 
+                                    padding: '4px',
+                                    opacity: 0.5,
+                                    transition: 'opacity 0.2s'
+                                  }}
+                                  onMouseOver={(e) => e.currentTarget.style.opacity = 1}
+                                  onMouseOut={(e) => e.currentTarget.style.opacity = 0.5}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                              <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fee2e2', borderRadius: '8px', fontSize: '13px', color: '#991b1b' }}>
+                                <span style={{ fontSize: '10px', display: 'block', marginBottom: '2px', opacity: 0.6 }}>PREVIOUS</span>
+                                <span style={{ fontWeight: '600' }}>{log.old_value || 'None'}</span>
+                              </div>
+                              <ArrowRight size={14} color="#ef4444" />
+                              <div style={{ padding: '8px 12px', background: 'rgba(30, 58, 138, 0.04)', border: '1px solid rgba(30, 58, 138, 0.1)', borderRadius: '8px', fontSize: '13px', color: 'var(--brand-blue)' }}>
+                                <span style={{ fontSize: '10px', display: 'block', marginBottom: '2px', opacity: 0.6 }}>UPDATED TO</span>
+                                <span style={{ fontWeight: '700' }}>{log.new_value}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </motion.div>
+                ) : (
+                  <motion.div key="calls" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}>
+                    {callTimelineItems.length === 0 ? (
+                      <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
+                        No call recordings or logs available.
+                      </div>
+                    ) : (
+                      callTimelineItems.map((item) => {
+                        if (item.type === 'voip') {
+                          return (
+                            <div key={item.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
+                              <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
+                                <PhoneCall size={12} />
+                              </div>
+                              <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #10b981', background: 'white' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Voice Connection Established</span>
+                                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
+                                    {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                  </span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                                  <p style={{ fontSize: '13px', margin: 0, fontWeight: '500', color: 'var(--text-primary)' }}>Duration: {Math.floor(item.duration/60)}m {item.duration%60}s</p>
+                                  {item.recording_url && (
+                                    <span style={{ fontSize: '10px', color: '#059669', fontWeight: '800', background: '#d1fae5', padding: '2px 6px', borderRadius: '4px' }}>RECORDED</span>
+                                  )}
+                                </div>
+                                <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px', fontStyle: 'italic', lineHeight: '1.6' }}>"{item.summary || 'No call summary generated.'}"</p>
+                                {item.recording_url && (
+                                  <div style={{ background: 'var(--bg-tertiary)', padding: '8px', borderRadius: '12px' }}>
+                                    <audio controls src={item.recording_url} style={{ width: '100%', height: '32px' }}>
+                                      Your browser does not support the audio element.
+                                    </audio>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        } else {
+                          return (
+                            <div key={item.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
+                              <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7c3aed', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
+                                <PhoneCall size={12} />
+                              </div>
+                              <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #7c3aed', background: 'white' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Uploaded Call Recording</span>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
+                                      {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                                    </span>
+                                    <button 
+                                      onClick={() => handleDeleteDocument(item.raw.id)}
+                                      style={{ 
+                                        background: 'none', 
+                                        border: 'none', 
+                                        color: 'var(--danger)', 
+                                        cursor: 'pointer', 
+                                        padding: '4px',
+                                        opacity: 0.5,
+                                        transition: 'opacity 0.2s'
+                                      }}
+                                      onMouseOver={(e) => e.currentTarget.style.opacity = 1}
+                                      onMouseOut={(e) => e.currentTarget.style.opacity = 0.5}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                                  <p style={{ fontSize: '13px', margin: 0, fontWeight: '600', color: 'var(--text-primary)' }}>File: {item.file_name}</p>
+                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '800', background: '#f5f3ff', padding: '2px 6px', borderRadius: '4px' }}>{(item.file_size / 1024 / 1024).toFixed(2)} MB</span>
+                                </div>
+                                <div style={{ background: 'var(--bg-tertiary)', padding: '8px', borderRadius: '12px' }}>
+                                  <audio controls src={item.file_url} style={{ width: '100%', height: '32px' }}>
+                                    Your browser does not support the audio element.
+                                  </audio>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }
+                      })
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
+        </motion.div>
+        {/* Right Sidebar Column */}
+        <motion.div 
+          initial={{ opacity: 0, x: 20 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: 0.1 }}
+          className="lead-side-col"
+          style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
+        >
+          <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
+            <div style={{ padding: '20px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertCircle size={16} color="var(--brand-blue)" /> Upcoming Actions
+              </h3>
+            </div>
+            
+            <div style={{ padding: '24px' }}>
+              {!isLstAgent && isLostOrNextIntake(lead?.stage_name) ? (
+                <div style={{ padding: '14px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '12px', color: '#ef4444', fontSize: '13px', fontWeight: '600', textAlign: 'center', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                  <AlertCircle size={16} /> Next date / intake cannot be scheduled for {lead?.stage_name || 'this'} stage.
+                </div>
+              ) : (
+                <button 
+                  className="btn-primary" 
+                  onClick={handleOpenScheduleReminder}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', marginBottom: '24px', padding: '12px 16px', borderRadius: '12px', background: 'var(--brand-blue)', color: 'white' }}
+                >
+                  <Plus size={16} /> Schedule Task
+                </button>
+              )}
+              
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <AnimatePresence>
+                  {reminders.length === 0 ? (
+                    <motion.div 
+                      key="empty"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      style={{ padding: '32px 20px', background: 'var(--bg-tertiary)', borderRadius: '12px', textAlign: 'center' }}
+                    >
+                      <AlertCircle size={24} style={{ color: 'var(--text-secondary)', margin: '0 auto 12px', opacity: 0.5 }} />
+                      <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>No reminders scheduled.</p>
+                      {(!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                        <button onClick={handleOpenScheduleReminder} style={{ background: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', marginTop: '12px' }}>Click to add one</button>
+                      )}
+                    </motion.div>
+                  ) : (
+                    reminders.sort((a,b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).map(rem => (
+                      <motion.div 
+                        key={rem.id} 
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        style={{ padding: '16px', borderLeft: `4px solid ${rem.status === 'pending' ? 'var(--brand-blue)' : '#f59e0b'}`, background: 'var(--bg-tertiary)', borderRadius: '0 8px 8px 0', transition: 'all 0.3s' }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', alignItems: 'center' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <select 
+                              value={rem.status}
+                              disabled={!isLstAgent && isLostOrNextIntake(lead?.stage_name)}
+                              onChange={(e) => handleToggleReminderStatus(rem.id, e.target.value)}
+                              style={{ 
+                                border: 'none', 
+                                background: rem.status === 'missed' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(59, 130, 246, 0.1)', 
+                                fontSize: '11px', 
+                                fontWeight: '800', 
+                                cursor: 'pointer', 
+                                color: rem.status === 'missed' ? '#ef4444' : 'var(--brand-blue)', 
+                                padding: '4px 8px', 
+                                borderRadius: '6px', 
+                                outline: 'none',
+                                textTransform: 'uppercase'
+                              }}
+                            >
+                              <option value="pending">Pending</option>
+                              <option value="missed">Missed</option>
+                              <option value="snoozed">Snoozed</option>
+                            </select>
+                            <span style={{ fontSize: '12px', fontWeight: '600', color: 'var(--text-secondary)', marginLeft: '4px' }}>
+                              Task
+                            </span>
+                          </div>
+                          {rem.status === 'pending' && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                            <button onClick={() => openEditReminder(rem)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <Edit3 size={12} /> Edit
+                            </button>
+                          )}
+                        </div>
+                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', marginBottom: '12px', lineHeight: '1.4', paddingLeft: '4px' }}>{rem.note}</p>
+                        <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--brand-blue)', display: 'flex', alignItems: 'center', gap: '6px', paddingLeft: '4px' }}>
+                          <Calendar size={12} /> {new Date(rem.scheduled_at).toLocaleDateString()} at {new Date(rem.scheduled_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+                        </div>
+                      </motion.div>
+                    ))
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Reminder Modal */}
+      <AnimatePresence>
+        {showReminderModal && (
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => { setShowReminderModal(false); setEditingReminderId(null); setReminderNote(''); setReminderDate(''); }}
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)' }} 
+            />
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: 20 }}
+              className="glass-card" 
+              style={{ width: '420px', padding: '32px', position: 'relative', zIndex: 1001, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}
+            >
+              <h3 style={{ fontSize: '20px', marginBottom: '8px', fontWeight: '700' }}>{editingReminderId ? 'Edit Follow-up' : 'Schedule Follow-up'}</h3>
+              <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>Set a reminder to keep this lead moving through your pipeline.</p>
+              
+              <form onSubmit={handleScheduleReminder}>
+                <div style={{ marginBottom: '20px' }}>
+                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>What needs to be done?</label>
+                  <textarea 
+                    className="glass-input" 
+                    autoFocus
+                    required
+                    placeholder="E.g., Call to discuss the customized plan..."
+                    style={{ minHeight: '100px', resize: 'vertical' }}
+                    value={reminderNote}
+                    onChange={e => setReminderNote(e.target.value)}
+                  />
+                </div>
+                <div style={{ marginBottom: '32px' }}>
+                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>When is it due?</label>
+                  <input 
+                    type="datetime-local" 
+                    className="glass-input" 
+                    required
+                    value={reminderDate}
+                    onChange={e => setReminderDate(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+                  <button type="button" onClick={() => { setShowReminderModal(false); setEditingReminderId(null); setReminderNote(''); setReminderDate(''); }} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
+                    Schedule Task
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Quotation Modal */}
+      {lead && (
+        <QuotationModal 
+          isOpen={showQuotationModal} 
+          onClose={() => {
+            setShowQuotationModal(false);
+            setSelectedQuotation(null);
+          }} 
+          lead={lead} 
+          existingQuotation={selectedQuotation}
+          onQuotationCreated={fetchData} 
+        />
+      )}
+
+      {/* Edit Lead Modal */}
+      {lead && (
+        <LeadModal
+          isOpen={isEditModalOpen}
+          onClose={() => setIsEditModalOpen(false)}
+          onRefresh={fetchData}
+          editLead={lead}
+        />
+      )}
+
+      {/* Enter Lead Data Modal */}
+      <AnimatePresence>
+        {isDataModalOpen && (
+          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsDataModalOpen(false)}
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)' }} 
+            />
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.9, opacity: 0, y: 20 }}
+              className="glass-card" 
+              style={{ width: '420px', padding: '32px', position: 'relative', zIndex: 1001, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}
+            >
+              <h3 style={{ fontSize: '20px', marginBottom: '8px', fontWeight: '700' }}>Enter Lead Data</h3>
+              <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>Provide additional details about the prospect.</p>
+              
+              <form onSubmit={handleSaveLeadData}>
+                <div style={{ marginBottom: '20px' }}>
+                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Age</label>
+                  <input 
+                    type="number"
+                    className="glass-input" 
+                    placeholder="Enter age..."
+                    value={age}
+                    onChange={e => setAge(e.target.value)}
+                  />
+                </div>
+                <div style={{ marginBottom: '20px' }}>
+                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Place</label>
+                  <input 
+                    type="text"
+                    className="glass-input" 
+                    placeholder="Enter place..."
+                    value={place}
+                    onChange={e => setPlace(e.target.value)}
+                  />
+                </div>
+                <div style={{ marginBottom: '32px' }}>
+                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Qualification</label>
+                  <input 
+                    type="text"
+                    className="glass-input" 
+                    placeholder="Enter qualification..."
+                    value={qualification}
+                    onChange={e => setQualification(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+                  <button type="button" onClick={() => setIsDataModalOpen(false)} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
+                    Save Data
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
+
+export default LeadDetails;

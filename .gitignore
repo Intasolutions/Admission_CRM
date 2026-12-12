@@ -1,0 +1,32 @@
+# Django
+*.log
+*.pot
+*.pyc
+__pycache__/
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+media/
+staticfiles/
+# User-uploaded files (may contain personal data)
+backend/lead_documents/
+backend/quotations/
+venv/
+.venv/
+env/
+.env
+
+# Node / React
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vscode/
+.idea/
+.DS_Store
+
+# Integration Secrets
+*.json
+!manifest.json
+!package.json
+!package-lock.json
