@@ -1,8 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Plus, Trash2, GripVertical, Save, X, Palette, CheckCircle, ArrowLeft, Edit2 } from 'lucide-react';
+import { Plus, Trash2, Save, X, ArrowLeft, Edit2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { confirmDialog } from '../components/ui/confirm';
+
+const DEFAULT_STAGE = { name: '', color: '#7c3aed', is_final: false, probability: 50 };
+
+const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
+
+const errorMessage = (err, fallback) => {
+    const data = err?.response?.data;
+    if (!data) return fallback;
+    if (typeof data === 'string') return fallback;
+    const first = data.detail || Object.values(data).flat()[0];
+    return first ? `${fallback}: ${first}` : fallback;
+};
+
+// Keep probability a whole number between 0 and 100
+const normaliseProbability = (value) => {
+    const n = parseInt(value, 10);
+    if (Number.isNaN(n)) return 0;
+    return Math.min(100, Math.max(0, n));
+};
+
+const labelStyle = { display: 'block', fontSize: 'var(--font-xs)', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' };
 
 const LeadStageSettings = () => {
     const navigate = useNavigate();
@@ -10,9 +33,11 @@ const LeadStageSettings = () => {
     const [loading, setLoading] = useState(true);
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
     const [isAdding, setIsAdding] = useState(false);
-    const [newStage, setNewStage] = useState({ name: '', color: '#3b82f6', is_final: false, probability: 50 });
+    const [newStage, setNewStage] = useState(DEFAULT_STAGE);
     const [editingStage, setEditingStage] = useState(null);
-    const [editFormData, setEditFormData] = useState({ name: '', color: '#3b82f6', is_final: false, probability: 50 });
+    const [editFormData, setEditFormData] = useState(DEFAULT_STAGE);
+    const [saving, setSaving] = useState(false);
+    const [deletingId, setDeletingId] = useState(null);
 
     useEffect(() => {
         const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -24,9 +49,10 @@ const LeadStageSettings = () => {
     const fetchStages = async () => {
         try {
             const res = await api.get('stages/');
-            setStages(res.data);
+            setStages(asList(res.data));
         } catch (err) {
             console.error(err);
+            toast.error('Failed to load stages');
         } finally {
             setLoading(false);
         }
@@ -34,24 +60,36 @@ const LeadStageSettings = () => {
 
     const handleAddStage = async (e) => {
         e.preventDefault();
+        if (saving) return;
+        setSaving(true);
         try {
-            await api.post('stages/', { ...newStage, order: stages.length + 1 });
-            setNewStage({ name: '', color: '#3b82f6', is_final: false, probability: 50 });
+            await api.post('stages/', { ...newStage, probability: normaliseProbability(newStage.probability), order: stages.length + 1 });
+            toast.success(`Stage "${newStage.name}" added`);
+            setNewStage(DEFAULT_STAGE);
             setIsAdding(false);
             fetchStages();
         } catch (err) {
             console.error(err);
+            toast.error(errorMessage(err, 'Could not add stage'));
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleUpdateStage = async (e) => {
         e.preventDefault();
+        if (saving) return;
+        setSaving(true);
         try {
-            await api.patch(`stages/${editingStage}/`, editFormData);
+            await api.patch(`stages/${editingStage}/`, { ...editFormData, probability: normaliseProbability(editFormData.probability) });
+            toast.success('Stage updated');
             setEditingStage(null);
             fetchStages();
         } catch (err) {
             console.error(err);
+            toast.error(errorMessage(err, 'Could not update stage'));
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -59,198 +97,264 @@ const LeadStageSettings = () => {
         setEditingStage(stage.id);
         setEditFormData({
             name: stage.name,
-            color: stage.color,
+            color: stage.color || DEFAULT_STAGE.color,
             is_final: stage.is_final,
             probability: stage.probability
         });
     };
 
-    const handleDelete = async (id) => {
-        if (!window.confirm('Delete this stage?')) return;
+    const handleDelete = async (stage) => {
+        const ok = await confirmDialog({
+            title: `Delete stage "${stage.name}"?`,
+            message: 'Leads currently in this stage may be blocked from moving until they are reassigned. This cannot be undone.',
+            confirmText: 'Delete stage',
+            danger: true
+        });
+        if (!ok) return;
+        setDeletingId(stage.id);
         try {
-            await api.delete(`stages/${id}/`);
+            await api.delete(`stages/${stage.id}/`);
+            toast.success('Stage deleted');
             fetchStages();
         } catch (err) {
             console.error(err);
+            toast.error(errorMessage(err, 'Could not delete stage'));
+        } finally {
+            setDeletingId(null);
         }
     };
 
     return (
         <div className="page-container">
-            <button 
+            <button
+                type="button"
                 onClick={() => navigate('/settings')}
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'none', color: 'var(--text-secondary)', marginBottom: '24px', fontSize: isMobile ? '14px' : '16px' }}
+                className="btn-text"
+                style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}
             >
-                <ArrowLeft size={18} /> Back
+                <ArrowLeft size={18} aria-hidden="true" /> Back to Settings
             </button>
 
-            <header className="page-header-responsive" style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', marginBottom: '32px', gap: '16px' }}>
+            <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
                 <div>
-                    <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>Pipeline Stages</h1>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>Define your sales workflow stages.</p>
+                    <h1 style={{ fontSize: isMobile ? 'var(--font-2xl)' : 'var(--font-3xl)', marginBottom: '4px' }}>Pipeline Stages</h1>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Define your admission workflow stages.</p>
                 </div>
                 {!isAdding && (
-                    <button className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px', width: isMobile ? '100%' : 'auto', justifyContent: 'center' }} onClick={() => setIsAdding(true)}>
-                        <Plus size={20} /> Add Stage
+                    <button type="button" className="btn-primary" onClick={() => setIsAdding(true)}>
+                        <Plus size={20} aria-hidden="true" /> Add Stage
                     </button>
                 )}
             </header>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {isAdding && (
-                    <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="glass-card" style={{ border: '1px solid var(--brand-blue)', padding: isMobile ? '20px' : '24px' }}>
+                    <motion.section
+                        initial={{ opacity: 0, scale: 0.98 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="glass-card"
+                        aria-labelledby="add-stage-heading"
+                        style={{ border: '1px solid var(--accent-primary)', padding: isMobile ? '20px' : '24px' }}
+                    >
+                        <h2 id="add-stage-heading" className="sr-only">Add stage</h2>
                         <form onSubmit={handleAddStage} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div>
-                                <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: 'var(--brand-blue)', marginBottom: '8px' }}>STAGE NAME</label>
-                                <input 
+                                <label htmlFor="new-stage-name" style={labelStyle}>Stage name</label>
+                                <input
+                                    id="new-stage-name"
                                     autoFocus
-                                    className="glass-input" 
-                                    placeholder="e.g., Initial Meeting" 
+                                    className="glass-input"
+                                    placeholder="e.g., Counselling Done"
                                     value={newStage.name}
-                                    onChange={e => setNewStage({...newStage, name: e.target.value})}
+                                    onChange={e => setNewStage({ ...newStage, name: e.target.value })}
                                     required
                                 />
                             </div>
-                            
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '16px' }}>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: 'var(--brand-blue)', marginBottom: '8px' }}>PROBABILITY (%)</label>
-                                    <input 
+                                    <label htmlFor="new-stage-probability" style={labelStyle}>Probability (%)</label>
+                                    <input
+                                        id="new-stage-probability"
                                         type="number"
-                                        className="glass-input" 
+                                        inputMode="numeric"
+                                        className="glass-input"
                                         value={newStage.probability}
-                                        onChange={e => setNewStage({...newStage, probability: e.target.value})}
+                                        onChange={e => setNewStage({ ...newStage, probability: e.target.value })}
                                         min="0" max="100"
                                     />
                                 </div>
                                 <div>
-                                    <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: 'var(--brand-blue)', marginBottom: '8px' }}>COLOR</label>
-                                    <input 
-                                        type="color" 
-                                        value={newStage.color} 
-                                        onChange={e => setNewStage({...newStage, color: e.target.value})}
-                                        style={{ width: '100%', height: '42px', border: 'none', background: 'none', cursor: 'pointer' }}
+                                    <label htmlFor="new-stage-color" style={labelStyle}>Colour</label>
+                                    <input
+                                        id="new-stage-color"
+                                        type="color"
+                                        value={newStage.color}
+                                        onChange={e => setNewStage({ ...newStage, color: e.target.value })}
+                                        style={{ width: '100%', height: '44px', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)', background: 'none', cursor: 'pointer' }}
                                     />
                                 </div>
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'rgba(30, 58, 138, 0.05)', padding: '12px', borderRadius: '8px' }}>
-                                <input 
-                                    type="checkbox" 
-                                    id="is_final" 
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--accent-soft)', padding: '12px', borderRadius: '8px' }}>
+                                <input
+                                    type="checkbox"
+                                    id="is_final"
                                     checked={newStage.is_final}
-                                    onChange={e => setNewStage({...newStage, is_final: e.target.checked})}
+                                    onChange={e => setNewStage({ ...newStage, is_final: e.target.checked })}
+                                    style={{ width: '18px', height: '18px' }}
                                 />
                                 <label htmlFor="is_final" style={{ fontSize: '14px', fontWeight: '600' }}>Mark as Won/Lost (Final Stage)</label>
                             </div>
 
                             <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
-                                <button type="submit" className="btn-primary" style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                                    <Save size={18} /> Save Stage
+                                <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={saving}>
+                                    <Save size={18} aria-hidden="true" /> {saving ? 'Saving…' : 'Save Stage'}
                                 </button>
-                                <button type="button" className="btn-secondary" style={{ padding: '12px' }} onClick={() => setIsAdding(false)}>
-                                    <X size={20} />
+                                <button type="button" className="btn-secondary" onClick={() => setIsAdding(false)} disabled={saving}>
+                                    <X size={18} aria-hidden="true" /> Cancel
                                 </button>
                             </div>
                         </form>
-                    </motion.div>
+                    </motion.section>
                 )}
 
                 {loading ? (
-                    <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>Loading Pipeline...</div>
+                    <div aria-busy="true" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        <span className="sr-only" role="status">Loading stages…</span>
+                        {[0, 1, 2, 3].map(i => <span key={i} className="skeleton" style={{ height: '72px' }} aria-hidden="true" />)}
+                    </div>
                 ) : stages.length === 0 ? (
-                    <div className="glass-card" style={{ textAlign: 'center', padding: '60px' }}>
-                        <p style={{ color: 'var(--text-secondary)' }}>No stages defined yet.</p>
+                    <div className="glass-card" style={{ textAlign: 'center', padding: '60px 24px' }}>
+                        <p style={{ fontWeight: '700', marginBottom: '4px' }}>No stages defined yet</p>
+                        <p style={{ color: 'var(--text-secondary)' }}>Add the first stage of your admission pipeline.</p>
                     </div>
                 ) : (
-                    stages.map((stage, index) => (
-                        <div key={stage.id}>
-                            {editingStage === stage.id ? (
-                                <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="glass-card" style={{ border: '1px solid var(--brand-blue)', padding: '20px' }}>
-                                    <form onSubmit={handleUpdateStage} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <h3 style={{ fontSize: '14px', fontWeight: '700', color: 'var(--brand-blue)' }}>EDIT STAGE</h3>
-                                            <button type="button" onClick={() => setEditingStage(null)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)' }}><X size={18} /></button>
-                                        </div>
-                                        
-                                        <div>
-                                            <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '4px' }}>STAGE NAME</label>
-                                            <input 
-                                                className="glass-input" 
-                                                value={editFormData.name}
-                                                onChange={e => setEditFormData({...editFormData, name: e.target.value})}
-                                                required
-                                            />
-                                        </div>
-                                        
-                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                    <ol style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                        {stages.map((stage) => (
+                            <li key={stage.id}>
+                                {editingStage === stage.id ? (
+                                    <motion.section
+                                        initial={{ opacity: 0, y: -10 }}
+                                        animate={{ opacity: 1, y: 0 }}
+                                        className="glass-card"
+                                        aria-labelledby={`edit-stage-${stage.id}-heading`}
+                                        style={{ border: '1px solid var(--accent-primary)', padding: '20px' }}
+                                    >
+                                        <form onSubmit={handleUpdateStage} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <h2 id={`edit-stage-${stage.id}-heading`} style={{ fontSize: '14px', fontWeight: '700', color: 'var(--accent-primary)' }}>Edit stage</h2>
+                                                <button
+                                                    type="button"
+                                                    className="icon-btn"
+                                                    onClick={() => setEditingStage(null)}
+                                                    aria-label="Cancel editing"
+                                                    disabled={saving}
+                                                >
+                                                    <X size={18} aria-hidden="true" />
+                                                </button>
+                                            </div>
+
                                             <div>
-                                                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '4px' }}>PROBABILITY (%)</label>
-                                                <input 
-                                                    type="number"
-                                                    className="glass-input" 
-                                                    value={editFormData.probability}
-                                                    onChange={e => setEditFormData({...editFormData, probability: e.target.value})}
+                                                <label htmlFor={`edit-name-${stage.id}`} style={labelStyle}>Stage name</label>
+                                                <input
+                                                    id={`edit-name-${stage.id}`}
+                                                    className="glass-input"
+                                                    value={editFormData.name}
+                                                    onChange={e => setEditFormData({ ...editFormData, name: e.target.value })}
+                                                    required
+                                                    autoFocus
                                                 />
                                             </div>
-                                            <div>
-                                                <label style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '4px' }}>COLOR</label>
-                                                <input 
-                                                    type="color" 
-                                                    value={editFormData.color} 
-                                                    onChange={e => setEditFormData({...editFormData, color: e.target.value})}
-                                                    style={{ width: '100%', height: '42px', border: 'none', background: 'none' }}
+
+                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(160px, 100%), 1fr))', gap: '16px' }}>
+                                                <div>
+                                                    <label htmlFor={`edit-probability-${stage.id}`} style={labelStyle}>Probability (%)</label>
+                                                    <input
+                                                        id={`edit-probability-${stage.id}`}
+                                                        type="number"
+                                                        inputMode="numeric"
+                                                        min="0" max="100"
+                                                        className="glass-input"
+                                                        value={editFormData.probability}
+                                                        onChange={e => setEditFormData({ ...editFormData, probability: e.target.value })}
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label htmlFor={`edit-color-${stage.id}`} style={labelStyle}>Colour</label>
+                                                    <input
+                                                        id={`edit-color-${stage.id}`}
+                                                        type="color"
+                                                        value={editFormData.color}
+                                                        onChange={e => setEditFormData({ ...editFormData, color: e.target.value })}
+                                                        style={{ width: '100%', height: '44px', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)', background: 'none', cursor: 'pointer' }}
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                <input
+                                                    type="checkbox"
+                                                    id={`edit_final_${stage.id}`}
+                                                    checked={editFormData.is_final}
+                                                    onChange={e => setEditFormData({ ...editFormData, is_final: e.target.checked })}
+                                                    style={{ width: '18px', height: '18px' }}
                                                 />
+                                                <label htmlFor={`edit_final_${stage.id}`} style={{ fontSize: '14px' }}>Mark as Final Stage</label>
+                                            </div>
+
+                                            <button type="submit" className="btn-primary" disabled={saving}>
+                                                <Save size={18} aria-hidden="true" /> {saving ? 'Saving…' : 'Update Stage'}
+                                            </button>
+                                        </form>
+                                    </motion.section>
+                                ) : (
+                                    <div className="glass-card" style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', gap: '16px', padding: '16px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flex: 1, minWidth: 0 }}>
+                                            <span aria-hidden="true" style={{ width: '16px', height: '16px', borderRadius: '50%', background: stage.color, flexShrink: 0, boxShadow: 'inset 0 0 0 1px rgba(15, 23, 42, 0.15)' }}></span>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                                    <span style={{ fontWeight: '700', fontSize: '16px' }}>{stage.name}</span>
+                                                    {stage.is_final && <span style={{ fontSize: '11px', color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '10px', fontWeight: '800' }}>FINAL</span>}
+                                                </div>
+                                                <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>Order: {stage.order}</div>
                                             </div>
                                         </div>
 
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                            <input 
-                                                type="checkbox" 
-                                                id={`edit_final_${stage.id}`}
-                                                checked={editFormData.is_final}
-                                                onChange={e => setEditFormData({...editFormData, is_final: e.target.checked})}
-                                            />
-                                            <label htmlFor={`edit_final_${stage.id}`} style={{ fontSize: '13px' }}>Mark as Final Stage</label>
-                                        </div>
-
-                                        <button type="submit" className="btn-primary" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                                            <Save size={18} /> Update Stage
-                                        </button>
-                                    </form>
-                                </motion.div>
-                            ) : (
-                                <div className="glass-card" style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', alignItems: isMobile ? 'stretch' : 'center', gap: '16px', padding: '16px' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flex: 1 }}>
-                                        <GripVertical size={20} style={{ color: 'var(--text-secondary)', opacity: 0.5 }} />
-                                        <div style={{ width: '16px', height: '16px', borderRadius: '50%', background: stage.color, flexShrink: 0 }}></div>
-                                        <div style={{ flex: 1 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                                                <span style={{ fontWeight: '700', fontSize: '16px' }}>{stage.name}</span>
-                                                {stage.is_final && <span style={{ fontSize: '10px', color: '#10b981', background: '#dcfce7', padding: '2px 8px', borderRadius: '10px', fontWeight: '800' }}>FINAL</span>}
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: isMobile ? '1px solid var(--border-color)' : 'none', paddingTop: isMobile ? '12px' : '0' }}>
+                                            <div style={{ display: 'flex', flexDirection: 'column', textAlign: isMobile ? 'left' : 'right', minWidth: isMobile ? '0' : '80px' }}>
+                                                <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--accent-primary)' }}>{stage.probability}%</div>
+                                                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Probability</div>
                                             </div>
-                                            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px' }}>Order: {stage.order}</div>
+                                            <div style={{ display: 'flex', gap: '8px', marginLeft: '16px' }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => startEditing(stage)}
+                                                    aria-label={`Edit stage ${stage.name}`}
+                                                    title="Edit stage"
+                                                    className="icon-btn"
+                                                    style={{ color: 'var(--accent-primary)', background: 'var(--accent-soft)', padding: '10px' }}
+                                                >
+                                                    <Edit2 size={18} aria-hidden="true" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDelete(stage)}
+                                                    disabled={deletingId === stage.id}
+                                                    aria-label={`Delete stage ${stage.name}`}
+                                                    title="Delete stage"
+                                                    className="icon-btn"
+                                                    style={{ color: 'var(--danger-text)', background: 'var(--danger-soft)', padding: '10px' }}
+                                                >
+                                                    <Trash2 size={18} aria-hidden="true" />
+                                                </button>
+                                            </div>
                                         </div>
                                     </div>
-                                    
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: isMobile ? '1px solid var(--border-color)' : 'none', paddingTop: isMobile ? '12px' : '0' }}>
-                                        <div style={{ display: 'flex', flexDirection: 'column', textAlign: isMobile ? 'left' : 'right', minWidth: isMobile ? '0' : '80px' }}>
-                                            <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--brand-blue)' }}>{stage.probability}%</div>
-                                            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Probability</div>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '8px', marginLeft: '16px' }}>
-                                            <button onClick={() => startEditing(stage)} style={{ color: 'var(--brand-blue)', background: 'rgba(30, 58, 138, 0.05)', padding: '10px', borderRadius: '8px' }}>
-                                                <Edit2 size={18} />
-                                            </button>
-                                            <button onClick={() => handleDelete(stage.id)} style={{ color: 'var(--danger)', background: 'rgba(239, 68, 68, 0.05)', padding: '10px', borderRadius: '8px' }}>
-                                                <Trash2 size={18} />
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    ))
+                                )}
+                            </li>
+                        ))}
+                    </ol>
                 )}
             </div>
         </div>

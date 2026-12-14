@@ -1,0 +1,6 @@
+# Minimal packages to run the CRM locally on SQLite (used by `npm run dev` at the repo root).
+# Production keeps using requirements.txt (PostgreSQL driver, WeasyPrint for PDFs, servers...).
+Django~=5.2.20
+djangorestframework~=3.16.0
+djangorestframework_simplejwt~=5.5.0
+django-cors-headers~=4.7.0

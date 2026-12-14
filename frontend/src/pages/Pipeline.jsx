@@ -1,34 +1,59 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { MoreHorizontal, User, Mail, Plus, List as ListIcon, Trello, Search, Filter } from 'lucide-react';
+import { Plus, List as ListIcon, Search, Filter } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
+import { promptDialog } from '../components/ui/confirm';
+
+const PHONE_MAX = 768;      // below this, stages stack vertically
+const SHELL_COMPACT = 1024; // at/below this the app shell shows the mobile header instead of the desktop top bar
+const MOBILE_HEADER_H = 77; // mobile header: 48px logo + 28px padding + 1px border
+const DESKTOP_HEADER_H = 64; // desktop top bar inside <main>
+
+const supportsDvh = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('height', '100dvh');
+const VH = supportsDvh ? 'dvh' : 'vh';
+
+const isCoarsePointer = () =>
+  typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+
+const SPECIAL_STAGE_KEYWORDS = ['lost', 'intake', 'domestic'];
+
 
 const Pipeline = () => {
   const [stages, setStages] = useState([]);
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ count: 0, current: 1 });
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
+  const [isTouch, setIsTouch] = useState(isCoarsePointer());
   const { user } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [movingLeadId, setMovingLeadId] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [dateRange, setDateRange] = useState({ startDate: '', endDate: '' });
   const [showFilters, setShowFilters] = useState(false);
+  const [draggedOverStage, setDraggedOverStage] = useState(null);
+
+  const isMobile = viewportWidth < PHONE_MAX;
+  const isCompactShell = viewportWidth <= SHELL_COMPACT;
+  const canDrag = !isMobile && !isTouch;
+  const showMoveControl = isMobile || isTouch;
 
   useEffect(() => {
-    fetchData();
-    const handleResize = () => setIsMobile(window.innerWidth < 768);
+    const handleResize = () => {
+      setViewportWidth(window.innerWidth);
+      setIsTouch(isCoarsePointer());
+    };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [dateRange]);
+  }, []);
 
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     try {
       let leadsUrl = 'leads/?no_pagination=true';
@@ -44,70 +69,82 @@ const Pipeline = () => {
       const leadsData = Array.isArray(leadsRes.data) ? leadsRes.data : leadsRes.data?.results || [];
       const totalCount = Array.isArray(leadsRes.data) ? leadsRes.data.length : (leadsRes.data?.count || 0);
 
-      setStages(stagesData.sort((a, b) => (a.order || 0) - (b.order || 0)));
+      setStages([...stagesData].sort((a, b) => (a.order || 0) - (b.order || 0)));
       setLeads(leadsData);
       setPagination({ count: totalCount, current: 1 });
     } catch (err) {
       console.error('Pipeline fetch error:', err);
-      toast.error('Failed to load pipeline data');
+      toast.error(extractApiError(err, 'Failed to load pipeline data'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [dateRange.startDate, dateRange.endDate]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   // Local filtering for fast search feedback
-  const filteredLeads = leads.filter(lead => {
-    const matchesSearch = !searchQuery ||
-      lead.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      lead.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      lead.phone?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      lead.company?.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredLeads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return leads;
+    return leads.filter(lead =>
+      lead.name?.toLowerCase().includes(q) ||
+      lead.email?.toLowerCase().includes(q) ||
+      lead.phone?.toLowerCase().includes(q) ||
+      lead.company?.toLowerCase().includes(q)
+    );
+  }, [leads, searchQuery]);
 
-    return matchesSearch;
-  });
+  const leadsByStage = useMemo(() => {
+    const map = new Map();
+    stages.forEach(s => map.set(String(s.id), { leads: [], total: 0 }));
+    filteredLeads.forEach(lead => {
+      const bucket = map.get(String(lead.stage));
+      if (bucket) {
+        bucket.leads.push(lead);
+        bucket.total += parseFloat(lead.deal_value) || 0;
+      }
+    });
+    return map;
+  }, [stages, filteredLeads]);
 
-  // Horizontal Scroll Handler for Dragging
-  const boardRef = React.useRef(null);
-  const scrollInterval = React.useRef(null);
-
-  const handleDragOverScroll = (e) => {
-    onDragOver(e);
-
-    if (!boardRef.current) return;
-
-    const { clientX } = e;
-    const { left, right, width } = boardRef.current.getBoundingClientRect();
-    const scrollThreshold = 100; // Pixels from edge to start scrolling
-
-    clearInterval(scrollInterval.current);
-
-    if (clientX < left + scrollThreshold) {
-      scrollInterval.current = setInterval(() => {
-        boardRef.current.scrollLeft -= 10;
-      }, 10);
-    } else if (clientX > right - scrollThreshold) {
-      scrollInterval.current = setInterval(() => {
-        boardRef.current.scrollLeft += 10;
-      }, 10);
-    }
-  };
+  // Horizontal auto-scroll while dragging near the board edges
+  const boardRef = useRef(null);
+  const scrollInterval = useRef(null);
 
   const stopScroll = () => {
     clearInterval(scrollInterval.current);
   };
 
+  useEffect(() => () => clearInterval(scrollInterval.current), []);
+
   const onDragOver = (e) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDragOverScroll = (e) => {
+    onDragOver(e);
+    if (!boardRef.current) return;
+
+    const { clientX } = e;
+    const { left, right } = boardRef.current.getBoundingClientRect();
+    const scrollThreshold = 100;
+
+    clearInterval(scrollInterval.current);
+    if (clientX < left + scrollThreshold) {
+      scrollInterval.current = setInterval(() => { boardRef.current && (boardRef.current.scrollLeft -= 10); }, 10);
+    } else if (clientX > right - scrollThreshold) {
+      scrollInterval.current = setInterval(() => { boardRef.current && (boardRef.current.scrollLeft += 10); }, 10);
+    }
   };
 
   const onDragStart = (e, leadId) => {
-    if (isMobile) return;
-    e.dataTransfer.setData("leadId", leadId.toString()); // Ensure it's a string
-    e.dataTransfer.effectAllowed = "move";
+    if (!canDrag) return;
+    e.dataTransfer.setData('leadId', leadId.toString());
+    e.dataTransfer.effectAllowed = 'move';
   };
-
-  const [draggedOverStage, setDraggedOverStage] = useState(null);
 
   const onDragEnter = (e, stageId) => {
     e.preventDefault();
@@ -121,99 +158,118 @@ const Pipeline = () => {
     setDraggedOverStage(null);
   };
 
-  const onDrop = async (e, stageId) => {
-    e.preventDefault();
-    stopScroll();
-    setDraggedOverStage(null);
-    const leadId = e.dataTransfer.getData("leadId");
-    if (!leadId) return;
+  /**
+   * Shared stage-move logic for drag & drop and the touch "Move to stage" control.
+   * Applies the same business rules, asks for a mandatory reason on special stages,
+   * updates optimistically and only refetches when the server rejects the change.
+   */
+  const moveLead = async (leadId, stageIdRaw) => {
+    const currentLead = leads.find(l => String(l.id) === String(leadId));
+    const targetStage = stages.find(s => String(s.id) === String(stageIdRaw));
+    if (!currentLead || !targetStage) return;
+    if (String(currentLead.stage) === String(targetStage.id)) return;
 
-    try {
-      const currentLead = leads.find(l => l.id == leadId);
-      const currentStageObj = stages.find(s => s.id === currentLead?.stage);
-      const targetStage = stages.find(s => s.id === stageId);
-      const currentNameLower = (currentStageObj?.name || '').toLowerCase();
-      const targetNameLower = (targetStage?.name || '').toLowerCase();
+    const currentStageObj = stages.find(s => String(s.id) === String(currentLead.stage));
+    const currentNameLower = (currentStageObj?.name || '').toLowerCase();
+    const targetNameLower = (targetStage.name || '').toLowerCase();
 
-      // Disallow moving to Next Intake if already in Lost or Next Intake stage
-      if ((currentNameLower.includes('lost') || currentNameLower.includes('intake')) && targetNameLower.includes('intake')) {
-        toast.error("Leads in Lost or Next Intake stages cannot be moved to Next Intake.");
+    // Disallow moving to Next Intake if already in Lost or Next Intake stage
+    if ((currentNameLower.includes('lost') || currentNameLower.includes('intake')) && targetNameLower.includes('intake')) {
+      toast.error('Leads in Lost or Next Intake stages cannot be moved to Next Intake.');
+      return;
+    }
+
+    const isSalesOrAgent = user && ['sales', 'agent'].includes(user.role);
+    const isSpecial = SPECIAL_STAGE_KEYWORDS.some(k => targetNameLower.includes(k));
+    if (isSalesOrAgent && currentStageObj && !isSpecial && targetStage.order !== currentStageObj.order + 1) {
+      toast.error('You can only move to the next sequential stage.');
+      return;
+    }
+
+    const payload = { stage: targetStage.id };
+    if (isSpecial) {
+      const reason = await promptDialog({
+        title: `Move to ${targetStage.name}`,
+        message: `A reason is mandatory when moving "${currentLead.name || 'this lead'}" to this stage.`,
+        label: 'Reason',
+        placeholder: 'Why is this lead moving to this stage?',
+        required: true,
+        multiline: true,
+        confirmText: 'Move lead',
+      });
+      if (reason === null || reason.trim() === '') {
+        toast.error('A reason is required for this stage.');
         return;
       }
+      payload.lost_reason = reason.trim();
+    }
 
-      const isSalesOrAgent = user && ['sales', 'agent'].includes(user.role);
-      if (isSalesOrAgent && currentStageObj && targetStage && currentStageObj.id !== targetStage.id) {
-        const SPECIAL_STAGES = ['lost', 'intake', 'domestic'];
-        const isSpecial = SPECIAL_STAGES.some(s => targetNameLower.includes(s));
+    const previousStage = currentLead.stage;
+    setMovingLeadId(currentLead.id);
+    // Optimistic UI update
+    setLeads(prev => prev.map(l => (l.id === currentLead.id ? { ...l, stage: targetStage.id } : l)));
 
-        if (!isSpecial && targetStage.order !== currentStageObj.order + 1) {
-          toast.error("You can only move to the next sequential stage.");
-          return;
-        }
+    try {
+      const res = await api.patch(`leads/${currentLead.id}/`, payload);
+      if (res?.data && typeof res.data === 'object' && res.data.id === currentLead.id) {
+        // Keep the server's view of the lead (stage_name, lost_reason, etc.) without a full refetch
+        setLeads(prev => prev.map(l => (l.id === currentLead.id ? { ...l, ...res.data } : l)));
       }
-
-      // Optimistic UI Update
-      setLeads(prev => prev.map(l => l.id == leadId ? { ...l, stage: stageId } : l));
-
-      let payload = { stage: stageId };
-      
-      if (targetStage && (targetNameLower.includes('lost') || targetNameLower.includes('intake') || targetNameLower.includes('domestic'))) {
-        const reason = window.prompt("Please enter the reason (mandatory):");
-        if (reason === null || reason.trim() === '') {
-          import('react-hot-toast').then(m => m.toast.error('A reason is required for this stage.'));
-          // Revert optimistic update
-          setLeads(prev => prev.map(l => l.id == leadId ? { ...l, stage: leads.find(old => old.id == leadId)?.stage } : l));
-          return;
-        }
-        payload.lost_reason = reason.trim();
-      }
-
-      const res = await api.patch(`leads/${leadId}/`, payload);
-      toast.success(`Moved to ${targetStage?.name}`);
-      fetchData();
+      toast.success(`Moved to ${targetStage.name}`);
     } catch (err) {
       console.error('Move failed:', err);
+      setLeads(prev => prev.map(l => (l.id === currentLead.id ? { ...l, stage: previousStage } : l)));
+      toast.error(extractApiError(err, 'Failed to move lead'));
       fetchData();
-      let errorMsg = 'Failed to move lead';
-      if (err.response && err.response.data) {
-        const data = err.response.data;
-        if (typeof data === 'string') {
-          errorMsg = data;
-        } else if (data.detail) {
-          errorMsg = data.detail;
-        } else if (data.non_field_errors && data.non_field_errors[0]) {
-          errorMsg = data.non_field_errors[0];
-        } else {
-          const firstKey = Object.keys(data)[0];
-          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
-            errorMsg = data[firstKey][0];
-          }
-        }
-      }
-      toast.error(errorMsg);
+    } finally {
+      setMovingLeadId(null);
     }
   };
 
-  if (loading) return <div className="page-container">Loading Pipeline...</div>;
+  const onDrop = (e, stageId) => {
+    e.preventDefault();
+    stopScroll();
+    setDraggedOverStage(null);
+    const leadId = e.dataTransfer.getData('leadId');
+    if (!leadId) return;
+    moveLead(leadId, stageId);
+  };
+
+  if (loading && leads.length === 0 && stages.length === 0) {
+    return <div className="page-container" role="status">Loading Pipeline...</div>;
+  }
+
+  // On desktop/tablet the board fills the remaining viewport height so only the columns scroll.
+  // On phones the stages stack vertically and the page scrolls normally.
+  const boardHeight = isMobile
+    ? 'auto'
+    : `calc(100${VH} - ${isCompactShell ? MOBILE_HEADER_H : DESKTOP_HEADER_H}px)`;
 
   return (
     <div className="page-container" style={{
-      height: 'calc(100vh - 40px)', // Fits perfectly within main area
+      height: boardHeight,
       display: 'flex',
       flexDirection: 'column',
-      overflow: 'hidden',
-      paddingBottom: 0 // Allow board to touch the bottom
+      overflow: isMobile ? 'visible' : 'hidden',
+      paddingBottom: isMobile ? undefined : 0
     }}>
-      <header className="page-header-responsive" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', padding: '24px 0', gap: '20px', flexWrap: 'wrap' }}>
+      <header className="page-header-responsive" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', padding: isMobile ? '8px 0' : '16px 0', gap: '16px', flexWrap: 'wrap', flexShrink: 0 }}>
         <div>
           <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>CRM Pipeline</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>{isMobile ? 'Vertical List View' : 'Kanban Board View (Drag & Drop)'}</p>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
+            {isMobile
+              ? 'Stages listed top to bottom · use “Move to stage” on a card'
+              : canDrag
+                ? 'Kanban Board View (Drag & Drop)'
+                : 'Kanban Board View · use “Move to stage” on a card'}
+          </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', width: isMobile ? '100%' : 'auto' }}>
           <button
-            className={showFilters ? "btn-primary" : "btn-secondary"}
+            className={showFilters ? 'btn-primary' : 'btn-secondary'}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '13px' }}
             onClick={() => setShowFilters(!showFilters)}
+            aria-expanded={showFilters}
           >
             <Filter size={16} /> Filters
           </button>
@@ -240,47 +296,49 @@ const Pipeline = () => {
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             style={{
-              marginBottom: '20px',
+              marginBottom: '16px',
               display: 'flex',
               flexDirection: isMobile ? 'column' : 'row',
+              flexWrap: 'wrap',
               gap: '12px',
               padding: '16px',
               background: 'rgba(30, 58, 138, 0.03)',
               borderRadius: '12px',
               border: '1px solid var(--border-color)',
-              overflow: 'hidden'
+              overflow: 'hidden',
+              flexShrink: 0
             }}
           >
-            <div style={{ position: 'relative', flex: 2 }}>
-              <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
+            <div style={{ position: 'relative', flex: 2, minWidth: isMobile ? 0 : '220px' }}>
+              <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} aria-hidden="true" />
               <input
                 type="text"
                 placeholder="Search leads by name, email, phone or course..."
+                aria-label="Search leads"
                 className="glass-input"
-                style={{ paddingLeft: '36px', height: '40px', fontSize: '14px' }}
+                style={{ paddingLeft: '36px', height: '42px' }}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
             </div>
             {showFilters && (
               <>
-
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: isMobile ? 0 : '150px' }}>
                   <input
                     type="date"
                     className="glass-input"
-                    style={{ height: '40px', fontSize: '13px' }}
-                    title="Start Date (Assigned/Created)"
+                    style={{ height: '42px' }}
+                    aria-label="Start date (assigned/created)"
                     value={dateRange.startDate}
                     onChange={e => setDateRange(prev => ({ ...prev, startDate: e.target.value }))}
                   />
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: isMobile ? 0 : '150px' }}>
                   <input
                     type="date"
                     className="glass-input"
-                    style={{ height: '40px', fontSize: '13px' }}
-                    title="End Date (Assigned/Created)"
+                    style={{ height: '42px' }}
+                    aria-label="End date (assigned/created)"
                     value={dateRange.endDate}
                     onChange={e => setDateRange(prev => ({ ...prev, endDate: e.target.value }))}
                   />
@@ -289,20 +347,20 @@ const Pipeline = () => {
                   <button
                     onClick={() => setDateRange({ startDate: '', endDate: '' })}
                     className="btn-secondary"
-                    style={{ height: '40px', fontSize: '13px', background: '#fee2e2', color: '#ef4444' }}
+                    style={{ height: '42px', fontSize: '13px', background: '#fee2e2', color: '#dc2626', justifyContent: 'center' }}
                   >
                     Clear Dates
                   </button>
                 )}
               </>
             )}
-            {(searchQuery || selectedCampaign) && (
+            {(searchQuery || dateRange.startDate || dateRange.endDate) && (
               <button
-                className="btn-text"
-                style={{ fontSize: '12px', color: 'var(--brand-blue)', fontWeight: '600' }}
+                className="btn-secondary"
+                style={{ fontSize: '13px', color: 'var(--brand-blue)', fontWeight: '600', justifyContent: 'center', minHeight: '42px' }}
                 onClick={() => {
                   setSearchQuery('');
-                  setSelectedCampaign('');
+                  setDateRange({ startDate: '', endDate: '' });
                 }}
               >
                 Clear All
@@ -312,145 +370,163 @@ const Pipeline = () => {
         )}
       </AnimatePresence>
 
-
       <div
         ref={boardRef}
         onDragLeave={stopScroll}
         onDrop={stopScroll}
-        style={{
+        aria-busy={loading}
+        style={isMobile ? {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '16px',
+          paddingBottom: '16px'
+        } : {
           flex: 1,
           display: 'flex',
           flexDirection: 'row',
           gap: '20px',
           overflowX: 'auto',
           overflowY: 'hidden',
-          paddingBottom: '20px',
+          paddingBottom: '16px',
           alignItems: 'stretch',
-          scrollSnapType: 'x mandatory',
+          scrollSnapType: isTouch ? 'x mandatory' : undefined,
           WebkitOverflowScrolling: 'touch',
           minHeight: 0
         }}>
         {stages.map(stage => {
-          const stageLeads = filteredLeads.filter(l => l.stage == stage.id);
-          const stageTotal = stageLeads.reduce((sum, l) => sum + (parseFloat(l.deal_value) || 0), 0);
+          const bucket = leadsByStage.get(String(stage.id)) || { leads: [], total: 0 };
+          const stageLeads = bucket.leads;
+          const isOver = draggedOverStage === stage.id;
           return (
-            <div
+            <section
               key={stage.id}
-              onDragOver={handleDragOverScroll}
-              onDragEnter={(e) => onDragEnter(e, stage.id)}
-              onDragLeave={onDragLeave}
-              onDrop={(e) => onDrop(e, stage.id)}
+              aria-label={`${stage.name}: ${stageLeads.length} leads`}
+              onDragOver={canDrag ? handleDragOverScroll : undefined}
+              onDragEnter={canDrag ? (e) => onDragEnter(e, stage.id) : undefined}
+              onDragLeave={canDrag ? onDragLeave : undefined}
+              onDrop={canDrag ? (e) => onDrop(e, stage.id) : undefined}
               style={{
-                minWidth: isMobile ? '280px' : '320px',
-                maxWidth: isMobile ? '280px' : '320px',
-                flexBasis: isMobile ? '280px' : '320px',
-                background: draggedOverStage === stage.id ? '#f5f3ff' : '#f8fafc',
+                ...(isMobile
+                  ? { width: '100%' }
+                  : { minWidth: '300px', maxWidth: '320px', flexBasis: '320px', height: '100%', flexShrink: 0, scrollSnapAlign: 'start' }),
+                background: isOver ? '#f5f3ff' : '#f8fafc',
                 borderRadius: '16px',
                 display: 'flex',
                 flexDirection: 'column',
-                height: '100%',
-                border: draggedOverStage === stage.id ? '2px dashed #7c3aed' : '1px solid #e2e8f0',
-                flexShrink: 0,
-                marginBottom: '0',
-                boxShadow: draggedOverStage === stage.id ? '0 8px 24px rgba(124, 58, 237, 0.08)' : 'var(--shadow-sm)',
+                border: isOver ? '2px dashed #7c3aed' : '1px solid #e2e8f0',
+                boxShadow: isOver ? '0 8px 24px rgba(124, 58, 237, 0.08)' : 'var(--shadow-sm)',
                 overflow: 'hidden',
-                transition: 'all 0.2s ease',
-                scrollSnapAlign: 'start'
+                transition: 'background 0.2s ease, border-color 0.2s ease'
               }}
             >
               {/* Stage Header */}
-              <div style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: `4px solid ${stage.color || '#cbd5e1'}`, background: '#ffffff', borderBottom: '1px solid #e2e8f0' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <div style={{ padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: `4px solid ${stage.color || '#cbd5e1'}`, background: '#ffffff', borderBottom: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontWeight: '800', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.04em', color: draggedOverStage === stage.id ? '#7c3aed' : '#0f172a' }}>{stage.name}</span>
-                    <span style={{ fontSize: '11px', background: '#f5f3ff', color: '#7c3aed', padding: '1px 6px', borderRadius: '8px', fontWeight: '700' }}>
+                    <h2 style={{ fontWeight: '800', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.04em', color: isOver ? '#7c3aed' : '#0f172a', margin: 0 }}>{stage.name}</h2>
+                    <span style={{ fontSize: '11px', background: '#f5f3ff', color: '#6d28d9', padding: '1px 6px', borderRadius: '8px', fontWeight: '700' }}>
                       {stageLeads.length}
                     </span>
                   </div>
-                  <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>₹{stageTotal.toLocaleString('en-IN')}</span>
+                  <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>₹{bucket.total.toLocaleString('en-IN')}</span>
                 </div>
-                <MoreHorizontal size={16} style={{ color: '#64748b', cursor: 'pointer' }} />
               </div>
 
               {/* Card List Area */}
               <div
-                onDragOver={onDragOver}
-                onDrop={(e) => onDrop(e, stage.id)}
+                onDragOver={canDrag ? onDragOver : undefined}
+                onDrop={canDrag ? (e) => onDrop(e, stage.id) : undefined}
                 style={{
-                  padding: '16px',
+                  padding: '12px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '12px',
-                  overflowY: 'auto',
-                  flex: 1,
+                  overflowY: isMobile ? 'visible' : 'auto',
+                  flex: isMobile ? 'none' : 1,
                   minHeight: 0,
                   scrollbarWidth: 'thin',
-                  background: draggedOverStage === stage.id ? 'rgba(37, 99, 235, 0.01)' : '#f8fafc'
+                  background: isOver ? 'rgba(37, 99, 235, 0.01)' : '#f8fafc'
                 }}>
-                <AnimatePresence>
-                  {stageLeads.length === 0 ? (
-                    <div style={{ textAlign: 'center', padding: '40px 10px', color: '#94a3b8', fontSize: '12px', fontStyle: 'italic' }}>
-                      No active prospects
+                {stageLeads.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: isMobile ? '16px 10px' : '40px 10px', color: '#64748b', fontSize: '12px', fontStyle: 'italic' }}>
+                    No active prospects
+                  </div>
+                ) : (
+                  stageLeads.map(lead => (
+                    <div
+                      key={lead.id}
+                      draggable={canDrag}
+                      onDragStart={(e) => onDragStart(e, lead.id)}
+                      className="glass-card"
+                      style={{
+                        padding: '14px',
+                        cursor: canDrag ? 'grab' : 'default',
+                        marginBottom: '0',
+                        background: '#ffffff',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '12px',
+                        boxShadow: '0 2px 4px rgba(15, 23, 42, 0.02)',
+                        opacity: movingLeadId === lead.id ? 0.6 : 1
+                      }}
+                    >
+                      <Link to={`/leads/${lead.id}`} style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '8px' }}>
+                          <span style={{ fontWeight: '700', fontSize: '14.5px', color: '#0f172a', overflowWrap: 'anywhere', minWidth: 0 }}>{lead.name}</span>
+                          <span style={{ fontSize: '13.5px', fontWeight: '800', color: '#6d28d9', flexShrink: 0 }}>₹{(parseFloat(lead.deal_value) || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                        {lead.company && (
+                          <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '500', marginBottom: '10px', overflowWrap: 'anywhere' }}>
+                            {lead.company}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '10px', marginTop: '10px' }}>
+                          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: '500' }}>{lead.updated_at ? new Date(lead.updated_at).toLocaleDateString() : ''}</span>
+                          <div aria-hidden="true" style={{
+                            width: '24px',
+                            height: '24px',
+                            borderRadius: '50%',
+                            background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: '10px',
+                            fontWeight: '800',
+                            color: 'white'
+                          }}>
+                            {lead?.name?.[0]?.toUpperCase()}
+                          </div>
+                        </div>
+                      </Link>
+                      {showMoveControl && (
+                        <div style={{ marginTop: '10px' }}>
+                          <label htmlFor={`move-${lead.id}`} style={{ display: 'block', fontSize: '11px', fontWeight: '700', color: '#475569', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                            Move to stage
+                          </label>
+                          <select
+                            id={`move-${lead.id}`}
+                            className="glass-input"
+                            style={{ minHeight: '44px', padding: '8px 12px' }}
+                            value={String(lead.stage ?? '')}
+                            disabled={movingLeadId === lead.id}
+                            onChange={(e) => moveLead(lead.id, e.target.value)}
+                          >
+                            {stages.map(s => (
+                              <option key={s.id} value={String(s.id)}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
-                  ) : (
-                    stageLeads.map(lead => (
-                      <motion.div
-                        layout
-                        key={lead.id}
-                        draggable={!isMobile}
-                        onDragStart={(e) => onDragStart(e, lead.id)}
-                        whileHover={{ scale: 1.01, y: -2 }}
-                        className="glass-card"
-                        style={{
-                          padding: '16px',
-                          cursor: isMobile ? 'default' : 'grab',
-                          marginBottom: '0',
-                          background: '#ffffff',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '12px',
-                          boxShadow: '0 2px 4px rgba(15, 23, 42, 0.02)'
-                        }}
-                      >
-                        <Link to={`/leads/${lead.id}`} style={{ textDecoration: 'none', color: 'inherit' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                            <span style={{ fontWeight: '700', fontSize: '14.5px', color: '#0f172a' }}>{lead.name}</span>
-                            <span style={{ fontSize: '13.5px', fontWeight: '800', color: '#7c3aed' }}>₹{(parseFloat(lead.deal_value) || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                          {lead.company && (
-                            <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '500', marginBottom: '10px' }}>
-                              {lead.company}
-                            </div>
-                          )}
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '10px', marginTop: '10px' }}>
-                            <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: '500' }}>{new Date(lead.updated_at).toLocaleDateString()}</span>
-                            <div style={{
-                              width: '24px',
-                              height: '24px',
-                              borderRadius: '50%',
-                              background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '10px',
-                              fontWeight: '800',
-                              color: 'white'
-                            }}>
-                              {lead?.name?.[0]?.toUpperCase()}
-                            </div>
-                          </div>
-                        </Link>
-                      </motion.div>
-                    ))
-                  )}
-                </AnimatePresence>
+                  ))
+                )}
               </div>
-            </div>
+            </section>
           );
         })}
       </div>
 
-      <div style={{ padding: '14px 20px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ffffff', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px' }}>
-        <p style={{ fontSize: '11px', color: '#64748b', fontWeight: '600' }}>
+      <div style={{ padding: '12px 20px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ffffff', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px', flexShrink: 0 }}>
+        <p style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>
           Showing all {pagination.count} leads in the pipeline view.
         </p>
       </div>
@@ -458,7 +534,7 @@ const Pipeline = () => {
       <LeadModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        onRefresh={() => fetchData(pagination.current)}
+        onRefresh={() => fetchData()}
       />
     </div>
   );

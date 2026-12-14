@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { X, Shield, Mail, User, Lock, Check, Eye, Edit3, Trash2, PlusCircle } from 'lucide-react';
+import { Eye, Edit3, Trash2, PlusCircle } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../api/client';
+import Dialog from './ui/Dialog';
 
 const MODULES = [
   { id: 'leads', label: 'Leads Management' },
@@ -82,7 +84,8 @@ const UserModal = ({ isOpen, onClose, onRefresh, editingUser = null }) => {
     email: '',
     password: '',
     role: 'agent',
-    permissions: ROLE_DEFAULTS.agent
+    is_lst_agent: false,
+    permissions: structuredClone(ROLE_DEFAULTS.agent)
   });
   const [loading, setLoading] = useState(false);
 
@@ -93,6 +96,7 @@ const UserModal = ({ isOpen, onClose, onRefresh, editingUser = null }) => {
         email: editingUser.email || '',
         password: '',
         role: editingUser.role || 'agent',
+        is_lst_agent: !!editingUser.is_lst_agent,
         permissions: editingUser.permissions || {}
       });
     } else {
@@ -101,7 +105,8 @@ const UserModal = ({ isOpen, onClose, onRefresh, editingUser = null }) => {
         email: '',
         password: '',
         role: 'agent',
-        permissions: ROLE_DEFAULTS.agent
+        is_lst_agent: false,
+        permissions: structuredClone(ROLE_DEFAULTS.agent)
       });
     }
   }, [editingUser, isOpen]);
@@ -111,101 +116,139 @@ const UserModal = ({ isOpen, onClose, onRefresh, editingUser = null }) => {
       ...prev,
       role: newRole,
       // Only auto-apply defaults for new users to avoid overwriting custom tweaks for existing ones
-      permissions: !editingUser ? ROLE_DEFAULTS[newRole] : prev.permissions
+      permissions: !editingUser ? structuredClone(ROLE_DEFAULTS[newRole] || {}) : prev.permissions
     }));
   };
 
   const togglePermission = (moduleId, actionId) => {
-    const current = { ...formData.permissions };
-    if (!current[moduleId]) {
-      current[moduleId] = { view: false, create: false, edit: false, delete: false };
-    }
-    current[moduleId][actionId] = !current[moduleId][actionId];
-    setFormData({ ...formData, permissions: current });
+    // Copy immutably so ROLE_DEFAULTS (shared objects) are never mutated
+    setFormData(prev => {
+      const currentModule = prev.permissions?.[moduleId] || { view: false, create: false, edit: false, delete: false };
+      return {
+        ...prev,
+        permissions: {
+          ...prev.permissions,
+          [moduleId]: { ...currentModule, [actionId]: !currentModule[actionId] }
+        }
+      };
+    });
   };
 
-  if (!isOpen) return null;
+  const handleClose = () => {
+    if (loading) return;
+    onClose();
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     try {
       const payload = { ...formData };
       if (!payload.password) {
         delete payload.password;
       }
-      
+      // LST (lost leads) access only applies to sales / agent users
+      payload.is_lst_agent = ['sales', 'agent'].includes(payload.role) && !!payload.is_lst_agent;
+
       if (editingUser) {
         await api.put(`users/${editingUser.id}/`, payload);
+        toast.success('User updated');
       } else {
         await api.post('users/', payload);
+        toast.success('User created');
       }
       onRefresh();
       onClose();
     } catch (err) {
       console.error(err);
-      alert('Error saving user data.');
+      const data = err?.response?.data;
+      let msg = 'Error saving user data.';
+      if (data) {
+        if (typeof data === 'string') msg = data;
+        else if (data.detail) msg = data.detail;
+        else {
+          const k = Object.keys(data)[0];
+          if (k && Array.isArray(data[k]) && data[k][0]) msg = `${k}: ${data[k][0]}`;
+        }
+      }
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
   };
 
-  return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px', backdropFilter: 'blur(4px)' }}>
-      <div className="glass-card" style={{ width: '100%', maxWidth: '700px', maxHeight: '90vh', overflowY: 'auto', position: 'relative', padding: '32px' }}>
-        <button onClick={onClose} style={{ position: 'absolute', right: '24px', top: '24px', background: 'none', color: 'var(--text-secondary)' }}>
-          <X size={24} />
-        </button>
-        
-        <h2 style={{ fontSize: '24px', marginBottom: '8px' }}>{editingUser ? 'Edit System User' : 'Register New User'}</h2>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontSize: '14px' }}>Configure access levels and granular permissions (BRD 6.2).</p>
+  const sectionLabel = { display: 'block', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '8px' };
+  const visuallyHidden = { position: 'absolute', width: '1px', height: '1px', padding: 0, margin: '-1px', overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 };
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '32px' }}>
+  return (
+    <Dialog
+      open={isOpen}
+      onClose={handleClose}
+      title={editingUser ? 'Edit System User' : 'Register New User'}
+      maxWidth={720}
+      footer={
+        <div style={{ display: 'flex', gap: '12px', width: '100%', flexWrap: 'wrap' }}>
+          <button type="button" onClick={handleClose} disabled={loading} className="btn-secondary" style={{ flex: '1 1 120px', minHeight: '48px', justifyContent: 'center' }}>Discard</button>
+          <button type="submit" form="user-modal-form" disabled={loading} aria-busy={loading} className="btn-primary" style={{ flex: '2 1 180px', minHeight: '48px', justifyContent: 'center', opacity: loading ? 0.7 : 1, cursor: loading ? 'not-allowed' : 'pointer' }}>
+            {loading ? 'Saving Changes...' : editingUser ? 'Update Permissions' : 'Create System User'}
+          </button>
+        </div>
+      }
+    >
+      <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '14px' }}>Configure access levels and granular permissions.</p>
+
+      <form id="user-modal-form" onSubmit={handleSubmit}>
+        <fieldset disabled={loading} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '20px', marginBottom: '28px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '8px' }}>Identity</label>
+              <span style={sectionLabel}>Identity</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <input 
+                <label htmlFor="um-username" style={visuallyHidden}>Username</label>
+                <input
+                  id="um-username"
                   required
+                  autoComplete="username"
                   placeholder="Username"
-                  className="glass-input" 
+                  className="glass-input"
                   value={formData.username}
                   onChange={e => setFormData({ ...formData, username: e.target.value })}
                 />
-                {(formData.username || '').toLowerCase().includes('lst') ? (
-                  <div style={{ fontSize: '11px', color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span>⭐ <strong>Lost Leads Agent:</strong> This user will receive & work on Lost leads.</span>
-                  </div>
-                ) : (
-                  <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
-                    Tip: Include <strong>LST</strong> in username (e.g. <em>agent_LST</em>) to assign lost leads.
-                  </span>
-                )}
-                <input 
+                <label htmlFor="um-email" style={visuallyHidden}>Email address</label>
+                <input
+                  id="um-email"
                   required
                   type="email"
+                  autoComplete="email"
                   placeholder="Email Address"
-                  className="glass-input" 
+                  className="glass-input"
                   value={formData.email}
                   onChange={e => setFormData({ ...formData, email: e.target.value })}
                 />
               </div>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '8px' }}>Security & Role</label>
+              <span style={sectionLabel}>Security & Role</span>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {!editingUser && (
-                  <input 
-                    required
-                    type="password"
-                    placeholder="Set Password"
-                    className="glass-input" 
-                    value={formData.password}
-                    onChange={e => setFormData({ ...formData, password: e.target.value })}
-                  />
+                  <>
+                    <label htmlFor="um-password" style={visuallyHidden}>Password</label>
+                    <input
+                      id="um-password"
+                      required
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Set Password"
+                      className="glass-input"
+                      value={formData.password}
+                      onChange={e => setFormData({ ...formData, password: e.target.value })}
+                    />
+                  </>
                 )}
-                <select 
-                  className="glass-input" 
+                <label htmlFor="um-role" style={visuallyHidden}>Role</label>
+                <select
+                  id="um-role"
+                  className="glass-input"
                   value={formData.role}
                   onChange={e => handleRoleChange(e.target.value)}
                 >
@@ -216,71 +259,85 @@ const UserModal = ({ isOpen, onClose, onRefresh, editingUser = null }) => {
                   <option value="agent">General Agent</option>
                   <option value="marketer">Marketer</option>
                 </select>
+                {['sales', 'agent'].includes(formData.role) && (
+                  <label htmlFor="um-lst" style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '6px', padding: '8px 10px', cursor: 'pointer' }}>
+                    <input
+                      id="um-lst"
+                      type="checkbox"
+                      checked={!!formData.is_lst_agent}
+                      onChange={e => setFormData({ ...formData, is_lst_agent: e.target.checked })}
+                      style={{ marginTop: '2px', width: '18px', height: '18px', flexShrink: 0 }}
+                    />
+                    <span>⭐ <strong>Lost Leads (LST) agent</strong> — can see, follow up and revive Lost / Next Intake leads.</span>
+                  </label>
+                )}
               </div>
             </div>
           </div>
 
-          <div style={{ marginBottom: '32px' }}>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', textTransform: 'uppercase', color: 'var(--text-secondary)', marginBottom: '16px' }}>Module-Based Permissions</label>
-            
-            <div className="glass-card" style={{ padding: '0', overflow: 'hidden', background: 'rgba(255,255,255,0.02)' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <div style={{ marginBottom: '8px' }}>
+            <span id="um-perm-label" style={{ ...sectionLabel, marginBottom: '12px' }}>Module-Based Permissions</span>
+
+            <div style={{ overflowX: 'auto', border: '1px solid var(--border-color)', borderRadius: '12px', WebkitOverflowScrolling: 'touch' }}>
+              <table aria-labelledby="um-perm-label" style={{ width: '100%', minWidth: '440px', borderCollapse: 'collapse' }}>
                 <thead style={{ background: 'rgba(0,0,0,0.03)' }}>
                   <tr>
-                    <th style={{ padding: '12px 20px', textAlign: 'left', fontSize: '12px' }}>Module Name</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px' }}>Module Name</th>
                     {ACTIONS.map(a => (
-                      <th key={a.id} style={{ padding: '12px', textAlign: 'center', fontSize: '12px' }}>{a.label}</th>
+                      <th key={a.id} scope="col" style={{ padding: '12px 8px', textAlign: 'center', fontSize: '12px' }}>{a.label}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {MODULES.map(m => (
                     <tr key={m.id} style={{ borderTop: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '12px 20px', fontSize: '14px', fontWeight: '600' }}>{m.label}</td>
-                      {ACTIONS.map(a => (
-                        <td key={a.id} style={{ padding: '12px', textAlign: 'center' }}>
-                          <div 
-                            onClick={() => togglePermission(m.id, a.id)}
-                            style={{ 
-                              width: '36px', 
-                              height: '20px', 
-                              borderRadius: '10px', 
-                              background: formData.permissions[m.id]?.[a.id] ? 'var(--success)' : 'var(--bg-tertiary)',
-                              position: 'relative',
-                              cursor: 'pointer',
-                              margin: '0 auto',
-                              transition: 'all 0.3s ease'
-                            }}
-                          >
-                            <div style={{ 
-                              width: '16px', 
-                              height: '16px', 
-                              borderRadius: '50%', 
-                              background: 'white', 
-                              position: 'absolute', 
-                              top: '2px', 
-                              left: formData.permissions[m.id]?.[a.id] ? '18px' : '2px',
-                              transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
-                            }} />
-                          </div>
-                        </td>
-                      ))}
+                      <th scope="row" style={{ padding: '8px 16px', fontSize: '14px', fontWeight: '600', textAlign: 'left' }}>{m.label}</th>
+                      {ACTIONS.map(a => {
+                        const on = !!formData.permissions?.[m.id]?.[a.id];
+                        return (
+                          <td key={a.id} style={{ padding: '4px 8px', textAlign: 'center' }}>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={on}
+                              aria-label={`${a.label} ${m.label}`}
+                              onClick={() => togglePermission(m.id, a.id)}
+                              style={{ minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', padding: 0, borderRadius: '8px', cursor: 'pointer' }}
+                            >
+                              <span aria-hidden="true" style={{
+                                width: '36px',
+                                height: '20px',
+                                borderRadius: '10px',
+                                background: on ? '#047857' : '#e2e8f0',
+                                border: `1px solid ${on ? '#047857' : '#64748b'}`,
+                                position: 'relative',
+                                display: 'block',
+                                transition: 'background 0.2s ease, border-color 0.2s ease'
+                              }}>
+                                <span style={{
+                                  width: '14px',
+                                  height: '14px',
+                                  borderRadius: '50%',
+                                  background: on ? '#ffffff' : '#64748b',
+                                  position: 'absolute',
+                                  top: '2px',
+                                  left: on ? '18px' : '2px',
+                                  transition: 'left 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
+                                }} />
+                              </span>
+                            </button>
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
-
-          <div style={{ display: 'flex', gap: '16px' }}>
-            <button type="button" onClick={onClose} className="btn-secondary" style={{ flex: 1, height: '48px' }}>Discard</button>
-            <button type="submit" disabled={loading} className="btn-primary" style={{ flex: 2, height: '48px' }}>
-              {loading ? 'Saving Changes...' : editingUser ? 'Update Permissions' : 'Create System User'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        </fieldset>
+      </form>
+    </Dialog>
   );
 };
 

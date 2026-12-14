@@ -1,19 +1,23 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { 
-  ArrowLeft, Mail, Phone, Building, Calendar, 
-  Clock, Plus, MessageSquare, PhoneCall, MailCheck, 
-  CheckCircle2, AlertCircle, MoreVertical, Database, 
-  FileText, Trash2, Edit3, Edit, User, UserCheck, Search, Filter, MessageCircle,
-  TrendingUp, Paperclip, Download, X, Sparkles, Receipt, Send, Share2,
+import {
+  ArrowLeft, ArrowRight, Mail, Phone, Building, Calendar,
+  Clock, Plus, PhoneCall, MailCheck,
+  CheckCircle2, AlertCircle, MoreVertical, Database,
+  FileText, Trash2, Edit3, User, UserCheck, MessageCircle,
+  TrendingUp, Paperclip, Download, X, Sparkles,
   MapPin, GraduationCap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import api from '../api/client';
-import QuotationModal from '../components/QuotationModal';
+import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
+import Dialog from '../components/ui/Dialog';
+import { confirmDialog, promptDialog } from '../components/ui/confirm';
+
+// Turn a DRF error response into one readable message.
 
 const LeadDetails = () => {
   const { id } = useParams();
@@ -35,11 +39,13 @@ const LeadDetails = () => {
   const [isEditingAssignedTo, setIsEditingAssignedTo] = useState(false);
   const [documents, setDocuments] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
-  const [quotations, setQuotations] = useState([]);
-  const [selectedQuotation, setSelectedQuotation] = useState(null);
-  const [activeTab, setActiveTab] = useState('activity'); // 'activity' or 'audit'
+  const [activeTab, setActiveTab] = useState('activity'); // 'activity' | 'audit' | 'calls'
   const [uploading, setUploading] = useState(false);
-  const [showQuotationModal, setShowQuotationModal] = useState(false);
+  const [postingActivity, setPostingActivity] = useState(false);
+  const [savingReminder, setSavingReminder] = useState(false);
+  const [savingLeadData, setSavingLeadData] = useState(false);
+  const [savingDealValue, setSavingDealValue] = useState(false);
+  const [savingAssignee, setSavingAssignee] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
   const [age, setAge] = useState('');
@@ -126,47 +132,72 @@ const LeadDetails = () => {
     return items.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
   }, [lead?.call_records, documents]);
 
+  // Track mount state so async work does not update an unmounted page
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
   useEffect(() => {
     fetchData();
     const handleResize = () => setIsMobile(window.innerWidth < 1024);
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
+
   const fetchData = async () => {
-    try {
-      const [leadRes, actRes, remRes, stageRes, auditRes, docRes, quoteRes, usersRes] = await Promise.all([
-        api.get(`leads/${id}/`),
-        api.get(`activities/?lead=${id}`),
-        api.get(`reminders/?lead=${id}`),
-        api.get('stages/'),
-        api.get(`leads/${id}/audit_logs/`),
-        api.get(`documents/?lead=${id}`),
-        api.get(`quotations/?lead=${id}`),
-        api.get(`users/`)
-      ]);
-      setLead(leadRes.data);
-      setAuditLogs(auditRes.data);
-      setActivities(actRes.data.filter(a => a.lead == id));
-      setReminders(remRes.data.filter(r => r.lead == id));
-      setStages(stageRes.data);
-      setDocuments(docRes.data);
-      setQuotations(quoteRes.data);
-      setUsers(usersRes.data);
-      setDealValue(leadRes.data.deal_value || '0.00');
-      setAssignedTo(leadRes.data.assigned_to || '');
-      setAge(leadRes.data.age || '');
-      setPlace(leadRes.data.place || '');
-      setQualification(leadRes.data.qualification || '');
-    } catch (err) {
-      console.error(err);
-      if (err.response && err.response.status === 404) {
-        import('react-hot-toast').then(m => m.toast.error("This lead is no longer accessible or has been hidden."));
+    // allSettled: only the lead itself is critical. A failing side request (documents,
+    // audit, users, ...) must not bounce the user off the page.
+    const [leadRes, actRes, remRes, stageRes, auditRes, docRes, usersRes] = await Promise.allSettled([
+      api.get(`leads/${id}/`),
+      api.get(`activities/?lead=${id}`),
+      api.get(`reminders/?lead=${id}`),
+      api.get('stages/'),
+      api.get(`leads/${id}/audit_logs/`),
+      api.get(`documents/?lead=${id}`),
+      api.get('users/')
+    ]);
+    if (!mountedRef.current) return;
+
+    if (leadRes.status === 'rejected') {
+      const status = leadRes.reason?.response?.status;
+      if (status === 404) {
+        toast.error('This lead is no longer accessible or has been hidden.');
         navigate('/leads');
+      } else {
+        toast.error(apiErrorMessage(leadRes.reason, 'Could not load this lead.'));
       }
-    } finally {
       setLoading(false);
+      return;
     }
+
+    const leadData = leadRes.value.data;
+    setLead(leadData);
+    setDealValue(leadData.deal_value || '0.00');
+    setAssignedTo(leadData.assigned_to || '');
+    setAge(leadData.age || '');
+    setPlace(leadData.place || '');
+    setQualification(leadData.qualification || '');
+
+    const failed = [];
+    const take = (res, label, apply) => {
+      if (res.status === 'fulfilled') apply(res.value.data);
+      else failed.push(label);
+    };
+    take(actRes, 'activities', d => setActivities(asList(d).filter(a => String(a.lead) === String(id))));
+    take(remRes, 'reminders', d => setReminders(asList(d).filter(r => String(r.lead) === String(id))));
+    take(stageRes, 'stages', d => setStages(asList(d)));
+    take(auditRes, 'audit trail', d => setAuditLogs(asList(d)));
+    take(docRes, 'documents', d => setDocuments(asList(d)));
+    take(usersRes, 'users', d => setUsers(asList(d)));
+    if (failed.length) {
+      toast.error(`Some sections could not be loaded: ${failed.join(', ')}.`, { id: 'lead-partial-load' });
+    }
+    setLoading(false);
   };
 
   const hasUploadOrRecordingForCurrentStage = () => {
@@ -178,12 +209,18 @@ const LeadDetails = () => {
     const cutoff = lastStageChange ? new Date(lastStageChange.timestamp).getTime() : new Date(lead.created_at).getTime();
 
     const hasDoc = documents?.some(d => new Date(d.uploaded_at).getTime() >= cutoff);
-    const hasCall = lead.call_records?.some(c => new Date(c.timestamp).getTime() >= cutoff);
+    // Same rule as the server: only calls with a recording or provider call id count
+    const hasCall = lead.call_records?.some(c => (c.recording_url || c.sid) && new Date(c.timestamp).getTime() >= cutoff);
 
     return hasDoc || hasCall;
   };
 
-  const isLstAgent = (user?.username || '').toLowerCase().includes('lst') || user?.role === 'admin' || user?.role === 'manager';
+  const isAdmin = user?.role === 'admin';
+  // Mirrors the API: admins/managers do everything, reps work on their leads,
+  // other roles (e.g. marketer) only read. Evidence files can only be removed by managers.
+  const canManage = ['admin', 'manager'].includes(user?.role);
+  const canWork = canManage || ['sales', 'agent'].includes(user?.role);
+  const isLstAgent = user?.is_lst_agent || user?.role === 'admin' || user?.role === 'manager';
 
   const isLostOrNextIntake = (stageNameOrObj) => {
     const raw = typeof stageNameOrObj === 'string' 
@@ -240,51 +277,46 @@ const LeadDetails = () => {
     }
 
     let payload = { stage: stageId };
-    
+
     if (targetStage && (targetStage.name.toLowerCase().includes('lost') || targetStage.name.toLowerCase().includes('intake') || targetStage.name.toLowerCase().includes('domestic'))) {
-      const reason = window.prompt("Please enter the reason (mandatory):");
-      if (reason === null || reason.trim() === '') {
-        import('react-hot-toast').then(m => m.toast.error('A reason is required for this stage.'));
-        return; // Cancelled prompt or empty reason
+      setShowOptions(false);
+      const reason = await promptDialog({
+        title: `Move to "${targetStage.name}"`,
+        message: 'A reason is required before a lead can be moved to this stage.',
+        label: 'Reason',
+        placeholder: 'E.g. Joined another institute, budget constraints...',
+        required: true,
+        multiline: true,
+        confirmText: 'Move lead',
+      });
+      if (!reason) {
+        toast.error('Stage not changed: a reason is required for this stage.');
+        return;
       }
-      payload.lost_reason = reason.trim();
+      payload.lost_reason = reason;
     }
 
     setUpdatingStage(true);
     try {
       await api.patch(`leads/${id}/`, payload);
       setShowOptions(false);
+      toast.success(`Moved to ${targetStage?.name || 'new stage'}`);
       fetchData();
     } catch (err) {
-      console.error(err);
-      let errorMsg = 'Failed to update stage';
-      if (err.response && err.response.data) {
-        const data = err.response.data;
-        if (typeof data === 'string') {
-          errorMsg = data;
-        } else if (data.detail) {
-          errorMsg = data.detail;
-        } else if (data.non_field_errors && data.non_field_errors[0]) {
-          errorMsg = data.non_field_errors[0];
-        } else {
-          const firstKey = Object.keys(data)[0];
-          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
-            errorMsg = data[firstKey][0];
-          }
-        }
-      }
-      toast.error(errorMsg);
+      toast.error(apiErrorMessage(err, 'Failed to update stage'));
     } finally {
-      setUpdatingStage(false);
+      if (mountedRef.current) setUpdatingStage(false);
     }
   };
 
 
   const handleSaveLeadData = async (e) => {
     if (e) e.preventDefault();
+    if (savingLeadData) return;
+    setSavingLeadData(true);
     try {
       await api.patch(`leads/${id}/`, {
-        age: age ? parseInt(age) : null,
+        age: age ? parseInt(age, 10) : null,
         place: place,
         qualification: qualification
       });
@@ -292,85 +324,73 @@ const LeadDetails = () => {
       toast.success("Lead data updated successfully");
       fetchData();
     } catch (err) {
-      console.error(err);
-      toast.error("Failed to update lead data");
+      toast.error(apiErrorMessage(err, 'Failed to update lead data'));
+    } finally {
+      if (mountedRef.current) setSavingLeadData(false);
     }
   };
 
 
   const handleUpdateDealValue = async () => {
+    if (savingDealValue) return;
+    setSavingDealValue(true);
     try {
-      await api.patch(`leads/${id}/`, { deal_value: dealValue });
+      await api.patch(`leads/${id}/`, { deal_value: dealValue || 0 });
       setIsEditingDealValue(false);
+      toast.success('Deal value updated');
       fetchData();
     } catch (err) {
-      console.error(err);
+      toast.error(apiErrorMessage(err, 'Failed to update deal value'));
+    } finally {
+      if (mountedRef.current) setSavingDealValue(false);
     }
   };
 
   const handleUpdateAssignedTo = async () => {
+    if (savingAssignee) return;
+    setSavingAssignee(true);
     try {
       await api.patch(`leads/${id}/`, { assigned_to: assignedTo || null });
       setIsEditingAssignedTo(false);
+      toast.success('Assignee updated');
       fetchData();
-      import('react-hot-toast').then(m => m.toast.success('Assignee updated!'));
     } catch (err) {
-      console.error(err);
+      toast.error(apiErrorMessage(err, 'Failed to update assignee'));
+    } finally {
+      if (mountedRef.current) setSavingAssignee(false);
     }
   };
 
-  const openWhatsApp = async () => {
-    const phone = lead.phone?.replace(/\D/g, '');
-    if (!phone) return;
-    
-    // Log Activity
+  const logContactActivity = async (note) => {
+    // The Activity model has no 'whatsapp' type, so outreach is logged as a call activity.
+    if (!canWork) return; // read-only roles cannot add activities
     try {
-      await api.post('activities/', {
-        lead: id,
-        activity_type: 'call',
-        note: `Sent a WhatsApp message to ${lead.name}.`
-      });
+      await api.post('activities/', { lead: id, activity_type: 'call', note });
       fetchData();
     } catch (err) {
-      console.error(err);
+      toast.error(apiErrorMessage(err, 'Could not log this contact in the activity history.'));
     }
+  };
 
+  const openWhatsApp = () => {
+    const phone = lead.phone?.replace(/\D/g, '');
+    if (!phone) return;
+    // Open synchronously (before any await) so popup blockers allow it
     const text = encodeURIComponent(`Hello ${lead.name}, this is ${user?.username} from CRM. I wanted to follow up with you regarding our recent discussion.`);
-    window.open(`https://wa.me/${phone}?text=${text}`, '_blank');
+    window.open(`https://wa.me/${phone}?text=${text}`, '_blank', 'noopener,noreferrer');
+    logContactActivity(`Opened WhatsApp chat with ${lead.name}.`);
   };
 
-  const handleVoIPCall = async () => {
-    const phone = lead.phone?.replace(/\D/g, '');
-    if (!phone) return;
-    
-    // Mock VoIP call notification
-    const callingToast = toast.loading(`Initiating VoIP call...`, { 
-      style: { background: 'var(--bg-tertiary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)' } 
-    });
-    
-    // Log Activity
-    try {
-      await api.post('activities/', {
-        lead: id,
-        activity_type: 'call',
-        note: `Direct VoIP Call initiated to ${lead.name}.`
-      });
-      
-      setTimeout(() => {
-        toast.dismiss(callingToast);
-        toast.success(`Voice connection established with ${lead.name}`, { icon: '📞' });
-        fetchData();
-      }, 2000);
-      
-    } catch (err) {
-      console.error(err);
-      toast.error('Could not initiate VoIP call.');
-    }
+  // The Call button is a plain tel: link (opens the phone / softphone app). There is no
+  // telephony integration, so we only log that a call was started from the CRM.
+  const handlePhoneCall = () => {
+    logContactActivity(`Call started from the CRM (phone dialer) to ${lead.name}.`);
   };
 
   const handleFileUpload = async (e, isRecording = false) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file || uploading) return;
 
     const formData = new FormData();
     formData.append('file', file);
@@ -391,88 +411,83 @@ const LeadDetails = () => {
       toast.success(isRecording ? 'Recording uploaded successfully!' : 'Document uploaded successfully!', { id: uploadToast });
       fetchData();
     } catch (err) {
-      console.error(err);
-      let errorMsg = 'Upload failed';
-      if (err.response && err.response.data) {
-        const data = err.response.data;
-        if (typeof data === 'string') {
-          errorMsg = data;
-        } else if (data.detail) {
-          errorMsg = data.detail;
-        } else {
-          errorMsg = JSON.stringify(data);
-        }
-      }
-      toast.error(`Error: ${errorMsg}`, { id: uploadToast });
+      // Surfaces the backend's 400 message (e.g. file type not allowed / file too large)
+      toast.error(apiErrorMessage(err, 'Upload failed'), { id: uploadToast });
     } finally {
-      setUploading(false);
-      e.target.value = '';
+      if (mountedRef.current) setUploading(false);
+      input.value = '';
     }
   };
 
   const handleDeleteDocument = async (docId) => {
-    if (window.confirm('Delete this document?')) {
-      try {
-        await api.delete(`documents/${docId}/`);
-        fetchData();
-      } catch (err) {
-        console.error(err);
-      }
-    }
-  };
-
-  const handleDeleteQuotation = async (qId) => {
-    if (window.confirm("Are you sure you want to delete this quotation?")) {
-      try {
-        await api.delete(`quotations/${qId}/`);
-        fetchData();
-        toast.success("Quotation deleted");
-      } catch (err) {
-        console.error(err);
-        toast.error("Failed to delete quotation");
-      }
+    const ok = await confirmDialog({
+      title: 'Delete document?',
+      message: 'The file will be removed from this lead permanently.',
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`documents/${docId}/`);
+      toast.success('Document deleted');
+      fetchData();
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to delete document'));
     }
   };
 
   const handlePostActivity = async (e) => {
-    e.preventDefault();
-    if (!note) return;
+    if (e) e.preventDefault();
+    if (!note.trim() || postingActivity) return;
+    setPostingActivity(true);
     try {
       await api.post('activities/', {
         lead: id,
         activity_type: activityType,
-        note: note
+        note: note.trim()
       });
       setNote('');
+      toast.success('Activity saved');
       fetchData();
     } catch (err) {
-      console.error(err);
+      toast.error(apiErrorMessage(err, 'Failed to save activity'));
+    } finally {
+      if (mountedRef.current) setPostingActivity(false);
     }
   };
 
   const handleDeleteActivity = async (actId) => {
-    if (window.confirm('Are you sure you want to delete this activity from history?')) {
-      try {
-        await api.delete(`activities/${actId}/`);
-        fetchData();
-        toast.success('Activity deleted from history');
-      } catch (err) {
-        console.error(err);
-        toast.error('Failed to delete activity');
-      }
+    const ok = await confirmDialog({
+      title: 'Delete activity?',
+      message: 'This entry will be removed from the interaction history.',
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`activities/${actId}/`);
+      fetchData();
+      toast.success('Activity deleted from history');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to delete activity'));
     }
   };
 
   const handleDeleteAudit = async (auditId) => {
-    if (window.confirm('Are you sure you want to delete this audit entry?')) {
-      try {
-        await api.delete(`audit-logs/${auditId}/`);
-        fetchData();
-        toast.success('Audit entry deleted');
-      } catch (err) {
-        console.error(err);
-        toast.error('Failed to delete audit entry');
-      }
+    if (!isAdmin) return;
+    const ok = await confirmDialog({
+      title: 'Delete audit entry?',
+      message: 'Audit entries are the change history of this lead. This cannot be undone.',
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`audit-logs/${auditId}/`);
+      fetchData();
+      toast.success('Audit entry deleted');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to delete audit entry'));
     }
   };
 
@@ -488,9 +503,17 @@ const LeadDetails = () => {
     setShowReminderModal(true);
   };
 
+  const closeReminderModal = () => {
+    if (savingReminder) return;
+    setShowReminderModal(false);
+    setEditingReminderId(null);
+    setReminderNote('');
+    setReminderDate('');
+  };
+
   const handleScheduleReminder = async (e) => {
-    e.preventDefault();
-    if (!reminderNote || !reminderDate) return;
+    if (e) e.preventDefault();
+    if (!reminderNote.trim() || !reminderDate || savingReminder) return;
 
     if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
       toast.error("Follow-up / next dates cannot be scheduled for leads in Lost or Next Intake stages.");
@@ -501,10 +524,11 @@ const LeadDetails = () => {
       toast.error("Mandatory: You must upload a document or call recording before scheduling a follow-up date.");
       return;
     }
+    setSavingReminder(true);
     try {
       const payload = {
         lead: id,
-        note: reminderNote,
+        note: reminderNote.trim(),
         scheduled_at: new Date(reminderDate).toISOString()
       };
       
@@ -518,26 +542,12 @@ const LeadDetails = () => {
       setEditingReminderId(null);
       setReminderNote('');
       setReminderDate('');
+      toast.success(editingReminderId ? 'Follow-up updated' : 'Follow-up scheduled');
       fetchData();
     } catch (err) {
-      console.error(err);
-      let errorMsg = 'Failed to schedule reminder';
-      if (err.response && err.response.data) {
-        const data = err.response.data;
-        if (typeof data === 'string') {
-          errorMsg = data;
-        } else if (data.detail) {
-          errorMsg = data.detail;
-        } else if (data.non_field_errors && data.non_field_errors[0]) {
-          errorMsg = data.non_field_errors[0];
-        } else {
-          const firstKey = Object.keys(data)[0];
-          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
-            errorMsg = data[firstKey][0];
-          }
-        }
-      }
-      toast.error(errorMsg);
+      toast.error(apiErrorMessage(err, 'Failed to schedule reminder'));
+    } finally {
+      if (mountedRef.current) setSavingReminder(false);
     }
   };
 
@@ -567,18 +577,25 @@ const LeadDetails = () => {
       await api.patch(`reminders/${reminderId}/`, { status: newStatus });
       fetchData();
     } catch (err) {
-      console.error(err);
+      toast.error(apiErrorMessage(err, 'Failed to update follow-up status'));
     }
   };
 
   const handleDeleteLead = async () => {
-    if (window.confirm("Are you sure you want to delete this lead? This action cannot be undone.")) {
-      try {
-        await api.delete(`leads/${id}/`);
-        navigate('/leads');
-      } catch (err) {
-        console.error(err);
-      }
+    setShowOptions(false);
+    const ok = await confirmDialog({
+      title: 'Delete this lead?',
+      message: `${lead?.name || 'This lead'} and its history, documents and follow-ups will be deleted. This cannot be undone.`,
+      confirmText: 'Delete lead',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`leads/${id}/`);
+      toast.success('Lead deleted');
+      navigate('/leads');
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Failed to delete lead'));
     }
   };
 
@@ -595,6 +612,7 @@ const LeadDetails = () => {
           <ArrowLeft size={16} /> {isMobile ? 'Back' : 'Back to Leads'}
         </button>
         
+        {canWork && (
         <div style={{ display: 'flex', gap: '12px', position: 'relative', flex: isMobile ? 1 : 'none' }}>
           <button 
             className="btn-secondary" 
@@ -666,7 +684,7 @@ const LeadDetails = () => {
                     <Database size={16} /> Enter Data
                   </button>
                   <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
-                  {user && !['sales', 'agent'].includes(user.role) && (
+                  {canManage && (
                     <button 
                       onClick={handleDeleteLead}
                       style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--danger)', cursor: 'pointer' }}
@@ -679,10 +697,17 @@ const LeadDetails = () => {
             )}
           </AnimatePresence>
         </div>
+        )}
       </div>
 
+      {!canWork && (
+        <div role="note" style={{ marginBottom: '24px', padding: '12px 16px', background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+          You have read-only access to this lead.
+        </div>
+      )}
+
       {/* Follow-up Accountability Banner */}
-      {lead.is_at_risk && (
+      {lead.is_at_risk && canWork && (
         <motion.div 
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -705,10 +730,11 @@ const LeadDetails = () => {
               <p style={{ fontSize: '13px', margin: 0, opacity: 0.8 }}>This lead has been contacted, but no future follow-up task or reminder is set. Don't lose this prospect!</p>
             </div>
           </div>
-          <button 
-            onClick={() => setShowReminderModal(true)}
-            style={{ 
-              background: '#f59e0b', 
+          <button
+            type="button"
+            onClick={handleOpenScheduleReminder}
+            style={{
+              background: '#f59e0b',
               color: 'white', 
               border: 'none', 
               padding: '8px 20px', 
@@ -761,9 +787,10 @@ const LeadDetails = () => {
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px' }}>
                 <div style={{ position: 'relative' }}>
                   <select
-                    value={lead.stage}
+                    aria-label="Lead stage"
+                    value={lead.stage ?? ''}
                     onChange={(e) => handleUpdateLeadStage(e.target.value)}
-                    disabled={updatingStage}
+                    disabled={updatingStage || !canWork}
                     style={{
                       fontSize: '11px',
                       fontWeight: '700',
@@ -774,8 +801,7 @@ const LeadDetails = () => {
                       letterSpacing: '0.02em',
                       border: 'none',
                       appearance: 'none',
-                      cursor: 'pointer',
-                      outline: 'none',
+                      cursor: updatingStage ? 'wait' : 'pointer',
                       backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
                       backgroundRepeat: 'no-repeat',
                       backgroundPosition: 'right 8px center',
@@ -843,7 +869,7 @@ const LeadDetails = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                   <h3 style={{ fontSize: '13px', textTransform: 'uppercase', color: 'var(--text-secondary)', margin: 0, letterSpacing: '0.05em' }}>About</h3>
-                  {lead?.collect_demographics !== false && (
+                  {canWork && lead?.collect_demographics !== false && (
                     <button 
                       onClick={() => setIsDataModalOpen(true)}
                       style={{ 
@@ -870,9 +896,9 @@ const LeadDetails = () => {
                   <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
                     <Mail size={16} />
                   </div>
-                  <div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Email Address</p>
-                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.email || '—'}</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere' }}>{lead.email || '—'}</p>
                   </div>
                 </div>
 
@@ -880,25 +906,29 @@ const LeadDetails = () => {
                   <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-secondary)' }}>
                     <Phone size={16} />
                   </div>
-                  <div style={{ flex: 1 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Phone Number</p>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.phone || '—'}</p>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere', minWidth: 0 }}>{lead.phone || '—'}</p>
                       {lead.phone && (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button 
-                            onClick={handleVoIPCall}
-                            style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', cursor: 'pointer', padding: '4px', display: 'flex' }}
-                            title="Call via VoIP"
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <a
+                            href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`}
+                            onClick={handlePhoneCall}
+                            aria-label={`Call ${lead.name} on ${lead.phone}`}
+                            title="Call (opens your phone dialer)"
+                            style={{ minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '10px', color: 'var(--brand-blue)', background: 'var(--bg-tertiary)' }}
                           >
-                            <PhoneCall size={16} />
-                          </button>
-                          <button 
+                            <PhoneCall size={18} aria-hidden="true" />
+                          </a>
+                          <button
+                            type="button"
                             onClick={openWhatsApp}
-                            style={{ background: 'none', border: 'none', color: '#25D366', cursor: 'pointer', padding: '4px', display: 'flex' }}
-                            title="Send WhatsApp Message"
+                            aria-label={`Send WhatsApp message to ${lead.name}`}
+                            title="Send WhatsApp message"
+                            style={{ minWidth: '44px', minHeight: '44px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '10px', border: 'none', background: 'var(--bg-tertiary)', cursor: 'pointer' }}
                           >
-                            <MessageCircle size={16} fill="#25D366" color="white" />
+                            <MessageCircle size={18} fill="#25D366" color="white" aria-hidden="true" />
                           </button>
                         </div>
                       )}
@@ -974,7 +1004,7 @@ const LeadDetails = () => {
                       </div>
                       <div>
                         <p style={{ fontSize: '12px', color: iconColor, marginBottom: '2px', fontWeight: '600' }}>{label}</p>
-                        <p style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)' }}>{lead.lost_reason}</p>
+                        <p style={{ fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{lead.lost_reason}</p>
                       </div>
                     </div>
                   );
@@ -989,22 +1019,30 @@ const LeadDetails = () => {
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Deal Value (INR)</p>
                     {isEditingDealValue ? (
                       <div style={{ display: 'flex', gap: '4px' }}>
-                        <input 
-                          type="number" 
+                        <input
+                          type="number"
+                          aria-label="Deal value in INR"
                           value={dealValue}
                           onChange={e => setDealValue(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') handleUpdateDealValue();
+                            if (e.key === 'Escape') setIsEditingDealValue(false);
+                          }}
                           className="glass-input"
                           style={{ padding: '4px 8px', fontSize: '13px', width: '100px' }}
                           autoFocus
                         />
-                        <button onClick={handleUpdateDealValue} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Save</button>
+                        <button type="button" onClick={handleUpdateDealValue} disabled={savingDealValue} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>{savingDealValue ? 'Saving…' : 'Save'}</button>
+                        <button type="button" onClick={() => { setIsEditingDealValue(false); setDealValue(lead.deal_value || '0.00'); }} disabled={savingDealValue} className="btn-secondary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Cancel</button>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <p style={{ fontSize: '16px', fontWeight: '700', color: 'var(--brand-blue)' }}>₹{parseFloat(lead.deal_value || 0).toLocaleString('en-IN')}</p>
-                        <button onClick={() => setIsEditingDealValue(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                          <Edit3 size={12} />
+                        {canWork && (
+                        <button type="button" aria-label="Edit deal value" onClick={() => setIsEditingDealValue(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px' }}>
+                          <Edit3 size={12} aria-hidden="true" />
                         </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1030,6 +1068,7 @@ const LeadDetails = () => {
                       <div style={{ display: 'flex', gap: '4px' }}>
                         <select
                           className="glass-input"
+                          aria-label="Assign lead to"
                           value={assignedTo}
                           onChange={e => setAssignedTo(e.target.value)}
                           style={{ padding: '4px 8px', fontSize: '13px', width: '140px', borderRadius: '4px' }}
@@ -1037,14 +1076,17 @@ const LeadDetails = () => {
                           <option value="">Unassigned</option>
                           {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
                         </select>
-                        <button onClick={handleUpdateAssignedTo} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Save</button>
+                        <button type="button" onClick={handleUpdateAssignedTo} disabled={savingAssignee} className="btn-primary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>{savingAssignee ? 'Saving…' : 'Save'}</button>
+                        <button type="button" onClick={() => { setIsEditingAssignedTo(false); setAssignedTo(lead.assigned_to || ''); }} disabled={savingAssignee} className="btn-secondary" style={{ padding: '4px 8px', fontSize: '11px', borderRadius: '4px' }}>Cancel</button>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.assigned_to_name || 'Unassigned'}</p>
-                        <button onClick={() => setIsEditingAssignedTo(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-                          <Edit3 size={12} />
+                        {canManage && (
+                        <button type="button" aria-label="Change assignee" onClick={() => setIsEditingAssignedTo(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px' }}>
+                          <Edit3 size={12} aria-hidden="true" />
                         </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1058,16 +1100,18 @@ const LeadDetails = () => {
               <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Database size={16} color="var(--brand-blue)" /> Custom Information
               </h3>
+              {canWork && (
               <button onClick={() => setIsEditModalOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <Edit3 size={12} /> Edit
               </button>
+              )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {lead.custom_values?.length > 0 ? (
                 lead.custom_values.map(val => (
                   <div key={val.id}>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>{val.field_label}</p>
-                    <p style={{ fontSize: '14px', fontWeight: '500' }}>{val.value}</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{val.value}</p>
                   </div>
                 ))
               ) : (
@@ -1083,16 +1127,18 @@ const LeadDetails = () => {
               <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Paperclip size={16} color="var(--brand-blue)" /> Documents
               </h3>
+              {canWork && (
               <div style={{ display: 'flex', gap: '12px' }}>
-                <label style={{ cursor: 'pointer', color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Phone size={14} /> Upload Recording
-                  <input type="file" accept="audio/*,video/*" hidden onChange={(e) => handleFileUpload(e, true)} disabled={uploading} />
+                <label aria-disabled={uploading || undefined} style={{ cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.5 : 1, color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Phone size={14} aria-hidden="true" /> {uploading ? 'Uploading…' : 'Upload Recording'}
+                  <input type="file" accept="audio/*,video/mp4" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }} onChange={(e) => handleFileUpload(e, true)} disabled={uploading} />
                 </label>
-                <label style={{ cursor: 'pointer', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Plus size={14} /> Upload
-                  <input type="file" hidden onChange={(e) => handleFileUpload(e, false)} disabled={uploading} />
+                <label aria-disabled={uploading || undefined} style={{ cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.5 : 1, color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Plus size={14} aria-hidden="true" /> Upload
+                  <input type="file" accept=".pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,audio/*,video/mp4" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }} onChange={(e) => handleFileUpload(e, false)} disabled={uploading} />
                 </label>
               </div>
+              )}
             </div>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1107,12 +1153,14 @@ const LeadDetails = () => {
                       <p style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{(doc.file_size / 1024).toFixed(1)} KB</p>
                     </div>
                     <div style={{ display: 'flex', gap: '4px' }}>
-                      <a href={doc.file} target="_blank" rel="noreferrer" style={{ color: 'var(--text-secondary)', padding: '4px' }}>
-                        <Download size={14} />
+                      <a href={doc.file} target="_blank" rel="noreferrer" aria-label={`Open ${doc.file_name}`} style={{ color: 'var(--text-secondary)', padding: '6px', display: 'inline-flex' }}>
+                        <Download size={14} aria-hidden="true" />
                       </a>
-                      <button onClick={() => handleDeleteDocument(doc.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', padding: '4px', cursor: 'pointer' }}>
-                        <X size={14} />
+                      {canManage && (
+                      <button type="button" aria-label={`Delete ${doc.file_name}`} onClick={() => handleDeleteDocument(doc.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', padding: '6px', cursor: 'pointer', display: 'inline-flex' }}>
+                        <X size={14} aria-hidden="true" />
                       </button>
+                      )}
                     </div>
                   </div>
                 ))
@@ -1132,6 +1180,7 @@ const LeadDetails = () => {
           className="lead-main-col"
           style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
         >
+          {canWork && (
           <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
             <div style={{ padding: '20px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
               <h3 style={{ fontSize: '16px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1150,6 +1199,7 @@ const LeadDetails = () => {
                   <button
                     key={type.id}
                     type="button"
+                    aria-pressed={activityType === type.id}
                     onClick={() => setActivityType(type.id)}
                     style={{
                       flex: 1,
@@ -1174,8 +1224,10 @@ const LeadDetails = () => {
               </div>
               
               <div style={{ padding: '24px' }}>
-                <textarea 
-                  className="glass-input" 
+                <textarea
+                  className="glass-input"
+                  aria-label="Activity note"
+                  aria-describedby="activity-submit-hint"
                   placeholder={
                     activityType === 'call' ? 'What was discussed on the call?' :
                     activityType === 'email' ? 'Draft your email notes here...' :
@@ -1185,21 +1237,23 @@ const LeadDetails = () => {
                   value={note}
                   onChange={e => setNote(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    // Enter inserts a newline; Ctrl/Cmd+Enter saves
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
                       handlePostActivity(e);
                     }
                   }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '16px' }}>
-                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Press <kbd style={{ background: 'var(--bg-tertiary)', padding: '2px 4px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>Enter</kbd> to save</span>
-                  <button type="submit" className="btn-primary" style={{ padding: '10px 32px', borderRadius: '24px' }}>
-                    Save Activity
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+                  <span id="activity-submit-hint" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Press <kbd style={{ background: 'var(--bg-tertiary)', padding: '2px 4px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>Ctrl</kbd> + <kbd style={{ background: 'var(--bg-tertiary)', padding: '2px 4px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>Enter</kbd> to save</span>
+                  <button type="submit" className="btn-primary" disabled={postingActivity || !note.trim()} style={{ padding: '10px 32px', borderRadius: '24px' }}>
+                    {postingActivity ? 'Saving…' : 'Save Activity'}
                   </button>
                 </div>
               </div>
             </form>
           </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px' }}>
@@ -1207,44 +1261,43 @@ const LeadDetails = () => {
                 <Clock size={18} color="var(--text-secondary)" /> {activeTab === 'activity' ? 'Interaction History' : 'Audit Trail'}
               </h3>
               
-              <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', maxWidth: isMobile ? 'calc(100vw - 40px)' : 'none' }}>
-                <button 
-                  onClick={() => setActiveTab('activity')}
-                  style={{ 
-                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
-                    background: activeTab === 'activity' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
-                    color: activeTab === 'activity' ? 'white' : 'var(--text-secondary)',
-                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
-                  }}
-                >
-                  Interactions
-                </button>
-                <button 
-                  onClick={() => setActiveTab('audit')}
-                  style={{ 
-                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
-                    background: activeTab === 'audit' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
-                    color: activeTab === 'audit' ? 'white' : 'var(--text-secondary)',
-                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
-                  }}
-                >
-                  Audit
-                </button>
-                <button 
-                  onClick={() => setActiveTab('calls')}
-                  style={{ 
-                    padding: '6px 12px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
-                    background: activeTab === 'calls' ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
-                    color: activeTab === 'calls' ? 'white' : 'var(--text-secondary)',
-                    border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
-                  }}
-                >
-                  Calls
-                </button>
+              <div role="tablist" aria-label="Lead history" style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', maxWidth: isMobile ? 'calc(100vw - 40px)' : 'none' }}>
+                {[
+                  { id: 'activity', label: 'Interactions' },
+                  { id: 'audit', label: 'Audit' },
+                  { id: 'calls', label: 'Calls' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`lead-tab-${tab.id}`}
+                    aria-selected={activeTab === tab.id}
+                    aria-controls="lead-history-panel"
+                    tabIndex={activeTab === tab.id ? 0 : -1}
+                    onClick={() => setActiveTab(tab.id)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+                      const order = ['activity', 'audit', 'calls'];
+                      const idx = order.indexOf(activeTab);
+                      const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+                      setActiveTab(next);
+                      document.getElementById(`lead-tab-${next}`)?.focus();
+                    }}
+                    style={{ 
+                      padding: '8px 14px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
+                      background: activeTab === tab.id ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
+                      color: activeTab === tab.id ? 'white' : 'var(--text-secondary)',
+                      border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
             
-            <div style={{ position: 'relative', paddingLeft: '32px' }}>
+            <div id="lead-history-panel" role="tabpanel" aria-labelledby={`lead-tab-${activeTab}`} style={{ position: 'relative', paddingLeft: '32px' }}>
               <div style={{ position: 'absolute', top: '16px', bottom: '16px', left: '11px', width: '2px', background: 'var(--border-color)', zIndex: 0 }} />
               
               <AnimatePresence mode="wait">
@@ -1296,8 +1349,10 @@ const LeadDetails = () => {
                                   <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                     {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                   </span>
-                                  {item.type === 'activity' && (
+                                  {item.type === 'activity' && canWork && (
                                     <button 
+                                      type="button"
+                                      aria-label="Delete activity"
                                       onClick={() => handleDeleteActivity(item.raw.id)}
                                       style={{ 
                                         background: 'none', 
@@ -1314,8 +1369,10 @@ const LeadDetails = () => {
                                       <Trash2 size={14} />
                                     </button>
                                   )}
-                                  {item.type === 'document' && (
+                                  {item.type === 'document' && canManage && (
                                     <button 
+                                      type="button"
+                                      aria-label="Delete uploaded file"
                                       onClick={() => handleDeleteDocument(item.raw.id)}
                                       style={{ 
                                         background: 'none', 
@@ -1334,7 +1391,7 @@ const LeadDetails = () => {
                                   )}
                                 </div>
                               </div>
-                              <p style={{ fontSize: '14px', margin: 0, lineHeight: '1.6', color: 'var(--text-primary)' }}>{item.note}</p>
+                              <p style={{ fontSize: '14px', margin: 0, lineHeight: '1.6', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.note}</p>
                               {item.type === 'document' && (
                                 <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
                                   {item.is_recording ? (
@@ -1363,7 +1420,7 @@ const LeadDetails = () => {
                         No audit history available.
                       </div>
                     ) : (
-                      auditLogs.sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).map((log) => (
+                      [...auditLogs].sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).map((log) => (
                         <div key={log.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
                           <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #ef4444', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
                             <Edit3 size={12} />
@@ -1375,13 +1432,16 @@ const LeadDetails = () => {
                                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                   {new Date(log.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                 </span>
-                                <button 
+                                {isAdmin && (
+                                <button
+                                  type="button"
+                                  aria-label="Delete audit entry"
                                   onClick={() => handleDeleteAudit(log.id)}
-                                  style={{ 
-                                    background: 'none', 
-                                    border: 'none', 
-                                    color: 'var(--danger)', 
-                                    cursor: 'pointer', 
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: 'var(--danger)',
+                                    cursor: 'pointer',
                                     padding: '4px',
                                     opacity: 0.5,
                                     transition: 'opacity 0.2s'
@@ -1391,17 +1451,18 @@ const LeadDetails = () => {
                                 >
                                   <Trash2 size={14} />
                                 </button>
+                                )}
                               </div>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                               <div style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fee2e2', borderRadius: '8px', fontSize: '13px', color: '#991b1b' }}>
                                 <span style={{ fontSize: '10px', display: 'block', marginBottom: '2px', opacity: 0.6 }}>PREVIOUS</span>
-                                <span style={{ fontWeight: '600' }}>{log.old_value || 'None'}</span>
+                                <span style={{ fontWeight: '600', overflowWrap: 'anywhere' }}>{log.old_value || 'None'}</span>
                               </div>
                               <ArrowRight size={14} color="#ef4444" />
                               <div style={{ padding: '8px 12px', background: 'rgba(30, 58, 138, 0.04)', border: '1px solid rgba(30, 58, 138, 0.1)', borderRadius: '8px', fontSize: '13px', color: 'var(--brand-blue)' }}>
                                 <span style={{ fontSize: '10px', display: 'block', marginBottom: '2px', opacity: 0.6 }}>UPDATED TO</span>
-                                <span style={{ fontWeight: '700' }}>{log.new_value}</span>
+                                <span style={{ fontWeight: '700', overflowWrap: 'anywhere' }}>{log.new_value}</span>
                               </div>
                             </div>
                           </div>
@@ -1425,7 +1486,7 @@ const LeadDetails = () => {
                               </div>
                               <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #10b981', background: 'white' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Voice Connection Established</span>
+                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#059669', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Call Record</span>
                                   <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                     {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                   </span>
@@ -1460,7 +1521,10 @@ const LeadDetails = () => {
                                     <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                       {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                     </span>
+                                    {canManage && (
                                     <button 
+                                      type="button"
+                                      aria-label="Delete uploaded file"
                                       onClick={() => handleDeleteDocument(item.raw.id)}
                                       style={{ 
                                         background: 'none', 
@@ -1476,6 +1540,7 @@ const LeadDetails = () => {
                                     >
                                       <Trash2 size={14} />
                                     </button>
+                                    )}
                                   </div>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
@@ -1519,9 +1584,9 @@ const LeadDetails = () => {
                 <div style={{ padding: '14px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '12px', color: '#ef4444', fontSize: '13px', fontWeight: '600', textAlign: 'center', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                   <AlertCircle size={16} /> Next date / intake cannot be scheduled for {lead?.stage_name || 'this'} stage.
                 </div>
-              ) : (
-                <button 
-                  className="btn-primary" 
+              ) : canWork && (
+                <button
+                  className="btn-primary"
                   onClick={handleOpenScheduleReminder}
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', marginBottom: '24px', padding: '12px 16px', borderRadius: '12px', background: 'var(--brand-blue)', color: 'white' }}
                 >
@@ -1540,12 +1605,12 @@ const LeadDetails = () => {
                     >
                       <AlertCircle size={24} style={{ color: 'var(--text-secondary)', margin: '0 auto 12px', opacity: 0.5 }} />
                       <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>No reminders scheduled.</p>
-                      {(!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                      {canWork && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
                         <button onClick={handleOpenScheduleReminder} style={{ background: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', marginTop: '12px' }}>Click to add one</button>
                       )}
                     </motion.div>
                   ) : (
-                    reminders.sort((a,b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).map(rem => (
+                    [...reminders].sort((a,b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).map(rem => (
                       <motion.div 
                         key={rem.id} 
                         initial={{ opacity: 0, y: 10 }}
@@ -1556,7 +1621,7 @@ const LeadDetails = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <select 
                               value={rem.status}
-                              disabled={!isLstAgent && isLostOrNextIntake(lead?.stage_name)}
+                              disabled={!canWork || (!isLstAgent && isLostOrNextIntake(lead?.stage_name))}
                               onChange={(e) => handleToggleReminderStatus(rem.id, e.target.value)}
                               style={{ 
                                 border: 'none', 
@@ -1579,13 +1644,13 @@ const LeadDetails = () => {
                               Task
                             </span>
                           </div>
-                          {rem.status === 'pending' && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                          {canWork && rem.status === 'pending' && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
                             <button onClick={() => openEditReminder(rem)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <Edit3 size={12} /> Edit
                             </button>
                           )}
                         </div>
-                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', marginBottom: '12px', lineHeight: '1.4', paddingLeft: '4px' }}>{rem.note}</p>
+                        <p style={{ fontSize: '13px', color: 'var(--text-primary)', marginBottom: '12px', lineHeight: '1.4', paddingLeft: '4px', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{rem.note}</p>
                         <div style={{ fontSize: '11px', fontWeight: '600', color: 'var(--brand-blue)', display: 'flex', alignItems: 'center', gap: '6px', paddingLeft: '4px' }}>
                           <Calendar size={12} /> {new Date(rem.scheduled_at).toLocaleDateString()} at {new Date(rem.scheduled_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                         </div>
@@ -1600,75 +1665,51 @@ const LeadDetails = () => {
       </div>
 
       {/* Reminder Modal */}
-      <AnimatePresence>
-        {showReminderModal && (
-          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => { setShowReminderModal(false); setEditingReminderId(null); setReminderNote(''); setReminderDate(''); }}
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)' }} 
-            />
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="glass-card" 
-              style={{ width: '420px', padding: '32px', position: 'relative', zIndex: 1001, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}
-            >
-              <h3 style={{ fontSize: '20px', marginBottom: '8px', fontWeight: '700' }}>{editingReminderId ? 'Edit Follow-up' : 'Schedule Follow-up'}</h3>
-              <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>Set a reminder to keep this lead moving through your pipeline.</p>
-              
-              <form onSubmit={handleScheduleReminder}>
-                <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>What needs to be done?</label>
-                  <textarea 
-                    className="glass-input" 
-                    autoFocus
-                    required
-                    placeholder="E.g., Call to discuss the customized plan..."
-                    style={{ minHeight: '100px', resize: 'vertical' }}
-                    value={reminderNote}
-                    onChange={e => setReminderNote(e.target.value)}
-                  />
-                </div>
-                <div style={{ marginBottom: '32px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>When is it due?</label>
-                  <input 
-                    type="datetime-local" 
-                    className="glass-input" 
-                    required
-                    value={reminderDate}
-                    onChange={e => setReminderDate(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-                  <button type="button" onClick={() => { setShowReminderModal(false); setEditingReminderId(null); setReminderNote(''); setReminderDate(''); }} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
-                    Schedule Task
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
+      <Dialog
+        open={showReminderModal}
+        onClose={closeReminderModal}
+        title={editingReminderId ? 'Edit Follow-up' : 'Schedule Follow-up'}
+        maxWidth={480}
+        closeOnBackdrop={!savingReminder}
+        footer={(
+          <>
+            <button type="button" onClick={closeReminderModal} disabled={savingReminder} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
+              Cancel
+            </button>
+            <button type="submit" form="lead-reminder-form" disabled={savingReminder} className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
+              {savingReminder ? 'Saving…' : (editingReminderId ? 'Save Changes' : 'Schedule Task')}
+            </button>
+          </>
         )}
-      </AnimatePresence>
-      {/* Quotation Modal */}
-      {lead && (
-        <QuotationModal 
-          isOpen={showQuotationModal} 
-          onClose={() => {
-            setShowQuotationModal(false);
-            setSelectedQuotation(null);
-          }} 
-          lead={lead} 
-          existingQuotation={selectedQuotation}
-          onQuotationCreated={fetchData} 
-        />
-      )}
+      >
+        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '20px' }}>Set a reminder to keep this lead moving through your pipeline.</p>
+        <form id="lead-reminder-form" onSubmit={handleScheduleReminder}>
+          <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="lead-reminder-note" style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>What needs to be done?</label>
+            <textarea 
+              id="lead-reminder-note"
+              className="glass-input" 
+              data-autofocus
+              required
+              placeholder="E.g., Call to discuss the course options..."
+              style={{ minHeight: '100px', resize: 'vertical' }}
+              value={reminderNote}
+              onChange={e => setReminderNote(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="lead-reminder-date" style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>When is it due?</label>
+            <input 
+              id="lead-reminder-date"
+              type="datetime-local" 
+              className="glass-input" 
+              required
+              value={reminderDate}
+              onChange={e => setReminderDate(e.target.value)}
+            />
+          </div>
+        </form>
+      </Dialog>
 
       {/* Edit Lead Modal */}
       {lead && (
@@ -1677,74 +1718,69 @@ const LeadDetails = () => {
           onClose={() => setIsEditModalOpen(false)}
           onRefresh={fetchData}
           editLead={lead}
+          stages={stages}
+          users={users}
         />
       )}
 
       {/* Enter Lead Data Modal */}
-      <AnimatePresence>
-        {isDataModalOpen && (
-          <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsDataModalOpen(false)}
-              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)' }} 
-            />
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0, y: 20 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="glass-card" 
-              style={{ width: '420px', padding: '32px', position: 'relative', zIndex: 1001, boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}
-            >
-              <h3 style={{ fontSize: '20px', marginBottom: '8px', fontWeight: '700' }}>Enter Lead Data</h3>
-              <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '24px' }}>Provide additional details about the prospect.</p>
-              
-              <form onSubmit={handleSaveLeadData}>
-                <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Age</label>
-                  <input 
-                    type="number"
-                    className="glass-input" 
-                    placeholder="Enter age..."
-                    value={age}
-                    onChange={e => setAge(e.target.value)}
-                  />
-                </div>
-                <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Place</label>
-                  <input 
-                    type="text"
-                    className="glass-input" 
-                    placeholder="Enter place..."
-                    value={place}
-                    onChange={e => setPlace(e.target.value)}
-                  />
-                </div>
-                <div style={{ marginBottom: '32px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Qualification</label>
-                  <input 
-                    type="text"
-                    className="glass-input" 
-                    placeholder="Enter qualification..."
-                    value={qualification}
-                    onChange={e => setQualification(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-                  <button type="button" onClick={() => setIsDataModalOpen(false)} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
-                    Save Data
-                  </button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
+      <Dialog
+        open={isDataModalOpen}
+        onClose={() => { if (!savingLeadData) setIsDataModalOpen(false); }}
+        title="Enter Lead Data"
+        maxWidth={480}
+        closeOnBackdrop={!savingLeadData}
+        footer={(
+          <>
+            <button type="button" onClick={() => setIsDataModalOpen(false)} disabled={savingLeadData} className="btn-secondary" style={{ padding: '10px 20px', borderRadius: '8px' }}>
+              Cancel
+            </button>
+            <button type="submit" form="lead-data-form" disabled={savingLeadData} className="btn-primary" style={{ padding: '10px 24px', borderRadius: '8px' }}>
+              {savingLeadData ? 'Saving…' : 'Save Data'}
+            </button>
+          </>
         )}
-      </AnimatePresence>
+      >
+        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '20px' }}>Provide additional details about the prospect.</p>
+        <form id="lead-data-form" onSubmit={handleSaveLeadData}>
+          <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="lead-data-age" style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Age</label>
+            <input 
+              id="lead-data-age"
+              type="number"
+              min="1"
+              max="119"
+              inputMode="numeric"
+              className="glass-input" 
+              placeholder="Enter age..."
+              value={age}
+              onChange={e => setAge(e.target.value)}
+            />
+          </div>
+          <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="lead-data-place" style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Place</label>
+            <input 
+              id="lead-data-place"
+              type="text"
+              className="glass-input" 
+              placeholder="Enter place..."
+              value={place}
+              onChange={e => setPlace(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="lead-data-qualification" style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600', color: 'var(--text-primary)' }}>Qualification</label>
+            <input 
+              id="lead-data-qualification"
+              type="text"
+              className="glass-input" 
+              placeholder="Enter qualification..."
+              value={qualification}
+              onChange={e => setQualification(e.target.value)}
+            />
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 };

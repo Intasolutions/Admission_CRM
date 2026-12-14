@@ -1,123 +1,247 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  ArrowLeft, Mail, MessageSquare, Smartphone, 
-  Zap, Check, ExternalLink, Globe, 
+import { motion } from 'framer-motion';
+import toast from 'react-hot-toast';
+import {
+  ArrowLeft, Mail, MessageSquare, Smartphone,
+  Zap, Check, Globe, Clock,
   ShieldCheck, ArrowRight, Settings as SettingsIcon,
   Loader2, Facebook, Slack, Calendar, CreditCard,
   FileSpreadsheet
 } from 'lucide-react';
 import api from '../api/client';
-import IntegrationModal from '../components/IntegrationModal';
 import GoogleSheetsModal from '../components/GoogleSheetsModal';
+import { confirmDialog } from '../components/ui/confirm';
 
-
-const IntegrationCard = ({ icon: Icon, title, description, connected, color, delay, onToggle, loading }) => (
-  <motion.div 
+const IntegrationCard = ({ icon: Icon, title, description, connected, color, delay, comingSoon, onConnect, onDisconnect, onConfigure, loading }) => (
+  <motion.div
     initial={{ opacity: 0, y: 20 }}
     animate={{ opacity: 1, y: 0 }}
     transition={{ delay }}
-    whileHover={{ y: -5, boxShadow: '0 12px 24px -10px rgba(0,0,0,0.1)' }}
-    className="glass-card" 
-    style={{ 
-      display: 'flex', 
-      flexDirection: 'column', 
+    whileHover={comingSoon ? undefined : { y: -5, boxShadow: '0 12px 24px -10px rgba(0,0,0,0.1)' }}
+    className="glass-card"
+    aria-disabled={comingSoon || undefined}
+    style={{
+      display: 'flex',
+      flexDirection: 'column',
       gap: '24px',
       padding: '32px',
       position: 'relative',
       overflow: 'hidden',
       transition: 'all 0.3s ease',
-      height: '100%'
+      height: '100%',
+      opacity: comingSoon ? 0.72 : 1
     }}
   >
-    {connected && (
-      <div style={{ 
-        position: 'absolute', 
-        top: '20px', 
-        right: '20px', 
-        background: 'rgba(16, 185, 129, 0.1)', 
-        color: 'var(--success)', 
-        padding: '6px 12px', 
-        borderRadius: '20px', 
-        fontSize: '12px', 
+    {(connected || comingSoon) && (
+      <div style={{
+        position: 'absolute',
+        top: '20px',
+        right: '20px',
+        background: comingSoon ? 'var(--bg-tertiary, #f1f5f9)' : 'rgba(16, 185, 129, 0.1)',
+        color: comingSoon ? 'var(--text-secondary)' : 'var(--success-text, #047857)',
+        padding: '6px 12px',
+        borderRadius: '20px',
+        fontSize: '12px',
         fontWeight: '700',
         display: 'flex',
         alignItems: 'center',
         gap: '6px'
       }}>
-        <Check size={14} /> Connected
+        {comingSoon ? <><Clock size={14} aria-hidden="true" /> Coming soon</> : <><Check size={14} aria-hidden="true" /> Connected</>}
       </div>
     )}
 
-    <div style={{ 
-      width: '64px', 
-      height: '64px', 
-      borderRadius: '16px', 
-      background: `linear-gradient(135deg, ${color}15, ${color}30)`, 
-      display: 'flex', 
-      alignItems: 'center', 
-      justifyContent: 'center', 
-      color: color 
+    <div style={{
+      width: '64px',
+      height: '64px',
+      borderRadius: '16px',
+      background: `linear-gradient(135deg, ${color}15, ${color}30)`,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      color: color
     }}>
-      <Icon size={32} />
+      <Icon size={32} aria-hidden="true" />
     </div>
 
     <div style={{ flex: 1 }}>
       <h3 style={{ fontSize: '20px', fontWeight: '700', marginBottom: '8px', color: 'var(--text-primary)' }}>{title}</h3>
       <p style={{ fontSize: '15px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>{description}</p>
+      {comingSoon && connected && (
+        <p style={{ fontSize: '12px', color: 'var(--warning-text, #b45309)', marginTop: '8px' }}>
+          Settings were saved earlier but are not used by the CRM yet.
+        </p>
+      )}
     </div>
 
     <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
-      {connected ? (
-        <>
-          <button 
-            onClick={onToggle}
-            className="btn-secondary" 
-            style={{ flex: 1, padding: '10px', fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', border: '1px solid #ef4444', color: '#ef4444' }}
+      {comingSoon ? (
+        connected ? (
+          <button
+            type="button"
+            onClick={onDisconnect}
+            disabled={loading}
+            className="btn-secondary"
+            style={{ flex: 1, padding: '10px', fontSize: '14px', border: '1px solid #ef4444', color: 'var(--danger-text, #dc2626)' }}
           >
-            Disconnect
+            {loading ? 'Removing…' : 'Remove saved settings'}
           </button>
-          <button className="btn-secondary" style={{ width: '44px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <SettingsIcon size={16} />
+        ) : (
+          <button type="button" className="btn-secondary" disabled aria-disabled="true" style={{ flex: 1, cursor: 'not-allowed' }}>
+            Not available yet
+          </button>
+        )
+      ) : connected ? (
+        <>
+          <button
+            type="button"
+            onClick={onDisconnect}
+            disabled={loading}
+            className="btn-secondary"
+            style={{ flex: 1, padding: '10px', fontSize: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', border: '1px solid #ef4444', color: 'var(--danger-text, #dc2626)' }}
+          >
+            {loading ? <Loader2 className="animate-spin" size={16} aria-hidden="true" /> : 'Disconnect'}
+          </button>
+          <button
+            type="button"
+            onClick={onConfigure}
+            className="btn-secondary"
+            aria-label={`Configure ${title}`}
+            title={`Configure ${title}`}
+            style={{ width: '44px', minHeight: '44px', padding: '0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <SettingsIcon size={16} aria-hidden="true" />
           </button>
         </>
       ) : (
-        <button 
-          onClick={onToggle}
+        <button
+          type="button"
+          onClick={onConnect}
           disabled={loading}
-          className="btn-primary" 
-          style={{ 
-            flex: 1, 
-            background: color, 
-            display: 'flex', 
-            alignItems: 'center', 
-            justifyContent: 'center', 
+          className="btn-primary"
+          style={{
+            flex: 1,
+            background: color,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
             gap: '8px',
             boxShadow: `0 4px 12px ${color}30`
           }}
         >
-          {loading ? <Loader2 className="animate-spin" size={16} /> : <>Connect Service <ArrowRight size={16} /></>}
+          {loading ? <Loader2 className="animate-spin" size={16} aria-hidden="true" /> : <>Connect Service <ArrowRight size={16} aria-hidden="true" /></>}
         </button>
       )}
     </div>
   </motion.div>
 );
 
+// Only Google Sheets has a backend integration (the token-authenticated import webhook).
+// The rest are listed honestly as "Coming soon" until the backend supports them.
+const APPS = [
+  {
+    id: 'sheets',
+    icon: FileSpreadsheet,
+    title: "Google Sheets",
+    description: "Import new rows from a Google Sheet (e.g. Meta lead-ad exports) as leads automatically, via a secure Apps Script webhook.",
+    color: "#0f9d58"
+  },
+  {
+    id: 'gmail',
+    icon: Mail,
+    title: "Gmail / Outlook",
+    description: "Sync your business emails and track every interaction directly in the lead timeline.",
+    color: "#3b82f6",
+    comingSoon: true
+  },
+  {
+    id: 'whatsapp',
+    icon: MessageSquare,
+    title: "WhatsApp Business",
+    description: "Send template messages to leads and keep the conversation history on the lead record.",
+    color: "#25d366",
+    comingSoon: true
+  },
+  {
+    id: 'sms',
+    icon: Smartphone,
+    title: "SMS Gateway",
+    description: "Send personalized SMS follow-ups and automated reminders to improve conversion rates.",
+    color: "#8b5cf6",
+    comingSoon: true
+  },
+  {
+    id: 'zapier',
+    icon: Zap,
+    title: "Zapier",
+    description: "Connect the CRM with other apps using automation workflows.",
+    color: "#ff4f00",
+    comingSoon: true
+  },
+  {
+    id: 'webhooks',
+    icon: Globe,
+    title: "Webhooks",
+    description: "Send lead events to your own applications using signed REST webhooks.",
+    color: "#0ea5e9",
+    comingSoon: true
+  },
+  {
+    id: 'recaptcha',
+    icon: ShieldCheck,
+    title: "reCAPTCHA v3",
+    description: "Protect lead-capture forms from spam and bots.",
+    color: "#4285f4",
+    comingSoon: true
+  },
+  {
+    id: 'facebook',
+    icon: Facebook,
+    title: "Facebook Lead Ads",
+    description: "Receive Facebook / Instagram lead-ad submissions directly in the pipeline. (Today: export them to Google Sheets and use the Sheets import.)",
+    color: "#1877f2",
+    comingSoon: true
+  },
+  {
+    id: 'slack',
+    icon: Slack,
+    title: "Slack Alerts",
+    description: "Get notified in Slack when a new lead is assigned.",
+    color: "#4a154b",
+    comingSoon: true
+  },
+  {
+    id: 'calendar',
+    icon: Calendar,
+    title: "Google Calendar",
+    description: "Sync CRM follow-ups with your personal calendar.",
+    color: "#ea4335",
+    comingSoon: true
+  },
+  {
+    id: 'stripe',
+    icon: CreditCard,
+    title: "Stripe",
+    description: "Collect fees and track payments on the lead record.",
+    color: "#6772e5",
+    comingSoon: true
+  }
+];
+
 const Integrations = () => {
   const navigate = useNavigate();
   const [integrations, setIntegrations] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [togglingProvider, setTogglingProvider] = React.useState(null);
-  const [selectedProvider, setSelectedProvider] = React.useState(null);
   const [sheetsModalOpen, setSheetsModalOpen] = React.useState(false);
 
   const fetchIntegrations = async () => {
     try {
       const res = await api.get('integrations/');
-      setIntegrations(Array.isArray(res.data) ? res.data : []);
+      setIntegrations(Array.isArray(res.data) ? res.data : (res.data?.results || []));
     } catch (err) {
-      console.error('Fetch integrations error:', err);
+      toast.error(err?.response?.data?.detail || 'Could not load integrations.');
     } finally {
       setLoading(false);
     }
@@ -127,179 +251,90 @@ const Integrations = () => {
     fetchIntegrations();
   }, []);
 
-  const handleToggle = async (providerId) => {
-    // Google Sheets has its own dedicated setup modal
-    if (providerId === 'sheets') {
-      setSheetsModalOpen(true);
-      return;
-    }
-
-    const statusEntry = integrations.find(i => i.provider === providerId);
-    const isConnected = statusEntry ? statusEntry.is_connected : false;
-
-    // If already connected, disconnect directly
-    if (isConnected) {
-      setTogglingProvider(providerId);
-      try {
-        await api.post(`integrations/${providerId}/toggle/`);
-        await fetchIntegrations();
-      } catch (err) {
-        console.error('Toggle integration error:', err);
-      } finally {
-        setTogglingProvider(null);
-      }
-    } else {
-      // If not connected, open configuration modal
-      const app = apps.find(a => a.id === providerId);
-      setSelectedProvider(app);
+  const handleDisconnect = async (app) => {
+    const ok = await confirmDialog({
+      title: app.comingSoon ? `Remove ${app.title} settings?` : `Disconnect ${app.title}?`,
+      message: app.id === 'sheets'
+        ? 'New rows sent by your Google Sheet will be rejected until you connect again.'
+        : 'The saved settings will be marked as disconnected.',
+      confirmText: app.comingSoon ? 'Remove' : 'Disconnect',
+      danger: true,
+    });
+    if (!ok) return;
+    setTogglingProvider(app.id);
+    try {
+      // The toggle endpoint flips is_connected when no config_data is sent
+      await api.post(`integrations/${app.id}/toggle/`);
+      toast.success(`${app.title} disconnected`);
+      await fetchIntegrations();
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || `Failed to disconnect ${app.title}`);
+    } finally {
+      setTogglingProvider(null);
     }
   };
 
-  const apps = [
-    {
-      id: 'gmail',
-      icon: Mail,
-      title: "Gmail / Outlook",
-      description: "Sync your business emails and track every interaction directly in the lead timeline.",
-      color: "#3b82f6"
-    },
-    {
-      id: 'whatsapp',
-      icon: MessageSquare,
-      title: "WhatsApp Business",
-      description: "Broadcast automated welcome messages and instant notification alerts to new leads.",
-      color: "#25d366"
-    },
-    {
-      id: 'sms',
-      icon: Smartphone,
-      title: "SMS Gateway",
-      description: "Send personalized SMS follow-ups and automated reminders to improve conversion rates.",
-      color: "#8b5cf6"
-    },
-    {
-      id: 'zapier',
-      icon: Zap,
-      title: "Zapier",
-      description: "Unlock infinite possibilities by connecting with 3000+ apps using custom automation workflows.",
-      color: "#ff4f00"
-    },
-    {
-      id: 'webhooks',
-      icon: Globe,
-      title: "Webhooks",
-      description: "Real-time data synchronization with your custom applications using secure REST webhooks.",
-      color: "#0ea5e9"
-    },
-    {
-      id: 'recaptcha',
-      icon: ShieldCheck,
-      title: "reCAPTCHA v3",
-      description: "Protect your lead generation forms from spam and bots without affecting user experience.",
-      color: "#4285f4"
-    },
-    {
-      id: 'facebook',
-      icon: Facebook,
-      title: "Facebook Ads",
-      description: "Sync leads from Facebook Lead Ads directly into your pipeline in real-time.",
-      color: "#1877f2"
-    },
-    {
-      id: 'slack',
-      icon: Slack,
-      title: "Slack Alerts",
-      description: "Get instant notifications in your primary Slack channels when a new lead is assigned.",
-      color: "#4a154b"
-    },
-    {
-      id: 'calendar',
-      icon: Calendar,
-      title: "Google Calendar",
-      description: "Sync your CRM reminders and follow-up activities with your personal calendar.",
-      color: "#ea4335"
-    },
-    {
-      id: 'stripe',
-      icon: CreditCard,
-      title: "Stripe",
-      description: "Track payments, generate invoices, and view customer transaction history directly.",
-      color: "#6772e5"
-    },
-    {
-      id: 'sheets',
-      icon: FileSpreadsheet,
-      title: "Google Sheets",
-      description: "Auto-export your leads and deal data to spreadsheets for custom reporting and analysis.",
-      color: "#0f9d58"
-    }
-  ];
-
   return (
     <div className="page-container">
-      <button 
+      <button
+        type="button"
         onClick={() => navigate('/settings')}
-        style={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '8px', 
-          background: 'none', 
-          color: 'var(--text-secondary)', 
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          background: 'none',
+          color: 'var(--text-secondary)',
           marginBottom: '24px',
           fontWeight: '500'
         }}
       >
-        <ArrowLeft size={18} /> Back to Settings
+        <ArrowLeft size={18} aria-hidden="true" /> Back to Settings
       </button>
 
-      <motion.header 
+      <motion.header
         initial={{ opacity: 0, x: -20 }}
         animate={{ opacity: 1, x: 0 }}
         style={{ marginBottom: '48px' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '8px' }}>
           <div style={{ padding: '10px', background: 'var(--brand-blue)', borderRadius: '12px', color: 'white' }}>
-            <Zap size={24} />
+            <Zap size={24} aria-hidden="true" />
           </div>
           <h1 style={{ fontSize: '32px', fontWeight: '800' }}>Apps & Integrations</h1>
         </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '16px', maxWidth: '600px' }}>
-          Extend your CRM capabilities by connecting the tools your team uses every day.
+        <p style={{ color: 'var(--text-secondary)', fontSize: '16px', maxWidth: '640px' }}>
+          Connect the tools your team uses. Google Sheets import is available today; the others are planned and marked "Coming soon".
         </p>
       </motion.header>
 
       {loading ? (
-        <div className="integration-grid">
+        <div className="integration-grid" aria-busy="true">
           {[1,2,3,4,5,6].map(i => (
             <div key={i} className="glass-card animate-pulse" style={{ height: '280px', background: 'rgba(255,255,255,0.05)' }}></div>
           ))}
         </div>
       ) : (
         <div className="integration-grid" style={{ paddingBottom: '40px' }}>
-          {apps.map((app, index) => {
+          {APPS.map((app, index) => {
             const statusEntry = integrations.find(i => i.provider === app.id);
             const isConnected = statusEntry ? statusEntry.is_connected : false;
-            
+
             return (
-              <IntegrationCard 
-                key={app.id} 
-                {...app} 
+              <IntegrationCard
+                key={app.id}
+                {...app}
                 connected={isConnected}
-                delay={index * 0.1}
-                onToggle={() => handleToggle(app.id)}
+                delay={index * 0.05}
+                onConnect={() => app.id === 'sheets' && setSheetsModalOpen(true)}
+                onConfigure={() => app.id === 'sheets' && setSheetsModalOpen(true)}
+                onDisconnect={() => handleDisconnect(app)}
                 loading={togglingProvider === app.id}
               />
             );
           })}
         </div>
       )}
-
-      <IntegrationModal 
-        isOpen={!!selectedProvider}
-        onClose={() => setSelectedProvider(null)}
-        provider={selectedProvider}
-        onRefresh={fetchIntegrations}
-      />
 
       <GoogleSheetsModal
         isOpen={sheetsModalOpen}

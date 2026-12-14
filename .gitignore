@@ -15,6 +15,8 @@ venv/
 .venv/
 env/
 .env
+.env.*
+!.env.example
 
 # Node / React
 node_modules/
@@ -25,8 +27,12 @@ dist-ssr/
 .idea/
 .DS_Store
 
-# Integration Secrets
-*.json
-!manifest.json
-!package.json
-!package-lock.json
+# Integration secrets (Google service-account keys, OAuth client secrets, tokens)
+*credentials*.json
+*service-account*.json
+*service_account*.json
+client_secret*.json
+*-sa-key*.json
+token.json
+*.pem
+*.key

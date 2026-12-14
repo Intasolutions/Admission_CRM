@@ -58,6 +58,8 @@ const MarketerDashboard = () => {
       setLoading(false);
     };
     loadAll();
+    // fetchLeads is recreated each render; these are exactly the values it reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, filterAge, filterPlace, filterQualification]);
 
   // Transform Age Data for Chart
@@ -75,7 +77,7 @@ const MarketerDashboard = () => {
   }
 
   return (
-    <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto', padding: '24px' }}>
+    <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       <header style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div>
           <h1 style={{ fontSize: '28px', fontWeight: '800', color: '#0f172a', marginBottom: '6px', letterSpacing: '-0.02em' }}>Marketer Insights</h1>
@@ -85,7 +87,7 @@ const MarketerDashboard = () => {
 
       {/* Analytics Charts Grid */}
       {analytics && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '24px', marginBottom: '40px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(350px, 100%), 1fr))', gap: '24px', marginBottom: '40px' }}>
           
           {/* Age Distribution Chart */}
           <div className="glass-card" style={{ padding: '24px', background: 'white', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
@@ -159,13 +161,14 @@ const MarketerDashboard = () => {
         
         {/* Search Row */}
         <div style={{ padding: '20px', borderBottom: '1px solid #f1f5f9', display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: '280px' }}>
+          <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 0 }}>
             <Search size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} />
             <input
               type="text"
               className="glass-input"
               placeholder="Search by student name, phone, course..."
-              style={{ paddingLeft: '44px', width: '100%', height: '48px', borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '14px' }}
+              aria-label="Search leads"
+              style={{ paddingLeft: '44px', width: '100%', height: '48px', borderRadius: '12px', border: '1px solid #e2e8f0' }}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -187,7 +190,7 @@ const MarketerDashboard = () => {
               style={{ overflow: 'hidden', background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}
             >
               <div style={{ padding: '24px', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-                <div style={{ minWidth: '200px', flex: 1 }}>
+                <div style={{ minWidth: 'min(200px, 100%)', flex: 1 }}>
                   <label style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', marginBottom: '8px', display: 'block' }}>AGE</label>
                   <input 
                     type="number"
@@ -199,7 +202,7 @@ const MarketerDashboard = () => {
                   />
                 </div>
 
-                <div style={{ minWidth: '200px', flex: 1 }}>
+                <div style={{ minWidth: 'min(200px, 100%)', flex: 1 }}>
                   <label style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', marginBottom: '8px', display: 'block' }}>PLACE</label>
                   <input 
                     type="text"
@@ -211,7 +214,7 @@ const MarketerDashboard = () => {
                   />
                 </div>
 
-                <div style={{ minWidth: '200px', flex: 1 }}>
+                <div style={{ minWidth: 'min(200px, 100%)', flex: 1 }}>
                   <label style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', marginBottom: '8px', display: 'block' }}>QUALIFICATION</label>
                   <input 
                     type="text"
@@ -245,7 +248,7 @@ const MarketerDashboard = () => {
 
         {/* Lead List Table */}
         <div style={{ overflowX: 'auto' }}>
-          <table className="leads-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+          <table className="leads-table" style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 <th style={{ padding: '16px 24px', fontSize: '12px', fontWeight: '700', color: '#475569' }}>STUDENT NAME</th>
@@ -269,7 +272,7 @@ const MarketerDashboard = () => {
                   <tr 
                     key={lead.id} 
                     onClick={() => navigate(`/leads/${lead.id}`)}
-                    style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', hover: { background: '#f8fafc' }, transition: 'background 0.2s' }}
+                    style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.2s' }}
                     onMouseOver={(e) => e.currentTarget.style.backgroundColor = '#f8fafc'}
                     onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
                   >
@@ -280,7 +283,7 @@ const MarketerDashboard = () => {
                     <td style={{ padding: '16px 24px', color: '#334155' }}>{lead.place || '—'}</td>
                     <td style={{ padding: '16px 24px', color: '#334155' }}>{lead.qualification || '—'}</td>
                     <td style={{ padding: '16px 24px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '12px', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6' }}>
+                      <span style={{ fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '12px', background: 'rgba(59, 130, 246, 0.1)', color: '#1d4ed8' }}>
                         {lead.stage_name || 'New'}
                       </span>
                     </td>
@@ -293,7 +296,7 @@ const MarketerDashboard = () => {
 
         {/* Pagination Row */}
         {pagination.count > 10 && (
-          <div style={{ padding: '16px 24px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ padding: '16px 24px', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
             <span style={{ fontSize: '13px', color: '#64748b' }}>
               Showing Page {pagination.current} of {Math.ceil(pagination.count / 10)} ({pagination.count} total leads)
             </span>

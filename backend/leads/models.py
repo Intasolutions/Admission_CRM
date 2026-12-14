@@ -2,6 +2,14 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.db.models import Q
+import os
+import uuid
+
+
+def lead_document_path(instance, filename):
+    """Store uploads under a random name; the original name is kept in LeadDocument.file_name."""
+    ext = os.path.splitext(filename)[1].lower()[:10]
+    return f'lead_documents/{uuid.uuid4().hex}{ext}'
 
 class LeadStage(models.Model):
     name = models.CharField(max_length=100)
@@ -27,7 +35,7 @@ class Campaign(models.Model):
     description = models.TextField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='planned')
     budget = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-    assigned_users = models.ManyToManyField(User, related_name='campaigns')
+    assigned_users = models.ManyToManyField(User, related_name='campaigns', blank=True)
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -64,37 +72,28 @@ class Lead(models.Model):
         return self.name
 
     def calculate_score(self):
-        """Rule-based scoring (0-100)"""
+        """Rule-based score (0-100): contact details, deal value and stage probability."""
         score = 0
-        
-        # 1. Deal Value (Max 30 points)
-        if self.deal_value > 100000: score += 30
-        elif self.deal_value > 50000: score += 20
-        elif self.deal_value > 10000: score += 10
-        
-        # 2. Lead Source (Max 20 points)
-        trusted_sources = ['Website', 'Referral', 'Direct']
-        if self.lead_source in trusted_sources:
-            score += 20
-        elif self.lead_source == 'LinkedIn':
-            score += 10
-            
-        # 3. Activity Level (Max 30 points)
-        activity_count = self.activities.count() if self.pk else 0
-        if activity_count > 10: score += 30
-        elif activity_count > 5: score += 20
-        elif activity_count > 2: score += 10
-        
-        # 4. Recency (Max 20 points)
-        from django.utils import timezone
-        if self.last_contacted_at:
-            days_since = (timezone.now() - self.last_contacted_at).days
-            if days_since < 3: score += 20
-            elif days_since < 10: score += 10
-            
+        if self.email: score += 10
+        if self.phone: score += 10
+        if self.company: score += 5
+
+        deal_value = float(self.deal_value or 0)
+        if deal_value > 50000: score += 30
+        elif deal_value > 10000: score += 15
+
+        if self.stage:
+            if self.stage.probability >= 80: score += 40
+            elif self.stage.probability >= 50: score += 20
+            elif self.stage.probability >= 20: score += 10
+
         return min(score, 100)
 
     class Meta:
+        indexes = [
+            models.Index(fields=['created_at'], name='lead_created_at_idx'),
+            models.Index(fields=['email'], name='lead_email_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['phone'],
@@ -111,8 +110,11 @@ class Lead(models.Model):
         elif self.phone == '':
             self.phone = None
             
-        # Auto-calculate score on save
+        # Auto-calculate score on every save (also for partial update_fields saves)
         self.lead_score = self.calculate_score()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and 'lead_score' not in update_fields:
+            kwargs['update_fields'] = list(update_fields) + ['lead_score']
         super().save(*args, **kwargs)
 
 class LeadAuditLog(models.Model):
@@ -170,6 +172,9 @@ class Activity(models.Model):
     note = models.TextField()
     timestamp = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        indexes = [models.Index(fields=['lead', 'timestamp'], name='activity_lead_ts_idx')]
+
 class Reminder(models.Model):
     STATUS_CHOICES = [
         ('pending', 'Pending'),
@@ -185,6 +190,11 @@ class Reminder(models.Model):
     scheduled_at = models.DateTimeField()
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', 'scheduled_at'], name='reminder_status_sched_idx')]
+
+
 class UserProfile(models.Model):
     ROLE_CHOICES = [
         ('admin', 'Admin'),
@@ -197,6 +207,8 @@ class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     role = models.CharField(max_length=50, choices=ROLE_CHOICES, default='agent')
     permissions = models.JSONField(default=dict, blank=True)
+    # Lost-leads (LST) agent: may see, follow up and revive Lost / Next Intake leads.
+    is_lst_agent = models.BooleanField(default=False)
     
     def __str__(self):
         return f"{self.user.username}'s Profile"
@@ -204,7 +216,7 @@ class UserProfile(models.Model):
 class LeadDocument(models.Model):
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='documents')
     user = models.ForeignKey(User, on_delete=models.CASCADE)
-    file = models.FileField(upload_to='lead_documents/')
+    file = models.FileField(upload_to=lead_document_path, max_length=255)
     file_name = models.CharField(max_length=255)
     file_size = models.PositiveIntegerField() # in bytes
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -290,6 +302,13 @@ class InternalTask(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        indexes = [models.Index(fields=['assigned_to', 'status', 'due_date'], name='task_assignee_status_due_idx')]
+
+    @property
+    def is_overdue(self):
+        return self.status != 'completed' and bool(self.due_date) and self.due_date < timezone.now()
+
     def save(self, *args, **kwargs):
         # Auto-mark as overdue if pending and past due date
         if self.status != 'completed' and self.due_date and self.due_date < timezone.now():
@@ -298,51 +317,5 @@ class InternalTask(models.Model):
 
     def __str__(self):
         return self.title
-
-class Quotation(models.Model):
-    STATUS_CHOICES = [
-        ('draft', 'Draft'),
-        ('sent', 'Sent'),
-        ('accepted', 'Accepted'),
-        ('declined', 'Declined'),
-        ('expired', 'Expired'),
-    ]
-    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='quotations')
-    user = models.ForeignKey(User, on_delete=models.CASCADE)
-    quotation_number = models.CharField(max_length=50, unique=True)
-    subject = models.CharField(max_length=255, null=True, blank=True)
-    executive_summary = models.TextField(blank=True, null=True)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
-    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-    tax_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
-    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
-    notes = models.TextField(blank=True, null=True)
-    terms_conditions = models.TextField(blank=True, null=True)
-    pdf_file = models.FileField(upload_to='quotations/', null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def calculate_totals(self):
-        subtotal = sum(item.total_price for item in self.items.all())
-        self.subtotal = subtotal
-        self.tax_amount = (subtotal - self.discount_amount) * (self.tax_percent / 100)
-        self.total_amount = subtotal - self.discount_amount + self.tax_amount
-        self.save()
-
-    def __str__(self):
-        return self.quotation_number
-
-class QuotationItem(models.Model):
-    quotation = models.ForeignKey(Quotation, on_delete=models.CASCADE, related_name='items')
-    description = models.CharField(max_length=255)
-    quantity = models.PositiveIntegerField(default=1)
-    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
-    total_price = models.DecimalField(max_digits=12, decimal_places=2)
-
-    def save(self, *args, **kwargs):
-        self.total_price = self.quantity * self.unit_price
-        super().save(*args, **kwargs)
 
 from .models_integrations import IntegrationSetting

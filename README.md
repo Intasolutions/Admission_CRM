@@ -1,0 +1,90 @@
+# Admission CRM
+
+Student-enquiry CRM: Django REST API in `backend/`, React (Vite) app in `frontend/`.
+
+## Run locally (one command)
+
+Needs **Python 3.10+** and **Node 18+**.
+
+```bash
+npm run dev
+```
+
+The first run sets everything up: a Python virtual environment in `backend/.venv`, backend
+packages, the local SQLite database (`backend/db.sqlite3`) and frontend packages. Every run then
+starts both servers together; **Ctrl+C** stops both.
+
+| What | URL |
+|---|---|
+| App | http://localhost:5173 |
+| API | http://localhost:8000/api/ |
+| Django admin | http://localhost:8000/admin/ |
+
+A new local database gets the login **admin / admin123** and a default set of lead stages.
+
+Other commands:
+
+```bash
+npm run setup   # only set up / update packages and the database
+npm test        # backend test suite + frontend production build
+```
+
+## Environment variables (production)
+
+Template: `backend/.env.example`. Local runs need none of these: `npm run dev` sets
+`DJANGO_DEBUG=True`. Running `manage.py` by hand locally needs `DJANGO_DEBUG=True` too, because
+without it Django refuses to start unless `DJANGO_SECRET_KEY` is set.
+
+**Required in production**
+
+| Variable | Purpose |
+|---|---|
+| `DJANGO_SECRET_KEY` | Signs sessions, login tokens and document download links. Long random value. |
+| `DB_PASSWORD` | Switches the database from SQLite to PostgreSQL. |
+| `DB_NAME`, `DB_USER`, `DB_HOST`, `DB_PORT` | PostgreSQL connection (defaults `crmgeor_db`, `geor_admin`, `127.0.0.1`, `5432`). |
+
+**Optional** (default in brackets)
+
+| Variable | Purpose |
+|---|---|
+| `DJANGO_DEBUG` | `True` only for local development [`False`]. |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated host names [the two CRM domains, server IPs, localhost]. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Comma-separated `https://` origins [the two CRM domains]. |
+| `DJANGO_CORS_ALLOWED_ORIGINS` | Cross-origin frontends; not needed when the app is served from the same domain [none; Vite dev origins when debugging]. |
+| `DJANGO_SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS [`True`]. |
+| `DJANGO_HSTS_SECONDS` | HSTS max-age [30 days]. |
+| `DJANGO_HSTS_INCLUDE_SUBDOMAINS` | HSTS for subdomains [`False`]. |
+| `DJANGO_NUM_PROXIES` | Reverse proxies in front of Django, so rate limits see the real client IP [`1`]. |
+| `DOCUMENT_MAX_UPLOAD_MB` | Largest document upload [`20`]. |
+| `DOCUMENT_URL_MAX_AGE` | Seconds a signed document download link stays valid [`3600`]. |
+| `DJANGO_DATA_UPLOAD_MAX_MB` | Largest JSON request body, e.g. bulk import [`50`]. |
+| `JWT_ACCESS_MINUTES` | Access token lifetime [`60`]. |
+| `JWT_REFRESH_DAYS` | Refresh token lifetime [`7`]. |
+| `JWT_ROTATE_REFRESH_TOKENS` | Issue a new refresh token on every refresh; the frontend supports it [`False`]. |
+| `DJANGO_LOGIN_RATE` | Login attempts per client [`10/min`]. |
+| `DJANGO_SHEET_IMPORT_RATE` | Google Sheets webhook calls per client [`120/min`]. |
+
+**Frontend build** (set when running `npm run build` in `frontend/`)
+
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | API base URL [`/api/` on the same domain; `http://localhost:8000/api/` locally]. |
+| `VITE_PUBLIC_API_URL` | Public API URL that Google Apps Script calls for the Sheets import [the current site]. |
+
+## Deploying this version
+
+1. **Back up the database first.** Migration `0027` drops the old quotation tables.
+2. Set `DJANGO_SECRET_KEY` (the server will not start without it) and review the variables above.
+3. Install `backend/requirements.txt`, then run `python manage.py migrate`. This applies `0028`
+   (database indexes; new uploads get random file names) and the `token_blacklist` tables.
+4. nginx must **not** serve `/media/` publicly. Documents are downloaded through
+   `/api/documents/<id>/download/` with short-lived signed links. Remove any `location /media/` block.
+5. Rebuild the frontend (`npm run build`) and deploy `frontend/dist/`.
+
+## Notes
+
+- Local runs always use SQLite with debug on.
+- `backend/requirements-local.txt` is the minimal set for local runs. Production uses
+  `backend/requirements.txt`.
+- Stage rules depend on stage **names**: names containing "lost", "intake" or "domestic" are exit
+  stages (reason required, follow-ups blocked for regular reps).

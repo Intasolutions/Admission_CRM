@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Shield, Key, Globe, Info, Save, Loader2, Link } from 'lucide-react';
+import toast from 'react-hot-toast';
 import api from '../api/client';
 
+// Generic config form for third-party providers. NOTE: the backend does not use any of these
+// providers yet (only Google Sheets, which has its own GoogleSheetsModal), so the Integrations
+// page shows them as "Coming soon" and does not open this modal. Keep it for when a provider
+// gets a real backend integration.
 const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
     const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState({});
@@ -21,8 +26,8 @@ const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
             { name: 'api_key', label: 'API Key', type: 'password', placeholder: 'Enter API Key' },
             { name: 'sender_id', label: 'Sender ID', type: 'text', placeholder: 'e.g. INTA-CRM' }
         ],
+        // Zapier: an API key must be issued and verified by the server, never generated in the browser
         zapier: [
-            { name: 'api_key', label: 'Zapier API Key', type: 'text', readOnly: true, value: 'INTA_' + Math.random().toString(36).substr(2, 9).toUpperCase() },
             { name: 'environment', label: 'Environment', type: 'select', options: ['Production', 'Sandbox'] }
         ],
         webhooks: [
@@ -48,12 +53,8 @@ const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
         stripe: [
             { name: 'secret_key', label: 'Stripe Secret Key', type: 'password', placeholder: 'sk_live_...' },
             { name: 'publishable_key', label: 'Stripe Publishable Key', type: 'text', placeholder: 'pk_live_...' }
-        ],
-        sheets: [
-            { name: 'spreadsheet_id', label: 'Spreadsheet ID', type: 'text', placeholder: 'Enter ID from URL' },
-            { name: 'sheet_name', label: 'Sheet Name', type: 'text', placeholder: 'e.g. Leads_2026' },
-            { name: 'sync_interval', label: 'Auto-Sync Data', type: 'select', options: ['Real-time', 'Every Hour', 'Daily'] }
         ]
+        // Google Sheets is configured in GoogleSheetsModal (token-based import webhook)
     };
 
     const handleSave = async (e) => {
@@ -67,7 +68,7 @@ const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
             onRefresh();
             onClose();
         } catch (err) {
-            console.error('Error saving integration:', err);
+            toast.error(err?.response?.data?.detail || 'Failed to save integration settings');
         } finally {
             setLoading(false);
         }

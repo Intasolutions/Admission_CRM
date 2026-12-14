@@ -1,98 +1,147 @@
-import React, { useState, useEffect } from 'react';
-import { X, User, Mail, Phone, Building, Flag, Megaphone } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import toast from 'react-hot-toast';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import Dialog from './ui/Dialog';
 
-const LeadModal = ({ isOpen, onClose, onRefresh, editLead = null }) => {
+const EMPTY_FORM = {
+  name: '',
+  email: '',
+  phone: '',
+  company: '',
+  lead_source: '',
+  stage: '',
+  assigned_to: '',
+  deal_value: 0,
+  lost_reason: '',
+  campaign: '',
+  custom_data: {}
+};
+
+const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
+
+const labelStyle = { display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' };
+const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' };
+
+const leadErrorMessage = (err, fallback) => {
+  const data = err?.response?.data;
+  if (!err?.response) return 'Network error: could not reach the server.';
+  if (!data) return fallback;
+  if (typeof data === 'string') return data.length > 300 ? fallback : data;
+  if (data.detail) return String(data.detail);
+  if (data.phone) return Array.isArray(data.phone) ? data.phone[0] : String(data.phone);
+  if (data.non_field_errors) return Array.isArray(data.non_field_errors) ? data.non_field_errors[0] : String(data.non_field_errors);
+  const parts = Object.entries(data).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${Array.isArray(v) ? v.join(', ') : v}`);
+  return parts.length ? parts.join(' | ') : fallback;
+};
+
+/**
+ * Create / edit lead dialog.
+ * Optional props `stages`, `users`, `campaigns`, `customFields`: when the parent already has
+ * them, pass them in and the modal skips its own fetch for that list (backward compatible:
+ * anything not passed is fetched when the modal opens).
+ */
+const LeadModal = ({
+  isOpen,
+  onClose,
+  onRefresh,
+  editLead = null,
+  stages: stagesProp,
+  users: usersProp,
+  campaigns: campaignsProp,
+  customFields: customFieldsProp,
+}) => {
   const { user } = useAuth();
-  const [stages, setStages] = useState([]);
-  const [customFields, setCustomFields] = useState([]);
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    company: '',
-    lead_source: '',
-    stage: '',
-    assigned_to: '',
-    deal_value: 0,
-    lost_reason: '',
-    campaign: '',
-    custom_data: {}
-  });
-  const [campaigns, setCampaigns] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [fetchedStages, setFetchedStages] = useState([]);
+  const [fetchedUsers, setFetchedUsers] = useState([]);
+  const [fetchedCampaigns, setFetchedCampaigns] = useState([]);
+  const [fetchedCustomFields, setFetchedCustomFields] = useState([]);
+  const [formData, setFormData] = useState(EMPTY_FORM);
   const [phoneDuplicateError, setPhoneDuplicateError] = useState(null);
   const [isCheckingPhone, setIsCheckingPhone] = useState(false);
+  const [saving, setSaving] = useState(false);
 
+  const stages = stagesProp ?? fetchedStages;
+  const users = usersProp ?? fetchedUsers;
+  const campaigns = campaignsProp ?? fetchedCampaigns;
+  const customFields = customFieldsProp ?? fetchedCustomFields;
+
+  const hasStagesProp = stagesProp !== undefined;
+  const hasUsersProp = usersProp !== undefined;
+  const hasCampaignsProp = campaignsProp !== undefined;
+  const hasCustomFieldsProp = customFieldsProp !== undefined;
+
+  // Fetch only the option lists the parent did not provide
   useEffect(() => {
-    if (isOpen) {
-      Promise.all([
-        api.get('stages/'),
-        api.get('custom-fields/'),
-        api.get('users/'),
-        api.get('campaigns/')
-      ]).then(([stagesRes, fieldsRes, usersRes, campaignsRes]) => {
-        const stageData = Array.isArray(stagesRes.data) ? stagesRes.data : [];
-        const fieldData = Array.isArray(fieldsRes.data) ? fieldsRes.data : [];
-        const userData = Array.isArray(usersRes.data) ? usersRes.data : [];
-        const campaignData = Array.isArray(campaignsRes.data) ? campaignsRes.data : [];
-        
-        setStages(stageData);
-        setCustomFields(fieldData);
-        setUsers(userData);
-        setCampaigns(campaignData);
-        
-        if (editLead) {
-          // Pre-fill the form with existing lead data
-          const customDataMap = {};
-          if (editLead.custom_values) {
-             editLead.custom_values.forEach(cv => {
-                customDataMap[cv.field] = cv.value;
-             });
-          }
-          setFormData({
-            name: editLead.name || '',
-            email: editLead.email || '',
-            phone: editLead.phone || '',
-            company: editLead.company || '',
-            lead_source: editLead.lead_source || '',
-            stage: editLead.stage || (stageData.length > 0 ? stageData[0].id : ''),
-            assigned_to: editLead.assigned_to || '',
-            deal_value: editLead.deal_value || 0,
-            lost_reason: editLead.lost_reason || '',
-            campaign: editLead.campaign || '',
-            custom_data: customDataMap
-          });
-        } else if (stageData.length > 0) {
-          setFormData(prev => ({ ...prev, stage: stageData[0].id }));
-        }
-      }).catch(err => {
-        console.error('LeadModal initial fetch error:', err);
-        setStages([]);
-        setCustomFields([]);
-        setUsers([]);
-        setCampaigns([]);
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    const jobs = [];
+    if (!hasStagesProp) jobs.push(api.get('stages/').then(r => !cancelled && setFetchedStages(asList(r.data))));
+    if (!hasUsersProp) jobs.push(api.get('users/').then(r => !cancelled && setFetchedUsers(asList(r.data))));
+    if (!hasCampaignsProp) jobs.push(api.get('campaigns/').then(r => !cancelled && setFetchedCampaigns(asList(r.data))));
+    if (!hasCustomFieldsProp) jobs.push(api.get('custom-fields/').then(r => !cancelled && setFetchedCustomFields(asList(r.data))));
+    Promise.allSettled(jobs).then(results => {
+      if (!cancelled && results.some(r => r.status === 'rejected')) {
+        toast.error('Some form options could not be loaded.');
+      }
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, hasStagesProp, hasUsersProp, hasCampaignsProp, hasCustomFieldsProp]);
+
+  // (Re)initialise the form each time the dialog opens or a different lead is edited.
+  // Keyed on the lead id, not the object, so a parent re-render does not wipe the user's edits.
+  const editLeadRef = useRef(editLead);
+  editLeadRef.current = editLead;
+  const editLeadId = editLead?.id ?? null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const lead = editLeadRef.current;
+    setPhoneDuplicateError(null);
+    if (lead) {
+      const customDataMap = {};
+      (lead.custom_values || []).forEach(cv => { customDataMap[cv.field] = cv.value; });
+      setFormData({
+        name: lead.name || '',
+        email: lead.email || '',
+        phone: lead.phone || '',
+        company: lead.company || '',
+        lead_source: lead.lead_source || '',
+        stage: lead.stage || '',
+        assigned_to: lead.assigned_to || '',
+        deal_value: lead.deal_value || 0,
+        lost_reason: lead.lost_reason || '',
+        campaign: lead.campaign || '',
+        custom_data: customDataMap
       });
+    } else {
+      setFormData(EMPTY_FORM);
     }
-  }, [isOpen]);
+  }, [isOpen, editLeadId]);
 
+  // Default the stage to the first one once stages are known
   useEffect(() => {
+    if (isOpen && stages.length > 0) {
+      setFormData(prev => (prev.stage ? prev : { ...prev, stage: stages[0].id }));
+    }
+  }, [isOpen, stages]);
+
+  // Debounced duplicate-phone check
+  useEffect(() => {
+    if (!isOpen) return undefined;
     const rawPhone = formData.phone?.trim();
     if (!rawPhone || rawPhone.length < 5) {
       setPhoneDuplicateError(null);
-      return;
+      return undefined;
     }
 
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
         setIsCheckingPhone(true);
         const res = await api.get('leads/check_phone/', {
-          params: {
-            phone: rawPhone,
-            lead_id: editLead ? editLead.id : undefined
-          }
+          params: { phone: rawPhone, lead_id: editLeadId ?? undefined }
         });
+        if (cancelled) return;
         if (res.data?.is_duplicate) {
           const leadInfo = res.data.lead;
           const assignedText = leadInfo.assigned_to ? ` (Assigned to: ${leadInfo.assigned_to})` : '';
@@ -100,24 +149,29 @@ const LeadModal = ({ isOpen, onClose, onRefresh, editLead = null }) => {
         } else {
           setPhoneDuplicateError(null);
         }
-      } catch (err) {
-        // non-blocking
+      } catch {
+        // non-blocking: the server validates again on save
       } finally {
-        setIsCheckingPhone(false);
+        if (!cancelled) setIsCheckingPhone(false);
       }
     }, 350);
 
-    return () => clearTimeout(timer);
-  }, [formData.phone, editLead]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [isOpen, formData.phone, editLeadId]);
 
-  if (!isOpen) return null;
+  const handleClose = () => {
+    if (saving) return;
+    onClose();
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
     if (phoneDuplicateError) {
-      import('react-hot-toast').then(m => m.toast.error(phoneDuplicateError));
+      toast.error(phoneDuplicateError);
       return;
     }
+    setSaving(true);
     try {
       // Clean up empty strings for IDs so Django doesn't error
       const submissionData = {
@@ -126,215 +180,229 @@ const LeadModal = ({ isOpen, onClose, onRefresh, editLead = null }) => {
         assigned_to: formData.assigned_to === "" ? null : formData.assigned_to,
         campaign: formData.campaign === "" ? null : formData.campaign
       };
-      
+
       if (editLead) {
         await api.put(`leads/${editLead.id}/`, submissionData);
-        import('react-hot-toast').then(m => m.toast.success('Lead updated successfully!'));
+        toast.success('Lead updated successfully!');
       } else {
         await api.post('leads/', submissionData);
-        import('react-hot-toast').then(m => m.toast.success('Lead created successfully!'));
+        toast.success('Lead created successfully!');
       }
-      onRefresh();
+      setSaving(false);
+      onRefresh?.();
       onClose();
     } catch (err) {
-      console.error(err);
-      const errorData = err.response?.data;
-      let errorMsg = editLead ? 'Failed to update lead' : 'Failed to create lead';
-      if (errorData) {
-        if (typeof errorData === 'string') {
-          errorMsg = errorData;
-        } else if (errorData.phone) {
-          errorMsg = Array.isArray(errorData.phone) ? errorData.phone[0] : errorData.phone;
-        } else if (errorData.non_field_errors) {
-          errorMsg = Array.isArray(errorData.non_field_errors) ? errorData.non_field_errors[0] : errorData.non_field_errors;
-        } else {
-          errorMsg = Object.entries(errorData)
-            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
-            .join(' | ');
-        }
-      }
-      import('react-hot-toast').then(m => m.toast.error(errorMsg));
+      setSaving(false);
+      toast.error(leadErrorMessage(err, editLead ? 'Failed to update lead' : 'Failed to create lead'));
     }
   };
 
-  const selectedStage = stages.find(s => s.id == formData.stage);
+  const selectedStage = stages.find(s => String(s.id) === String(formData.stage));
   const selectedStageName = (selectedStage?.name || '').toLowerCase().replace(/\s+/g, ' ');
-  const isLostStage = selectedStage && (selectedStageName.includes('lost') || selectedStageName.includes('intake'));
+  const isLostStage = selectedStage && (selectedStageName.includes('lost') || selectedStageName.includes('intake') || selectedStageName.includes('domestic'));
+
+  const setField = (key, value) => setFormData(prev => ({ ...prev, [key]: value }));
+  const setCustom = (fieldId, value) => setFormData(prev => ({ ...prev, custom_data: { ...prev.custom_data, [fieldId]: value } }));
 
   return (
-    <div className="modal-overlay">
-      <div className="modal-content">
-        <button onClick={onClose} style={{ position: 'absolute', right: '20px', top: '20px', background: 'none', color: 'var(--text-secondary)' }}>
-          <X size={20} />
-        </button>
-        <h2 style={{ marginBottom: '24px' }}>{editLead ? 'Edit Lead Details' : 'Create New Lead'}</h2>
-        
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Full Name</label>
-            <input 
-              required
-              className="glass-input" 
-              value={formData.name}
-              onChange={e => setFormData({ ...formData, name: e.target.value })}
+    <Dialog
+      open={isOpen}
+      onClose={handleClose}
+      title={editLead ? 'Edit Lead Details' : 'Create New Lead'}
+      maxWidth={640}
+      closeOnBackdrop={!saving}
+      footer={(
+        <>
+          <button type="button" onClick={handleClose} disabled={saving} className="btn-secondary">Cancel</button>
+          <button
+            type="submit"
+            form="lead-modal-form"
+            className="btn-primary"
+            disabled={saving || Boolean(phoneDuplicateError)}
+            title={phoneDuplicateError || ''}
+          >
+            {saving ? 'Saving…' : (editLead ? 'Save Changes' : 'Create Lead')}
+          </button>
+        </>
+      )}
+    >
+      <form id="lead-modal-form" onSubmit={handleSubmit}>
+        <div style={{ marginBottom: '16px' }}>
+          <label htmlFor="lead-name" style={labelStyle}>Full Name <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
+          <input
+            id="lead-name"
+            required
+            autoComplete="name"
+            className="glass-input"
+            value={formData.name}
+            onChange={e => setField('name', e.target.value)}
+          />
+        </div>
+
+        <div style={{ ...gridStyle, marginBottom: '16px' }}>
+          <div>
+            <label htmlFor="lead-email" style={labelStyle}>Email</label>
+            <input
+              id="lead-email"
+              type="email"
+              autoComplete="email"
+              className="glass-input"
+              value={formData.email}
+              onChange={e => setField('email', e.target.value)}
             />
           </div>
-          
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Email</label>
-              <input 
-                type="email"
-                className="glass-input" 
-                value={formData.email}
-                onChange={e => setFormData({ ...formData, email: e.target.value })}
-              />
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <label htmlFor="lead-phone" style={{ fontSize: '13px', fontWeight: '600' }}>Phone</label>
+              {isCheckingPhone && <span aria-live="polite" style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Checking...</span>}
             </div>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                <label style={{ fontSize: '13px', fontWeight: '600' }}>Phone</label>
-                {isCheckingPhone && <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Checking...</span>}
-              </div>
-              <input 
-                className="glass-input" 
-                value={formData.phone}
-                onChange={e => setFormData({ ...formData, phone: e.target.value })}
-                placeholder="e.g. 9876543210"
-                style={phoneDuplicateError ? { borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.05)' } : {}}
-              />
-              {phoneDuplicateError && (
-                <p style={{ color: '#ef4444', fontSize: '12px', marginTop: '5px', fontWeight: '500', display: 'flex', alignItems: 'flex-start', gap: '4px', lineHeight: '1.3' }}>
-                  <span>⚠️</span>
-                  <span>{phoneDuplicateError}</span>
-                </p>
-              )}
-            </div>
+            <input
+              id="lead-phone"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              className="glass-input"
+              value={formData.phone}
+              onChange={e => setField('phone', e.target.value)}
+              placeholder="e.g. 9876543210"
+              aria-invalid={phoneDuplicateError ? true : undefined}
+              aria-describedby={phoneDuplicateError ? 'lead-phone-error' : undefined}
+              style={phoneDuplicateError ? { borderColor: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.05)' } : {}}
+            />
+            {phoneDuplicateError && (
+              <p id="lead-phone-error" role="alert" style={{ color: 'var(--danger-text, #dc2626)', fontSize: '12px', marginTop: '5px', fontWeight: '500', lineHeight: '1.3', overflowWrap: 'anywhere' }}>
+                {phoneDuplicateError}
+              </p>
+            )}
           </div>
+        </div>
 
-          <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Course</label>
-            <input 
-              className="glass-input" 
-              value={formData.company}
-              onChange={e => setFormData({ ...formData, company: e.target.value })}
+        <div style={{ marginBottom: '16px' }}>
+          <label htmlFor="lead-course" style={labelStyle}>Course</label>
+          <input
+            id="lead-course"
+            className="glass-input"
+            value={formData.company}
+            onChange={e => setField('company', e.target.value)}
+          />
+        </div>
+
+        <div style={{ ...gridStyle, marginBottom: '24px' }}>
+          <div>
+            <label htmlFor="lead-source" style={labelStyle}>Lead Source</label>
+            <input
+              id="lead-source"
+              className="glass-input"
+              value={formData.lead_source}
+              onChange={e => setField('lead_source', e.target.value)}
             />
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '24px' }}>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Lead Source</label>
-              <input 
-                className="glass-input" 
-                value={formData.lead_source}
-                onChange={e => setFormData({ ...formData, lead_source: e.target.value })}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Initial Stage</label>
-              <select 
-                className="glass-input"
-                style={{ appearance: 'none' }}
-                value={formData.stage}
-                onChange={e => setFormData({ ...formData, stage: e.target.value })}
-              >
-                {(stages || []).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Assigned To</label>
-              <select 
-                className="glass-input"
-                style={{ appearance: 'none' }}
-                value={formData.assigned_to}
-                onChange={e => setFormData({ ...formData, assigned_to: e.target.value })}
-              >
-                <option value="">-- Unassigned --</option>
-                {(users || []).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
-              </select>
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Deal Value (INR)</label>
-              <input 
-                type="number"
-                className="glass-input" 
-                value={formData.deal_value}
-                onChange={e => setFormData({ ...formData, deal_value: e.target.value })}
-              />
-            </div>
-            <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Campaign</label>
-              <select 
-                className="glass-input"
-                style={{ appearance: 'none' }}
-                value={formData.campaign}
-                onChange={e => setFormData({ ...formData, campaign: e.target.value })}
-                disabled={user?.role !== 'admin'}
-              >
-                <option value="">-- No Campaign --</option>
-                {(campaigns || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-          </div>
-
-          {isLostStage && (
-            <div style={{ marginBottom: '16px' }}>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Status Reason <span style={{ color: '#ef4444' }}>*</span></label>
-              <textarea 
-                required
-                className="glass-input" 
-                style={{ minHeight: '80px', width: '100%', resize: 'vertical' }}
-                value={formData.lost_reason}
-                onChange={e => setFormData({ ...formData, lost_reason: e.target.value })}
-                placeholder="Reason for moving to this stage..."
-              />
-            </div>
-          )}
-
-          {customFields.length > 0 && (
-            <div style={{ marginBottom: '24px', borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
-              <h4 style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '12px', textTransform: 'uppercase' }}>Custom Information</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                {(customFields || []).map(field => (
-                  <div key={field.id}>
-                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>{field.label}</label>
-                    {field.field_type === 'dropdown' ? (
-                      <select 
-                        className="glass-input"
-                        value={formData.custom_data[field.id] || ''}
-                        onChange={e => setFormData({ ...formData, custom_data: { ...formData.custom_data, [field.id]: e.target.value } })}
-                      >
-                        <option value="">Select...</option>
-                        {field.options?.split(',').map(opt => <option key={opt.trim()} value={opt.trim()}>{opt.trim()}</option>)}
-                      </select>
-                    ) : (
-                      <input 
-                        type={field.field_type === 'number' ? 'number' : field.field_type === 'date' ? 'date' : 'text'}
-                        className="glass-input" 
-                        value={formData.custom_data[field.id] || ''}
-                        onChange={e => setFormData({ ...formData, custom_data: { ...formData.custom_data, [field.id]: e.target.value } })}
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <button type="button" onClick={onClose} className="btn-secondary" style={{ flex: 1 }}>Cancel</button>
-            <button 
-              type="submit" 
-              className="btn-primary" 
-              disabled={Boolean(phoneDuplicateError)}
-              title={phoneDuplicateError || ''}
-              style={{ flex: 1, opacity: phoneDuplicateError ? 0.6 : 1, cursor: phoneDuplicateError ? 'not-allowed' : 'pointer' }}
+          <div>
+            <label htmlFor="lead-stage" style={labelStyle}>{editLead ? 'Stage' : 'Initial Stage'}</label>
+            <select
+              id="lead-stage"
+              className="glass-input"
+              value={formData.stage}
+              onChange={e => setField('stage', e.target.value)}
             >
-              {editLead ? 'Save Changes' : 'Create Lead'}
-            </button>
+              {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
           </div>
-        </form>
-      </div>
-    </div>
+          <div>
+            <label htmlFor="lead-assignee" style={labelStyle}>Assigned To</label>
+            <select
+              id="lead-assignee"
+              className="glass-input"
+              value={formData.assigned_to}
+              onChange={e => setField('assigned_to', e.target.value)}
+            >
+              <option value="">-- Unassigned --</option>
+              {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="lead-deal-value" style={labelStyle}>Deal Value (INR)</label>
+            <input
+              id="lead-deal-value"
+              type="number"
+              min="0"
+              className="glass-input"
+              value={formData.deal_value}
+              onChange={e => setField('deal_value', e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="lead-campaign" style={labelStyle}>Campaign</label>
+            <select
+              id="lead-campaign"
+              className="glass-input"
+              value={formData.campaign}
+              onChange={e => setField('campaign', e.target.value)}
+              disabled={user?.role !== 'admin'}
+              title={user?.role !== 'admin' ? 'Only administrators can change the campaign' : undefined}
+            >
+              <option value="">-- No Campaign --</option>
+              {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {isLostStage && (
+          <div style={{ marginBottom: '16px' }}>
+            <label htmlFor="lead-lost-reason" style={labelStyle}>Status Reason <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
+            <textarea
+              id="lead-lost-reason"
+              required
+              className="glass-input"
+              style={{ minHeight: '80px', width: '100%', resize: 'vertical' }}
+              value={formData.lost_reason}
+              onChange={e => setField('lost_reason', e.target.value)}
+              placeholder="Reason for moving to this stage..."
+            />
+          </div>
+        )}
+
+        {customFields.length > 0 && (
+          <fieldset style={{ marginBottom: '8px', border: 'none', borderTop: '1px solid var(--border-color)', padding: '16px 0 0', minWidth: 0 }}>
+            <legend style={{ fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase', padding: '0 8px 0 0' }}>Custom Information</legend>
+            <div style={gridStyle}>
+              {customFields.map(field => (
+                <div key={field.id}>
+                  <label htmlFor={`lead-cf-${field.id}`} style={labelStyle}>{field.label}</label>
+                  {field.field_type === 'dropdown' ? (
+                    <select
+                      id={`lead-cf-${field.id}`}
+                      className="glass-input"
+                      value={formData.custom_data[field.id] || ''}
+                      onChange={e => setCustom(field.id, e.target.value)}
+                    >
+                      <option value="">Select...</option>
+                      {field.options?.split(',').map(opt => <option key={opt.trim()} value={opt.trim()}>{opt.trim()}</option>)}
+                    </select>
+                  ) : field.field_type === 'textarea' ? (
+                    <textarea
+                      id={`lead-cf-${field.id}`}
+                      className="glass-input"
+                      style={{ minHeight: '72px', resize: 'vertical' }}
+                      value={formData.custom_data[field.id] || ''}
+                      onChange={e => setCustom(field.id, e.target.value)}
+                    />
+                  ) : (
+                    <input
+                      id={`lead-cf-${field.id}`}
+                      type={({ number: 'number', currency: 'number', date: 'date', email: 'email', phone: 'tel' })[field.field_type] || 'text'}
+                      className="glass-input"
+                      value={formData.custom_data[field.id] || ''}
+                      onChange={e => setCustom(field.id, e.target.value)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </fieldset>
+        )}
+      </form>
+    </Dialog>
   );
 };
 

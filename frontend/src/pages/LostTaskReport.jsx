@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/client';
+import { apiErrorMessage } from '../api/errors';
 import { 
   Archive, 
   CheckCircle2, 
@@ -34,10 +35,10 @@ const LostTaskReport = () => {
     try {
       if (activeTab === 'leads') {
         const [leadsRes, usersRes] = await Promise.all([
-          api.get('leads/?only_final=true&limit=100'),
+          api.get('leads/?archived=true&no_pagination=true'),
           api.get('users/')
         ]);
-        const data = Array.isArray(leadsRes.data.results) ? leadsRes.data.results : [];
+        const data = Array.isArray(leadsRes.data) ? leadsRes.data : (leadsRes.data?.results || []);
         setLostLeads(data);
         setUsers(usersRes.data || []);
         const totalValue = data.reduce((sum, l) => sum + parseFloat(l.deal_value || 0), 0);
@@ -50,6 +51,7 @@ const LostTaskReport = () => {
       }
     } catch (err) {
       console.error(err);
+      toast.error(apiErrorMessage(err, 'Failed to load archive data'));
     } finally {
       setLoading(false);
     }
@@ -58,6 +60,8 @@ const LostTaskReport = () => {
   useEffect(() => {
     setSelectedLeads([]);
     fetchData();
+    // fetchData only depends on activeTab
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
   const toggleSelectAll = () => {
@@ -83,22 +87,29 @@ const LostTaskReport = () => {
     }
     setAssigning(true);
     try {
-      await Promise.all(selectedLeads.map(id => api.patch(`leads/${id}/`, { assigned_to: targetUserId })));
-      toast.success(`Successfully assigned ${selectedLeads.length} leads!`);
+      const res = await api.post('leads/bulk_update/', { ids: selectedLeads, assigned_to: targetUserId });
+      const updated = res?.data?.updated ?? 0;
+      const errors = Array.isArray(res?.data?.errors) ? res.data.errors : [];
+      if (updated > 0) toast.success(`Assigned ${updated} lead${updated === 1 ? '' : 's'}`);
+      if (errors.length > 0) {
+        toast.error(`${errors.length} lead${errors.length === 1 ? '' : 's'} failed${errors[0]?.error ? `: ${errors[0].error}` : ''}`);
+      }
+      if (updated === 0 && errors.length === 0) toast('No leads were changed');
       setSelectedLeads([]);
       setTargetUserId('');
       fetchData();
     } catch (err) {
       console.error(err);
-      toast.error('Failed to assign one or more leads.');
+      const data = err?.response?.data;
+      toast.error((data && (data.detail || data.error)) || 'Failed to assign leads.');
     } finally {
       setAssigning(false);
     }
   };
 
   const renderLeadsTable = () => (
-    <div className="table-container">
-      {/* Bulk Action Bar */}
+    <div>
+      {/* Bulk Action Bar (outside the horizontally scrolling table so it stays visible) */}
       <AnimatePresence>
         {selectedLeads.length > 0 && (
           <motion.div 
@@ -121,12 +132,14 @@ const LostTaskReport = () => {
               <span>{selectedLeads.length} lead{selectedLeads.length > 1 ? 's' : ''} selected</span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <select
+                aria-label="Assign selected leads to"
                 value={targetUserId}
                 onChange={e => setTargetUserId(e.target.value)}
                 style={{
-                  height: '36px',
+                  minHeight: '40px',
+                  maxWidth: '100%',
                   padding: '0 12px',
                   borderRadius: '8px',
                   border: '1px solid #cbd5e1',
@@ -139,7 +152,7 @@ const LostTaskReport = () => {
               >
                 <option value="">Select Assignee...</option>
                 {users.map(u => {
-                  const isLst = u.is_lst_agent || (u.username || '').toLowerCase().includes('lst');
+                  const isLst = u.is_lst_agent;
                   return (
                     <option key={u.id} value={u.id}>
                       {u.username}{isLst ? ' ⭐ (Lost Leads Agent)' : ''}
@@ -150,9 +163,10 @@ const LostTaskReport = () => {
 
               <button
                 onClick={handleBulkAssign}
-                disabled={assigning}
+                disabled={assigning || !targetUserId}
                 style={{
-                  height: '36px',
+                  minHeight: '40px',
+                  opacity: (assigning || !targetUserId) ? 0.6 : 1,
                   padding: '0 16px',
                   borderRadius: '8px',
                   background: 'var(--brand-blue, #2563eb)',
@@ -160,7 +174,7 @@ const LostTaskReport = () => {
                   border: 'none',
                   fontSize: '13px',
                   fontWeight: '700',
-                  cursor: 'pointer',
+                  cursor: (assigning || !targetUserId) ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px'
@@ -172,7 +186,7 @@ const LostTaskReport = () => {
               <button
                 onClick={() => setSelectedLeads([])}
                 style={{
-                  height: '36px',
+                  minHeight: '40px',
                   padding: '0 12px',
                   borderRadius: '8px',
                   background: '#f1f5f9',
@@ -190,12 +204,14 @@ const LostTaskReport = () => {
         )}
       </AnimatePresence>
 
-      <table className="data-table">
+      <div className="table-container" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
+      <table className="data-table" style={{ minWidth: '880px' }}>
         <thead>
           <tr>
             <th style={{ width: '40px' }}>
               <input 
                 type="checkbox"
+                aria-label="Select all archived leads"
                 checked={lostLeads.length > 0 && selectedLeads.length === lostLeads.length}
                 onChange={toggleSelectAll}
                 style={{ cursor: 'pointer' }}
@@ -220,24 +236,26 @@ const LostTaskReport = () => {
                 <td>
                   <input 
                     type="checkbox"
+                    aria-label={`Select ${lead.name || 'lead'}`}
                     checked={isSelected}
                     onChange={() => toggleSelectOne(lead.id)}
                     style={{ cursor: 'pointer' }}
                   />
                 </td>
                 <td>
-                  <div 
+                  <button
+                    type="button"
                     onClick={() => navigate(`/leads/${lead.id}`)}
-                    style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', background: 'none', padding: 0, textAlign: 'left' }}
                   >
                     <div style={{ width: '32px', height: '32px', background: 'var(--bg-tertiary)', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <User size={16} />
                     </div>
                     <span style={{ fontWeight: '600', color: 'var(--brand-blue, #2563eb)' }}>{lead.name}</span>
-                  </div>
+                  </button>
                 </td>
                 <td style={{ fontSize: '13px' }}>
-                  <div>{lead.email}</div>
+                  <div style={{ overflowWrap: 'anywhere' }}>{lead.email}</div>
                   <div style={{ opacity: 0.7 }}>{lead.phone}</div>
                 </td>
                 <td>{lead.company || '-'}</td>
@@ -245,15 +263,15 @@ const LostTaskReport = () => {
                   {lead.assigned_to_name ? (
                     <span style={{ 
                       padding: '3px 8px', 
-                      background: (lead.assigned_to_name || '').toLowerCase().includes('lst') ? '#eff6ff' : '#f1f5f9',
-                      color: (lead.assigned_to_name || '').toLowerCase().includes('lst') ? '#1d4ed8' : '#334155',
-                      border: (lead.assigned_to_name || '').toLowerCase().includes('lst') ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
+                      background: lead.assigned_to_is_lst ? '#eff6ff' : '#f1f5f9',
+                      color: lead.assigned_to_is_lst ? '#1d4ed8' : '#334155',
+                      border: lead.assigned_to_is_lst ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
                       borderRadius: '6px', 
                       fontSize: '11px', 
                       fontWeight: '700' 
                     }}>
                       {lead.assigned_to_name}
-                      {(lead.assigned_to_name || '').toLowerCase().includes('lst') && ' ⭐'}
+                      {lead.assigned_to_is_lst && ' ⭐'}
                     </span>
                   ) : (
                     <span style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic' }}>Unassigned</span>
@@ -261,7 +279,7 @@ const LostTaskReport = () => {
                 </td>
                 <td style={{ fontWeight: '700' }}>₹{parseFloat(lead.deal_value || 0).toLocaleString('en-IN')}</td>
                 <td>
-                  <span style={{ padding: '4px 12px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', borderRadius: '20px', fontSize: '11px', fontWeight: '700' }}>
+                  <span style={{ padding: '4px 12px', background: 'rgba(239, 68, 68, 0.1)', color: '#dc2626', borderRadius: '20px', fontSize: '11px', fontWeight: '700', whiteSpace: 'nowrap' }}>
                     {(lead.stage_name || 'LOST').toUpperCase()}
                   </span>
                 </td>
@@ -273,12 +291,13 @@ const LostTaskReport = () => {
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 
   const renderTasksTable = () => (
-    <div className="table-container">
-      <table className="data-table">
+    <div className="table-container" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
+      <table className="data-table" style={{ minWidth: '640px' }}>
         <thead>
           <tr>
             <th>Task Title</th>
@@ -308,7 +327,7 @@ const LostTaskReport = () => {
               <td style={{ textTransform: 'capitalize' }}>{task.category}</td>
               <td style={{ fontSize: '12px' }}>{task.completed_at ? new Date(task.completed_at).toLocaleDateString() : new Date(task.updated_at).toLocaleDateString()}</td>
               <td>
-                 <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--success)', fontWeight: '700', fontSize: '11px' }}>
+                 <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: '#047857', fontWeight: '700', fontSize: '11px' }}>
                    <CheckCircle2 size={14} /> COMPLETED
                  </span>
               </td>
@@ -320,13 +339,13 @@ const LostTaskReport = () => {
   );
 
   return (
-    <div className="page-container" style={{ padding: '40px', maxWidth: '1400px', margin: '0 auto' }}>
+    <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       <header style={{ marginBottom: '32px' }}>
-        <h1 style={{ fontSize: '32px', fontWeight: '800', color: 'var(--brand-blue)', marginBottom: '8px' }}>Archive & Operational Reports</h1>
+        <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', color: 'var(--brand-blue)', marginBottom: '8px' }}>Archive & Operational Reports</h1>
         <p style={{ color: 'var(--text-secondary)' }}>Centralized view for finalized leads, re-assigning lost opportunities, and closed operational tasks.</p>
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginBottom: '32px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(250px, 100%), 1fr))', gap: '20px', marginBottom: '32px' }}>
         <div className="glass-card" style={{ padding: '24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
              <div style={{ padding: '10px', background: 'rgba(239, 68, 68, 0.1)', borderRadius: '12px', color: '#ef4444' }}><Archive size={24} /></div>
@@ -341,7 +360,7 @@ const LostTaskReport = () => {
              <span style={{ fontWeight: '700', color: 'var(--text-secondary)' }}>Completed Tasks</span>
           </div>
           <div style={{ fontSize: '28px', fontWeight: '800' }}>{stats.completedCount}</div>
-          <p style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '4px' }}>Operatonal tasks successfully closed</p>
+          <p style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '4px' }}>Operational tasks successfully closed</p>
         </div>
       </div>
 
@@ -349,6 +368,7 @@ const LostTaskReport = () => {
         <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
           <button 
             onClick={() => setActiveTab('leads')}
+            aria-pressed={activeTab === 'leads'}
             style={{ 
               padding: '16px 24px', 
               background: activeTab === 'leads' ? 'white' : 'transparent',
@@ -363,6 +383,7 @@ const LostTaskReport = () => {
           </button>
           <button 
             onClick={() => setActiveTab('tasks')}
+            aria-pressed={activeTab === 'tasks'}
             style={{ 
               padding: '16px 24px', 
               background: activeTab === 'tasks' ? 'white' : 'transparent',

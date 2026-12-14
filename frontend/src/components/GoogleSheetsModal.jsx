@@ -1,17 +1,51 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
+import toast from 'react-hot-toast';
 import {
   X, FileSpreadsheet, Copy, Check, RefreshCw, Zap,
-  ArrowRight, ChevronRight, ExternalLink, Info,
-  Shield, Clock, AlertCircle, CheckCircle2
+  ArrowRight, ChevronRight, Info,
+  Shield, AlertCircle, CheckCircle2
 } from 'lucide-react';
 import api from '../api/client';
 
-const CRM_ENDPOINT = 'https://crm.in-tasolutions.com/api/leads/sheet_import/';
+// Public URL of the API that Google Apps Script will call. Set VITE_PUBLIC_API_URL
+// (e.g. https://crm.example.com/api/) when the API lives on another host; otherwise it is
+// derived from where this app is served, matching api/client.js.
+const IS_LOCAL_HOST = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const API_BASE = (import.meta.env.VITE_PUBLIC_API_URL
+  || (IS_LOCAL_HOST ? 'http://localhost:8000/api/' : `${window.location.origin}/api/`)
+).replace(/\/?$/, '/');
+const CRM_ENDPOINT = `${API_BASE}leads/sheet_import/`;
+const ENDPOINT_IS_LOCAL = /\/\/(localhost|127\.0\.0\.1)(:|\/)/.test(CRM_ENDPOINT);
 
-const generateToken = () => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  return Array.from({ length: 40 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+// Cryptographically random token (rejection sampling keeps the distribution uniform).
+// Note: generated in the browser and stored by an admin-only endpoint; server-side
+// generation would be stronger and is a backend follow-up.
+const TOKEN_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const generateToken = (length = 40) => {
+  const out = [];
+  const limit = 256 - (256 % TOKEN_CHARS.length);
+  while (out.length < length) {
+    const bytes = new Uint8Array(length * 2);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b < limit) out.push(TOKEN_CHARS[b % TOKEN_CHARS.length]);
+      if (out.length === length) break;
+    }
+  }
+  return out.join('');
+};
+
+const errorText = (err, fallback) => {
+  const data = err?.response?.data;
+  if (!err?.response) return 'Network error: could not reach the server.';
+  if (typeof data === 'string' && data.length < 300) return data;
+  if (data?.detail) return String(data.detail);
+  if (data && typeof data === 'object') {
+    const [k, v] = Object.entries(data)[0] || [];
+    if (k) return `${k}: ${Array.isArray(v) ? v[0] : v}`;
+  }
+  return fallback;
 };
 
 const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
@@ -23,35 +57,63 @@ const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
   const [copiedToken, setCopiedToken] = React.useState(false);
   const [copiedScript, setCopiedScript] = React.useState(false);
   const [existing, setExisting] = React.useState(null);
-  const [loadingExisting, setLoadingExisting] = React.useState(false);
   const [testResult, setTestResult] = React.useState(null);
   const [testing, setTesting] = React.useState(false);
 
+  // Timers are tracked so none fire after the modal closes / unmounts
+  const timersRef = React.useRef([]);
+  const later = (fn, ms) => { timersRef.current.push(setTimeout(fn, ms)); };
+  React.useEffect(() => () => { timersRef.current.forEach(clearTimeout); timersRef.current = []; }, []);
   React.useEffect(() => {
-    if (!isOpen) return;
-    // Fetch stages
-    api.get('stages/').then(r => {
-      setStages(r.data || []);
-      if (r.data && r.data.length > 0) setDefaultStageId(String(r.data[0].id));
-    }).catch(() => {});
+    if (!isOpen) { timersRef.current.forEach(clearTimeout); timersRef.current = []; }
+  }, [isOpen]);
 
-    // Check if already configured
-    setLoadingExisting(true);
-    api.get('integrations/').then(r => {
-      const sheetsEntry = (r.data || []).find(i => i.provider === 'sheets');
+  // Esc closes the dialog
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+  React.useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onCloseRef.current?.(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen]);
+
+  React.useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    setStep(1);
+    setTestResult(null);
+    setCopiedToken(false);
+    setCopiedScript(false);
+
+    Promise.allSettled([api.get('stages/'), api.get('integrations/')]).then(([stagesRes, intRes]) => {
+      if (cancelled) return;
+      const stageList = stagesRes.status === 'fulfilled' && Array.isArray(stagesRes.value.data) ? stagesRes.value.data : [];
+      setStages(stageList);
+      const sheetsEntry = intRes.status === 'fulfilled' && Array.isArray(intRes.value.data)
+        ? intRes.value.data.find(i => i.provider === 'sheets')
+        : null;
       if (sheetsEntry && sheetsEntry.config_data?.import_token) {
         setExisting(sheetsEntry);
         setToken(sheetsEntry.config_data.import_token);
-        setDefaultStageId(String(sheetsEntry.config_data.default_stage_id || ''));
-        setStep(2); // Already set up, jump to script step
+        setDefaultStageId(String(sheetsEntry.config_data.default_stage_id || stageList[0]?.id || ''));
+        // Already set up and active: jump to the script step. If it was disconnected,
+        // start at step 1 so saving re-enables it with the same token.
+        setStep(sheetsEntry.is_connected ? 2 : 1);
       } else {
+        setExisting(sheetsEntry || null);
         setToken(generateToken());
+        setDefaultStageId(stageList[0] ? String(stageList[0].id) : '');
       }
-    }).catch(() => { setToken(generateToken()); })
-      .finally(() => setLoadingExisting(false));
+      if (stagesRes.status === 'rejected' || intRes.status === 'rejected') {
+        toast.error('Could not load the current Google Sheets settings.');
+      }
+    });
+    return () => { cancelled = true; };
   }, [isOpen]);
 
   const handleSaveAndContinue = async () => {
+    if (saving) return;
     setSaving(true);
     try {
       const payload = {
@@ -59,39 +121,54 @@ const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
         is_connected: true,
         config_data: {
           import_token: token,
-          default_stage_id: defaultStageId ? parseInt(defaultStageId) : null,
+          default_stage_id: defaultStageId ? parseInt(defaultStageId, 10) : null,
         }
       };
 
-      // Check if exists
-      const r = await api.get('integrations/');
-      const existing = (r.data || []).find(i => i.provider === 'sheets');
-
+      // The integrations endpoint is looked up by provider name, not numeric id
       if (existing) {
-        await api.patch(`integrations/${existing.id}/`, payload);
+        await api.patch('integrations/sheets/', payload);
       } else {
-        await api.post('integrations/', payload);
+        try {
+          await api.post('integrations/', payload);
+        } catch (err) {
+          // Created meanwhile (e.g. another tab): update it instead
+          if (err?.response?.status === 400) await api.patch('integrations/sheets/', payload);
+          else throw err;
+        }
       }
 
+      toast.success('Google Sheets settings saved');
       onRefresh && onRefresh();
+      setExisting({ provider: 'sheets', config_data: payload.config_data, is_connected: true });
       setStep(2);
     } catch (err) {
-      console.error(err);
+      toast.error(errorText(err, 'Failed to save Google Sheets settings'));
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCopyToken = () => {
-    navigator.clipboard.writeText(token);
-    setCopiedToken(true);
-    setTimeout(() => setCopiedToken(false), 2000);
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      toast.error('Copy failed: select the text and copy it manually.');
+      return false;
+    }
   };
 
-  const handleCopyScript = () => {
-    navigator.clipboard.writeText(getAppsScript());
+  const handleCopyToken = async () => {
+    if (!(await copyText(token))) return;
+    setCopiedToken(true);
+    later(() => setCopiedToken(false), 2000);
+  };
+
+  const handleCopyScript = async () => {
+    if (!(await copyText(getAppsScript()))) return;
     setCopiedScript(true);
-    setTimeout(() => setCopiedScript(false), 2500);
+    later(() => setCopiedScript(false), 2500);
   };
 
   const handleRegenToken = () => {
@@ -102,9 +179,13 @@ const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch(`${CRM_ENDPOINT}`, { method: 'GET' });
+      const res = await fetch(CRM_ENDPOINT, { method: 'GET' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      setTestResult({ ok: true, message: json.message || 'Endpoint is reachable ✓' });
+      setTestResult({
+        ok: true,
+        message: (json.message || 'Endpoint is reachable.') + (ENDPOINT_IS_LOCAL ? ' (Note: Google cannot reach localhost; use the deployed URL for the real sheet.)' : '')
+      });
     } catch {
       setTestResult({ ok: false, message: 'Cannot reach endpoint. Check server is running.' });
     } finally {
@@ -113,7 +194,7 @@ const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
   };
 
   const getAppsScript = () => `// ══════════════════════════════════════════════════════════════
-// GEOCRM — Google Sheets Auto-Import Script
+// CRM — Google Sheets Auto-Import Script
 // Generated automatically — paste into your Google Sheet
 // Extensions → Apps Script → paste → Save → Add Trigger
 // ══════════════════════════════════════════════════════════════
@@ -178,13 +259,12 @@ function importNewRowToCRM(e) {
 // 6. Save
 // ──────────────────────────────────────────────────────────────`;
 
-  const selectedStage = stages.find(s => String(s.id) === String(defaultStageId));
-
   if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      <div style={{
+    <div
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      style={{
         position: 'fixed', inset: 0,
         background: 'rgba(15,23,42,0.6)',
         backdropFilter: 'blur(8px)',
@@ -193,9 +273,11 @@ function importNewRowToCRM(e) {
         padding: '20px'
       }}>
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sheets-modal-title"
           initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 20 }}
           style={{
             background: '#ffffff',
             borderRadius: '20px',
@@ -223,12 +305,12 @@ function importNewRowToCRM(e) {
                 <FileSpreadsheet size={24} />
               </div>
               <div>
-                <h2 style={{ fontSize: '20px', fontWeight: '800', color: '#0f172a' }}>Google Sheets Integration</h2>
-                <p style={{ fontSize: '13px', color: '#64748b', marginTop: '2px' }}>Auto-import Meta Ads leads into CRM</p>
+                <h2 id="sheets-modal-title" style={{ fontSize: '20px', fontWeight: '800', color: '#0f172a' }}>Google Sheets Integration</h2>
+                <p style={{ fontSize: '13px', color: '#64748b', marginTop: '2px' }}>Import new sheet rows (e.g. Meta lead-ad exports) into the CRM</p>
               </div>
             </div>
-            <button onClick={onClose} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px', cursor: 'pointer', color: '#64748b' }}>
-              <X size={18} />
+            <button type="button" aria-label="Close" autoFocus onClick={onClose} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '8px', cursor: 'pointer', color: '#64748b' }}>
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
 
@@ -283,14 +365,14 @@ function importNewRowToCRM(e) {
                       {token}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <button onClick={handleCopyToken} style={{
+                      <button type="button" onClick={handleCopyToken} aria-label="Copy import token" title="Copy token" style={{
                         padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0',
                         background: copiedToken ? '#10b981' : '#f8fafc', color: copiedToken ? '#fff' : '#475569',
                         cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s'
                       }}>
                         {copiedToken ? <Check size={16} /> : <Copy size={16} />}
                       </button>
-                      <button onClick={handleRegenToken} title="Regenerate token" style={{
+                      <button type="button" onClick={handleRegenToken} aria-label="Generate a new token" title="Regenerate token (the old one stops working after you save)" style={{
                         padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0',
                         background: '#f8fafc', color: '#475569', cursor: 'pointer',
                         display: 'flex', alignItems: 'center', justifyContent: 'center'
@@ -311,12 +393,13 @@ function importNewRowToCRM(e) {
                     All leads from the sheet will start in this stage.
                   </p>
                   <select
+                    aria-label="Default stage for imported leads"
                     value={defaultStageId}
                     onChange={e => setDefaultStageId(e.target.value)}
                     style={{
                       width: '100%', padding: '10px 14px', borderRadius: '10px',
                       border: '1px solid #e2e8f0', background: '#f8fafc',
-                      fontSize: '14px', color: '#0f172a', outline: 'none'
+                      fontSize: '14px', color: '#0f172a'
                     }}
                   >
                     {stages.map(s => (
@@ -353,9 +436,21 @@ function importNewRowToCRM(e) {
                   </div>
                 </div>
 
+                <div style={{ marginBottom: '20px', fontSize: '12px', color: '#475569' }}>
+                  <span style={{ fontWeight: '700', color: '#0f172a' }}>Webhook URL: </span>
+                  <code style={{ wordBreak: 'break-all' }}>{CRM_ENDPOINT}</code>
+                  {ENDPOINT_IS_LOCAL && (
+                    <p role="note" style={{ marginTop: '6px', color: '#b45309', display: 'flex', gap: '6px', alignItems: 'flex-start' }}>
+                      <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} aria-hidden="true" />
+                      Google cannot reach a localhost address. Set VITE_PUBLIC_API_URL to the public API URL, or set this up from the deployed CRM.
+                    </p>
+                  )}
+                </div>
+
                 <button
+                  type="button"
                   onClick={handleSaveAndContinue}
-                  disabled={saving}
+                  disabled={saving || !token || !defaultStageId}
                   style={{
                     width: '100%', padding: '14px',
                     background: '#0f9d58', color: '#fff',
@@ -416,6 +511,7 @@ function importNewRowToCRM(e) {
                     {getAppsScript()}
                   </pre>
                   <button
+                    type="button"
                     onClick={handleCopyScript}
                     style={{
                       position: 'absolute', top: '12px', right: '12px',
@@ -434,6 +530,7 @@ function importNewRowToCRM(e) {
                 {/* Test Endpoint */}
                 <div style={{ marginBottom: '20px' }}>
                   <button
+                    type="button"
                     onClick={handleTestEndpoint}
                     disabled={testing}
                     style={{
@@ -447,7 +544,7 @@ function importNewRowToCRM(e) {
                     <Zap size={15} /> {testing ? 'Testing...' : 'Test Endpoint Connection'}
                   </button>
                   {testResult && (
-                    <div style={{
+                    <div role="status" style={{
                       marginTop: '8px', padding: '10px 14px', borderRadius: '8px',
                       background: testResult.ok ? '#f0fdf4' : '#fef2f2',
                       border: `1px solid ${testResult.ok ? '#bbf7d0' : '#fecaca'}`,
@@ -462,6 +559,7 @@ function importNewRowToCRM(e) {
 
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <button
+                    type="button"
                     onClick={() => setStep(1)}
                     style={{
                       flex: 1, padding: '12px',
@@ -473,7 +571,8 @@ function importNewRowToCRM(e) {
                     ← Edit Settings
                   </button>
                   <button
-                    onClick={() => { setStep(3); setTimeout(onClose, 1800); }}
+                    type="button"
+                    onClick={() => { setStep(3); later(onClose, 1800); }}
                     style={{
                       flex: 2, padding: '12px',
                       background: '#0f9d58', color: '#fff',
@@ -498,15 +597,14 @@ function importNewRowToCRM(e) {
                 <div style={{ fontSize: '64px', marginBottom: '16px' }}>🎉</div>
                 <h3 style={{ fontSize: '22px', fontWeight: '800', color: '#0f172a', marginBottom: '8px' }}>Integration Active!</h3>
                 <p style={{ color: '#64748b', fontSize: '14px', lineHeight: '1.6' }}>
-                  Your Google Sheet is now connected to GEOCRM.<br />
-                  New Meta Ad leads will automatically appear in CRM.
+                  Once the Apps Script trigger is saved in your sheet,<br />
+                  each new row will be imported into the CRM automatically.
                 </p>
               </motion.div>
             )}
           </div>
         </motion.div>
-      </div>
-    </AnimatePresence>
+    </div>
   );
 };
 

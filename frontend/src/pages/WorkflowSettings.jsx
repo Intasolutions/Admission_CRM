@@ -1,7 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Play, Plus, Zap, Trash2, Edit3, CheckCircle2, AlertCircle, Clock, X, ChevronRight, Activity } from 'lucide-react';
+import { Plus, Zap, Trash2, Edit3, ChevronRight } from 'lucide-react';
 import api from '../api/client';
 import { toast } from 'react-hot-toast';
+import Dialog from '../components/ui/Dialog';
+import { confirmDialog } from '../components/ui/confirm';
+
+const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
+
+const emptyForm = () => ({
+  name: '',
+  trigger_type: 'stage_change',
+  trigger_value: '',
+  action_type: 'update_stage',
+  action_data: {},
+  is_active: true
+});
+
+const labelStyle = { display: 'block', marginBottom: '8px', fontSize: 'var(--font-sm)', fontWeight: '700', color: 'var(--text-secondary)' };
 
 const WorkflowSettings = () => {
   const [workflows, setWorkflows] = useState([]);
@@ -10,15 +25,10 @@ const WorkflowSettings = () => {
   const [editingWorkflow, setEditingWorkflow] = useState(null);
   const [stages, setStages] = useState([]);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState(null); // workflow currently being toggled/deleted
 
-  const [formData, setFormData] = useState({
-    name: '',
-    trigger_type: 'stage_change',
-    trigger_value: '',
-    action_type: 'update_stage',
-    action_data: {},
-    is_active: true
-  });
+  const [formData, setFormData] = useState(emptyForm);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 1024);
@@ -31,8 +41,8 @@ const WorkflowSettings = () => {
   const fetchWorkflows = async () => {
     try {
       const res = await api.get('workflows/');
-      setWorkflows(res.data);
-    } catch (err) {
+      setWorkflows(asList(res.data));
+    } catch {
       toast.error('Failed to fetch workflows');
     } finally {
       setLoading(false);
@@ -42,14 +52,37 @@ const WorkflowSettings = () => {
   const fetchStages = async () => {
     try {
       const res = await api.get('stages/');
-      setStages(res.data);
+      setStages(asList(res.data));
     } catch (err) {
       console.error(err);
     }
   };
 
+  const resetForm = () => {
+    setFormData(emptyForm());
+    setEditingWorkflow(null);
+  };
+
+  const openCreate = () => {
+    resetForm();
+    setIsModalOpen(true);
+  };
+
+  const openEdit = (wf) => {
+    setEditingWorkflow(wf);
+    setFormData({ ...emptyForm(), ...wf, action_data: { ...(wf.action_data || {}) } });
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    if (saving) return;
+    setIsModalOpen(false);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       if (editingWorkflow) {
         await api.put(`workflows/${editingWorkflow.id}/`, formData);
@@ -62,315 +95,338 @@ const WorkflowSettings = () => {
       fetchWorkflows();
       resetForm();
     } catch (err) {
-      toast.error('Error saving workflow');
+      const data = err.response?.data;
+      const detail = data && typeof data === 'object' ? (data.detail || Object.values(data).flat()[0]) : null;
+      toast.error(detail ? `Error saving workflow: ${detail}` : 'Error saving workflow');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const resetForm = () => {
-    setFormData({
-      name: '',
-      trigger_type: 'stage_change',
-      trigger_value: '',
-      action_type: 'update_stage',
-      action_data: {},
-      is_active: true
+  const handleDelete = async (wf) => {
+    const ok = await confirmDialog({
+      title: 'Delete workflow?',
+      message: `"${wf.name}" will stop running and be removed permanently.`,
+      confirmText: 'Delete workflow',
+      danger: true
     });
-    setEditingWorkflow(null);
-  };
-
-  const handleDelete = async (id) => {
-    if (window.confirm('Delete this workflow?')) {
-      try {
-        await api.delete(`workflows/${id}/`);
-        toast.success('Workflow deleted');
-        fetchWorkflows();
-      } catch (err) {
-        toast.error('Error deleting workflow');
-      }
+    if (!ok) return;
+    setBusyId(wf.id);
+    try {
+      await api.delete(`workflows/${wf.id}/`);
+      toast.success('Workflow deleted');
+      fetchWorkflows();
+    } catch {
+      toast.error('Error deleting workflow');
+    } finally {
+      setBusyId(null);
     }
   };
 
   const toggleStatus = async (workflow) => {
+    setBusyId(workflow.id);
     try {
       await api.patch(`workflows/${workflow.id}/`, { is_active: !workflow.is_active });
+      toast.success(workflow.is_active ? 'Automation paused' : 'Automation resumed');
       fetchWorkflows();
-    } catch (err) {
+    } catch {
       toast.error('Error updating status');
+    } finally {
+      setBusyId(null);
     }
   };
 
   const renderWorkflowCards = () => (
-    <div style={{ 
-      display: 'grid', 
-      gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(400px, 1fr))', 
-      gap: '20px' 
+    <div style={{
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))',
+      gap: '20px'
     }}>
-      {workflows.map(wf => (
-        <div key={wf.id} className="glass-card" style={{ 
-          padding: '24px', 
-          borderLeft: wf.is_active ? '4px solid #10b981' : '4px solid #9ca3af',
-          transition: 'transform 0.2s ease, box-shadow 0.2s ease',
-          background: 'white',
-          position: 'relative'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div style={{ 
-                width: '40px', 
-                height: '40px', 
-                background: wf.is_active ? 'rgba(16, 185, 129, 0.1)' : 'rgba(156, 163, 175, 0.1)', 
-                borderRadius: '10px', 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center' 
-              }}>
-                <Zap size={22} color={wf.is_active ? '#10b981' : '#9ca3af'} />
-              </div>
-              <div>
-                <h3 style={{ fontWeight: '700', fontSize: '16px', margin: 0, color: 'var(--brand-blue)' }}>{wf.name}</h3>
-                <span style={{ fontSize: '11px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                   Created {new Date(wf.created_at).toLocaleDateString()}
-                </span>
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ 
-                  padding: '4px 12px', 
-                  borderRadius: '20px', 
-                  fontSize: '11px', 
-                  fontWeight: '800',
-                  background: wf.is_active ? '#dcfce7' : '#f3f4f6',
-                  color: wf.is_active ? '#166534' : '#6b7280',
+      {workflows.map(wf => {
+        const busy = busyId === wf.id;
+        const actionData = wf.action_data || {};
+        return (
+          <article key={wf.id} className="glass-card" aria-labelledby={`wf-${wf.id}-name`} style={{
+            padding: '24px',
+            borderLeft: wf.is_active ? '4px solid var(--success)' : '4px solid var(--border-strong)',
+            position: 'relative'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                <div style={{
+                  width: '40px',
+                  height: '40px',
+                  background: wf.is_active ? 'var(--success-soft)' : 'var(--bg-tertiary)',
+                  borderRadius: '10px',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '4px'
+                  justifyContent: 'center',
+                  flexShrink: 0
                 }}>
-                  <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: wf.is_active ? '#10b981' : '#9ca3af' }}></div>
-                  {wf.is_active ? 'ACTIVE' : 'PAUSED'}
+                  <Zap size={22} color={wf.is_active ? 'var(--success-text)' : 'var(--text-tertiary)'} aria-hidden="true" />
                 </div>
+                <div style={{ minWidth: 0 }}>
+                  <h3 id={`wf-${wf.id}-name`} style={{ fontWeight: '700', fontSize: '16px', margin: 0, color: 'var(--text-primary)' }}>{wf.name}</h3>
+                  <span style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>
+                    Created {new Date(wf.created_at).toLocaleDateString()}
+                  </span>
+                </div>
+              </div>
+              <span style={{
+                padding: '4px 12px',
+                borderRadius: '20px',
+                fontSize: 'var(--font-xs)',
+                fontWeight: '800',
+                background: wf.is_active ? '#dcfce7' : 'var(--bg-tertiary)',
+                color: wf.is_active ? '#166534' : 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                flexShrink: 0
+              }}>
+                <span aria-hidden="true" style={{ width: '6px', height: '6px', borderRadius: '50%', background: wf.is_active ? 'var(--success)' : 'var(--text-tertiary)' }}></span>
+                {wf.is_active ? 'ACTIVE' : 'PAUSED'}
+              </span>
             </div>
-          </div>
-          
-          <div style={{ 
-            display: 'flex', 
-            flexDirection: 'column',
-            gap: '12px', 
-            marginBottom: '24px', 
-            background: 'var(--bg-secondary)', 
-            padding: '16px', 
-            borderRadius: '12px',
-            border: '1px dashed var(--border-color)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-               <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--brand-blue)' }}></div>
-               <div style={{ flex: 1 }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: '800' }}>When...</span>
-                  <div style={{ fontSize: '13px', fontWeight: '600' }}>
+
+            <div style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              marginBottom: '24px',
+              background: 'var(--bg-primary)',
+              padding: '16px',
+              borderRadius: '12px',
+              border: '1px dashed var(--border-color)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <span aria-hidden="true" style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--accent-primary)', flexShrink: 0 }}></span>
+                <div style={{ flex: 1 }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: '800' }}>When...</span>
+                  <div style={{ fontSize: 'var(--font-sm)', fontWeight: '600' }}>
                     {wf.trigger_type === 'stage_change' ? 'Stage moves to ' : wf.trigger_type === 'lead_created' ? 'A new lead is ' : 'Lead is '}
-                    <span style={{ color: 'var(--brand-blue)' }}>
+                    <span style={{ color: 'var(--accent-primary)' }}>
                       {wf.trigger_type === 'stage_change' ? (stages.find(s => s.id == wf.trigger_value)?.name || 'Any Stage') : wf.trigger_type === 'lead_created' ? 'Created' : 'Inactive'}
                     </span>
                   </div>
-               </div>
-            </div>
+                </div>
+              </div>
 
-            <div style={{ display: 'flex', justifyContent: 'center', margin: '-4px 0', opacity: 0.3 }}>
-               <ChevronRight size={16} style={{ transform: 'rotate(90deg)' }} />
-            </div>
+              <div aria-hidden="true" style={{ display: 'flex', justifyContent: 'center', margin: '-4px 0', opacity: 0.4 }}>
+                <ChevronRight size={16} style={{ transform: 'rotate(90deg)' }} />
+              </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-               <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }}></div>
-               <div style={{ flex: 1 }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: '800' }}>Then...</span>
-                  <div style={{ fontSize: '13px', fontWeight: '600' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <span aria-hidden="true" style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--success)', flexShrink: 0 }}></span>
+                <div style={{ flex: 1 }}>
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary)', textTransform: 'uppercase', fontWeight: '800' }}>Then...</span>
+                  <div style={{ fontSize: 'var(--font-sm)', fontWeight: '600' }}>
                     {wf.action_type === 'update_stage' ? 'Update stage to ' : wf.action_type === 'create_task' ? 'Create follow-up: ' : 'Send alert'}
-                    <span style={{ color: '#10b981' }}>
-                      {wf.action_type === 'update_stage' ? (stages.find(s => s.id == wf.action_data.stage_id)?.name || 'Next Stage') : wf.action_type === 'create_task' ? wf.action_data.note : ''}
+                    <span style={{ color: 'var(--success-text)' }}>
+                      {wf.action_type === 'update_stage' ? (stages.find(s => s.id == actionData.stage_id)?.name || 'Next Stage') : wf.action_type === 'create_task' ? actionData.note : ''}
                     </span>
                   </div>
-               </div>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <div style={{ display: 'flex', gap: '12px' }}>
-            <button 
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
                 onClick={() => toggleStatus(wf)}
-                className="btn-secondary" 
-                style={{ flex: 1.5, fontSize: '13px', fontWeight: '600' }}
-            >
-               {wf.is_active ? 'Pause Automation' : 'Resume Automation'}
-            </button>
-            <button 
-                onClick={() => { setEditingWorkflow(wf); setFormData(wf); setIsModalOpen(true); }} 
-                className="btn-secondary" 
-                style={{ flex: 1, padding: '10px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-            >
-                <Edit3 size={15} /> Edit
-            </button>
-            <button 
-                onClick={() => handleDelete(wf.id)} 
-                className="btn-secondary" 
-                style={{ color: 'var(--danger)', padding: '10px' }}
-            >
-                <Trash2 size={16} />
-            </button>
-          </div>
-        </div>
-      ))}
+                disabled={busy}
+                className="btn-secondary"
+                style={{ flex: '1.5 1 160px', fontSize: 'var(--font-sm)' }}
+              >
+                {wf.is_active ? 'Pause Automation' : 'Resume Automation'}
+              </button>
+              <button
+                type="button"
+                onClick={() => openEdit(wf)}
+                disabled={busy}
+                className="btn-secondary"
+                style={{ flex: '1 1 90px', fontSize: 'var(--font-sm)' }}
+              >
+                <Edit3 size={15} aria-hidden="true" /> Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(wf)}
+                disabled={busy}
+                className="btn-secondary"
+                aria-label={`Delete workflow ${wf.name}`}
+                title="Delete workflow"
+                style={{ color: 'var(--danger-text)', padding: '10px 12px' }}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </article>
+        );
+      })}
     </div>
   );
 
   return (
     <div className="page-container">
-      <header style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center', marginBottom: '32px', gap: '16px' }}>
+      <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
         <div>
-          <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>Sales Automation</h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '14px' }}>Automate repetitive tasks with workflow rules.</p>
+          <h1 style={{ fontSize: isMobile ? 'var(--font-2xl)' : 'var(--font-3xl)', marginBottom: '4px' }}>Sales Automation</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Automate repetitive tasks with workflow rules.</p>
         </div>
-        <button 
-          onClick={() => { resetForm(); setIsModalOpen(true); }}
-          className="btn-primary" 
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}
-        >
-          <Plus size={20} /> New Workflow
+        <button type="button" onClick={openCreate} className="btn-primary">
+          <Plus size={20} aria-hidden="true" /> New Workflow
         </button>
       </header>
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '40px' }}>Loading Automations...</div>
+        <div aria-busy="true" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))', gap: '20px' }}>
+          <span className="sr-only" role="status">Loading automations…</span>
+          {[0, 1].map(i => <span key={i} className="skeleton" style={{ height: '260px' }} aria-hidden="true" />)}
+        </div>
       ) : workflows.length === 0 ? (
-        <div className="glass-card" style={{ textAlign: 'center', padding: '60px' }}>
-          <Zap size={48} style={{ opacity: 0.1, marginBottom: '16px' }} />
-          <p style={{ color: 'var(--text-secondary)' }}>No workflows defined yet.</p>
+        <div className="glass-card" style={{ textAlign: 'center', padding: '60px 24px' }}>
+          <Zap size={48} aria-hidden="true" style={{ color: 'var(--text-tertiary)', marginBottom: '16px' }} />
+          <p style={{ fontWeight: '700', marginBottom: '4px' }}>No workflows defined yet</p>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '16px' }}>Create a rule to move leads or schedule follow-ups automatically.</p>
+          <button type="button" className="btn-primary" onClick={openCreate}><Plus size={16} aria-hidden="true" /> New Workflow</button>
         </div>
       ) : (
         renderWorkflowCards()
       )}
 
-      {isModalOpen && (
-        <div style={{ 
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', 
-          display: 'flex', alignItems: isMobile ? 'flex-end' : 'center', 
-          justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)' 
-        }}>
-          <div className="glass-card" style={{ 
-            width: isMobile ? '100%' : '500px', 
-            padding: isMobile ? '24px 20px 40px' : '32px',
-            borderRadius: isMobile ? '24px 24px 0 0' : '16px',
-            maxHeight: '90vh',
-            overflowY: 'auto'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '24px' }}>
-                <h2 style={{ fontSize: '20px' }}>{editingWorkflow ? 'Edit Workflow' : 'New Workflow'}</h2>
-                <button onClick={() => setIsModalOpen(false)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)' }}><X size={20} /></button>
-            </div>
-            <form onSubmit={handleSubmit}>
-              <div style={{ marginBottom: '20px' }}>
-                <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '800', color: 'var(--brand-blue)' }}>WORKFLOW NAME</label>
-                <input 
-                  type="text" 
-                  className="glass-input" 
-                  required 
-                  value={formData.name}
-                  onChange={e => setFormData({...formData, name: e.target.value})}
-                  placeholder="e.g., Auto-follow up on New Lead"
-                />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '20px', marginBottom: '20px' }}>
-                <div style={{ flex: 1 }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '800', color: 'var(--brand-blue)' }}>TRIGGER</label>
-                  <select 
-                    className="glass-input"
-                    value={formData.trigger_type}
-                    onChange={e => setFormData({...formData, trigger_type: e.target.value})}
-                  >
-                    <option value="lead_created">Lead Created</option>
-                    <option value="stage_change">Stage Changed</option>
-                  </select>
-                </div>
-                {formData.trigger_type === 'stage_change' && (
-                  <div style={{ flex: 1 }}>
-                    <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '800', color: 'var(--brand-blue)' }}>TO STAGE</label>
-                    <select 
-                      className="glass-input"
-                      value={formData.trigger_value}
-                      onChange={e => setFormData({...formData, trigger_value: e.target.value})}
-                    >
-                      <option value="">Any Stage</option>
-                      {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              <div style={{ marginBottom: '24px', padding: '16px', background: 'rgba(30, 58, 138, 0.03)', borderRadius: '12px', border: '1px solid rgba(30, 58, 138, 0.1)' }}>
-                <label style={{ display: 'block', marginBottom: '12px', fontSize: '13px', fontWeight: '800', color: 'var(--brand-blue)' }}>AUTOMATED ACTION</label>
-                <select 
-                  className="glass-input"
-                  style={{ marginBottom: '16px' }}
-                  value={formData.action_type}
-                  onChange={e => setFormData({...formData, action_type: e.target.value})}
-                >
-                  <option value="update_stage">Update Stage</option>
-                  <option value="create_task">Create Task/Reminder</option>
-                </select>
-
-                {formData.action_type === 'update_stage' && (
-                  <select 
-                    className="glass-input"
-                    value={formData.action_data.stage_id || ''}
-                    onChange={e => setFormData({...formData, action_data: { ...formData.action_data, stage_id: e.target.value }})}
-                  >
-                    <option value="">Select Target Stage</option>
-                    {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
-                )}
-
-                {formData.action_type === 'create_task' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    <input 
-                      type="text" 
-                      className="glass-input" 
-                      placeholder="Task Note"
-                      value={formData.action_data.note || ''}
-                      onChange={e => setFormData({...formData, action_data: { ...formData.action_data, note: e.target.value }})}
-                    />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Delay:</span>
-                        <input 
-                        type="number" 
-                        className="glass-input" 
-                        style={{ width: '80px' }}
-                        placeholder="Delay (h)"
-                        value={formData.action_data.delay_hours || ''}
-                        onChange={e => setFormData({...formData, action_data: { ...formData.action_data, delay_hours: parseInt(e.target.value) }})}
-                        />
-                        <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>hours</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div style={{ marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <input 
-                  type="checkbox" 
-                  id="workflow-active"
-                  checked={formData.is_active}
-                  onChange={e => setFormData({...formData, is_active: e.target.checked})}
-                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
-                />
-                <label htmlFor="workflow-active" style={{ fontSize: '14px', fontWeight: '600', cursor: 'pointer' }}>Active / Published</label>
-              </div>
-
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={() => setIsModalOpen(false)}>Cancel</button>
-                <button type="submit" className="btn-primary" style={{ flex: 1 }}>Save Rule</button>
-              </div>
-            </form>
+      <Dialog
+        open={isModalOpen}
+        onClose={closeModal}
+        title={editingWorkflow ? 'Edit Workflow' : 'New Workflow'}
+        maxWidth={520}
+        closeOnBackdrop={!saving}
+        footer={(
+          <>
+            <button type="button" className="btn-secondary" onClick={closeModal} disabled={saving}>Cancel</button>
+            <button type="submit" form="workflow-form" className="btn-primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save Rule'}
+            </button>
+          </>
+        )}
+      >
+        <form id="workflow-form" onSubmit={handleSubmit}>
+          <div style={{ marginBottom: '20px' }}>
+            <label htmlFor="wf-name" style={labelStyle}>Workflow name</label>
+            <input
+              id="wf-name"
+              type="text"
+              className="glass-input"
+              required
+              value={formData.name}
+              onChange={e => setFormData({ ...formData, name: e.target.value })}
+              placeholder="e.g., Auto-follow up on New Lead"
+            />
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '20px', marginBottom: '20px' }}>
+            <div style={{ flex: 1 }}>
+              <label htmlFor="wf-trigger" style={labelStyle}>Trigger</label>
+              <select
+                id="wf-trigger"
+                className="glass-input"
+                value={formData.trigger_type}
+                onChange={e => setFormData({ ...formData, trigger_type: e.target.value })}
+              >
+                <option value="lead_created">Lead Created</option>
+                <option value="stage_change">Stage Changed</option>
+              </select>
+            </div>
+            {formData.trigger_type === 'stage_change' && (
+              <div style={{ flex: 1 }}>
+                <label htmlFor="wf-trigger-stage" style={labelStyle}>To stage</label>
+                <select
+                  id="wf-trigger-stage"
+                  className="glass-input"
+                  value={formData.trigger_value || ''}
+                  onChange={e => setFormData({ ...formData, trigger_value: e.target.value })}
+                >
+                  <option value="">Any Stage</option>
+                  {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <fieldset style={{ marginBottom: '24px', padding: '16px', background: 'var(--accent-soft)', borderRadius: '12px', border: '1px solid #ddd6fe' }}>
+            <legend className="sr-only">Automated action</legend>
+            <label htmlFor="wf-action" style={{ ...labelStyle, marginBottom: '12px' }}>Automated action</label>
+            <select
+              id="wf-action"
+              className="glass-input"
+              style={{ marginBottom: '16px' }}
+              value={formData.action_type}
+              onChange={e => setFormData({ ...formData, action_type: e.target.value })}
+            >
+              <option value="update_stage">Update Stage</option>
+              <option value="create_task">Create Task/Reminder</option>
+            </select>
+
+            {formData.action_type === 'update_stage' && (
+              <>
+                <label htmlFor="wf-target-stage" className="sr-only">Target stage</label>
+                <select
+                  id="wf-target-stage"
+                  className="glass-input"
+                  value={formData.action_data.stage_id || ''}
+                  onChange={e => setFormData({ ...formData, action_data: { ...formData.action_data, stage_id: e.target.value } })}
+                >
+                  <option value="">Select Target Stage</option>
+                  {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </>
+            )}
+
+            {formData.action_type === 'create_task' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <label htmlFor="wf-task-note" className="sr-only">Task note</label>
+                <input
+                  id="wf-task-note"
+                  type="text"
+                  className="glass-input"
+                  placeholder="Task Note"
+                  value={formData.action_data.note || ''}
+                  onChange={e => setFormData({ ...formData, action_data: { ...formData.action_data, note: e.target.value } })}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <label htmlFor="wf-delay" style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>Delay:</label>
+                  <input
+                    id="wf-delay"
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    className="glass-input"
+                    style={{ width: '96px' }}
+                    placeholder="0"
+                    value={formData.action_data.delay_hours ?? ''}
+                    onChange={e => {
+                      const parsed = parseInt(e.target.value, 10);
+                      setFormData({ ...formData, action_data: { ...formData.action_data, delay_hours: Number.isNaN(parsed) ? undefined : parsed } });
+                    }}
+                  />
+                  <span style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>hours</span>
+                </div>
+              </div>
+            )}
+          </fieldset>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <input
+              type="checkbox"
+              id="workflow-active"
+              checked={formData.is_active}
+              onChange={e => setFormData({ ...formData, is_active: e.target.checked })}
+              style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+            />
+            <label htmlFor="workflow-active" style={{ fontSize: '14px', fontWeight: '600', cursor: 'pointer' }}>Active / Published</label>
+          </div>
+        </form>
+      </Dialog>
     </div>
   );
 };

@@ -1,13 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Upload, FileSpreadsheet, ArrowRight, Check, AlertTriangle, 
-  ArrowLeft, FileCheck, CheckCircle2, ShieldCheck, Database,
-  AlertCircle, Download, Table
+import {
+  FileSpreadsheet, Check, AlertTriangle,
+  ArrowLeft, CheckCircle2, AlertCircle, Download
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Papa from 'papaparse';
+import toast from 'react-hot-toast';
 import api from '../api/client';
+
+const STORAGE_KEYS = ['import_csv_data', 'import_csv_headers', 'import_mapping'];
+const clearImportSession = () => STORAGE_KEYS.forEach(k => sessionStorage.removeItem(k));
+const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const STEPS = [
   'Upload CSV',
@@ -32,9 +36,13 @@ const ImportLeads = () => {
     const savedHeaders = sessionStorage.getItem('import_csv_headers');
     const savedMapping = sessionStorage.getItem('import_mapping');
     if (savedData && savedHeaders) {
-      setCsvData(JSON.parse(savedData));
-      setHeaders(JSON.parse(savedHeaders));
-      if (savedMapping) setMapping(JSON.parse(savedMapping));
+      try {
+        setCsvData(JSON.parse(savedData));
+        setHeaders(JSON.parse(savedHeaders));
+        if (savedMapping) setMapping(JSON.parse(savedMapping));
+      } catch {
+        clearImportSession();
+      }
     }
   }, []);
   const [systemFields, setSystemFields] = useState([
@@ -49,24 +57,38 @@ const ImportLeads = () => {
   ]);
   const [importStatus, setImportStatus] = useState({ total: 0, completed: 0, skipped: 0, error_count: 0, errors: [] });
   const [loading, setLoading] = useState(false);
+  const [importFailed, setImportFailed] = useState(false);
+  const importInFlight = useRef(false);
   const [campaigns, setCampaigns] = useState([]);
   const [selectedCampaign, setSelectedCampaign] = useState('');
 
   useEffect(() => {
     // Fetch custom fields and campaigns
-    Promise.all([
+    // Load independently so one failing endpoint does not hide the other
+    Promise.allSettled([
       api.get('custom-fields/'),
       api.get('campaigns/')
     ]).then(([res, campRes]) => {
-      const customs = res.data.map(f => ({ id: `custom_${f.id}`, label: f.label, required: false }));
-      setSystemFields(prev => [...prev.filter(f => !f.id.startsWith('custom_')), ...customs]);
-      setCampaigns(campRes.data);
+      if (res.status === 'fulfilled') {
+        const customs = asList(res.value.data).map(f => ({ id: `custom_${f.id}`, label: f.label, required: false }));
+        setSystemFields(prev => [...prev.filter(f => !f.id.startsWith('custom_')), ...customs]);
+      } else {
+        toast.error('Could not load custom fields; only standard fields can be mapped.');
+      }
+      if (campRes.status === 'fulfilled') {
+        setCampaigns(asList(campRes.value.data));
+      } else {
+        toast.error('Could not load campaigns.');
+      }
     });
   }, []);
 
   const handleFileChange = (e) => {
     const f = e.target.files[0];
+    // Reset so picking the same file again still triggers onChange
+    e.target.value = '';
     if (f) {
+      sessionStorage.removeItem('import_mapping');
       setFile(f);
       Papa.parse(f, {
         header: true,
@@ -102,14 +124,15 @@ const ImportLeads = () => {
               if (match) initialMapping[sf.id] = match;
             });
             setMapping(initialMapping);
+            sessionStorage.setItem('import_mapping', JSON.stringify(initialMapping));
             setCurrentStep(1);
           } else {
-            alert("Unable to detect headers in this CSV. Please ensure the first row contains valid column labels.");
+            toast.error("Unable to detect headers in this CSV. Please make sure the first row contains column labels.");
           }
         },
         error: (err) => {
           console.error("CSV Parse Error:", err);
-          alert("Error reading file: " + err.message);
+          toast.error(`Error reading file: ${err.message}`);
         }
       });
     }
@@ -132,7 +155,11 @@ const ImportLeads = () => {
   };
 
   const startImport = async () => {
+    // Guard against double clicks / repeated submits creating duplicate leads
+    if (importInFlight.current) return;
+    importInFlight.current = true;
     setLoading(true);
+    setImportFailed(false);
     setCurrentStep(4);
     
     const mappedLeads = csvData.map(row => {
@@ -151,15 +178,11 @@ const ImportLeads = () => {
       return lead;
     });
 
-    console.log('📦 Final Data Check:', {
-      csvRows: csvData.length,
-      mappedLeads: mappedLeads.length,
-      sample: mappedLeads[0]
-    });
-
     if (mappedLeads.length === 0) {
-      toast.error('The CRM has no data to send! Please re-upload your CSV file.');
+      toast.error('There is no data to import. Please re-upload your CSV file.');
       setLoading(false);
+      importInFlight.current = false;
+      setCurrentStep(0);
       return;
     }
 
@@ -169,8 +192,6 @@ const ImportLeads = () => {
         strategy: duplicateStrategy
       });
       
-      console.log('✅ Server Response:', res.data);
-
       setImportStatus({
         total: mappedLeads.length,
         completed: res.data.created || 0,
@@ -179,11 +200,18 @@ const ImportLeads = () => {
         error_count: res.data.error_count || 0,
         errors: res.data.errors || []
       });
+      // The file has been processed; do not restore it on the next visit
+      clearImportSession();
+      toast.success(`Import finished: ${res.data.created || 0} created, ${res.data.updated || 0} updated.`);
     } catch (err) {
-      console.error('❌ Import Failed:', err);
-      setImportStatus(prev => ({ ...prev, errors: [{ message: 'Import failed: Server error' }] }));
+      console.error('Import failed:', err);
+      const detail = err.response?.data?.detail || err.response?.data?.error;
+      setImportFailed(true);
+      setImportStatus(prev => ({ ...prev, errors: [{ message: detail || 'Import failed: the server could not process this file.' }] }));
+      toast.error(detail || 'Import failed. No leads were imported.');
     } finally {
       setLoading(false);
+      importInFlight.current = false;
     }
   };
 
@@ -203,44 +231,53 @@ const ImportLeads = () => {
 
   return (
     <div className="page-container" style={{ maxWidth: '1000px', margin: '0 auto' }}>
-      <button 
+      <button
+        type="button"
         onClick={() => navigate('/leads')}
-        style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'none', color: 'var(--text-secondary)', marginBottom: '32px' }}
+        className="btn-text"
+        style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}
       >
-        <ArrowLeft size={18} /> Exit Import
+        <ArrowLeft size={18} aria-hidden="true" /> Exit Import
       </button>
 
       <section className="page-header-responsive" style={{ marginBottom: '40px' }}>
         <div>
-          <h1 style={{ fontSize: '30px', fontWeight: '800', marginBottom: '8px' }}>Professional Import Engine</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>Fulfilling BRD 7.5: Data mapping, validation and duplicate control.</p>
+          <h1 style={{ fontSize: 'var(--font-3xl)', fontWeight: '800', marginBottom: '8px' }}>Import Leads</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>Upload a CSV, map its columns, preview the result and choose how duplicates are handled.</p>
         </div>
       </section>
 
-      {/* Modern Progress Steps */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '50px', position: 'relative', overflowX: 'auto', paddingBottom: '16px' }}>
-        <div style={{ position: 'absolute', top: '15px', left: '20px', right: '20px', height: '2px', background: 'var(--border-color)', zIndex: 0 }}></div>
-        {STEPS.map((step, idx) => (
-          <div key={step} style={{ zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-            <div style={{ 
-              width: '32px', 
-              height: '32px', 
-              borderRadius: '50%', 
-              background: idx < currentStep ? 'var(--success)' : idx === currentStep ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
-              color: 'white',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '12px',
-              fontWeight: 'bold',
-              transition: 'all 0.4s cubic-bezier(0.4, 0, 0.2, 1)'
-            }}>
-              {idx < currentStep ? <Check size={16} /> : idx + 1}
-            </div>
-            <span style={{ fontSize: '11px', fontWeight: '700', textTransform: 'uppercase', color: idx === currentStep ? 'var(--brand-blue)' : 'var(--text-secondary)' }}>{step}</span>
-          </div>
-        ))}
-      </div>
+      {/* Progress Steps */}
+      <ol aria-label="Import progress" style={{ listStyle: 'none', display: 'flex', justifyContent: 'space-between', gap: '12px', marginBottom: '40px', position: 'relative', overflowX: 'auto', paddingBottom: '16px' }}>
+        <li aria-hidden="true" style={{ position: 'absolute', top: '15px', left: '20px', right: '20px', height: '2px', background: 'var(--border-color)', zIndex: 0 }}></li>
+        {STEPS.map((step, idx) => {
+          const done = idx < currentStep;
+          const current = idx === currentStep;
+          return (
+            <li key={step} aria-current={current ? 'step' : undefined} style={{ zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', minWidth: '72px' }}>
+              <span style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                background: done ? 'var(--success-text)' : current ? 'var(--accent-primary)' : 'var(--bg-secondary)',
+                border: done || current ? 'none' : '2px solid var(--border-strong)',
+                color: done || current ? '#ffffff' : 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                transition: 'background 0.3s ease'
+              }}>
+                {done ? <Check size={16} aria-hidden="true" /> : idx + 1}
+              </span>
+              <span style={{ fontSize: 'var(--font-xs)', fontWeight: '700', textTransform: 'uppercase', textAlign: 'center', color: current ? 'var(--accent-primary)' : 'var(--text-secondary)' }}>
+                {step}{done && <span className="sr-only"> (completed)</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
 
       <div className="glass-card" style={{ padding: 'clamp(20px, 5vw, 40px)', minHeight: '440px', display: 'flex', flexDirection: 'column' }}>
         <AnimatePresence mode="wait">
@@ -250,32 +287,35 @@ const ImportLeads = () => {
               initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}
               style={{ textAlign: 'center', margin: 'auto' }}
             >
-              <div style={{ width: '80px', height: '80px', borderRadius: '24px', background: 'rgba(30, 58, 138, 0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: 'var(--brand-blue)' }}>
-                <FileSpreadsheet size={40} />
+              <div style={{ width: '80px', height: '80px', borderRadius: '24px', background: 'var(--accent-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: 'var(--accent-primary)' }}>
+                <FileSpreadsheet size={40} aria-hidden="true" />
               </div>
               <h2 style={{ marginBottom: '12px' }}>Upload your Data Source</h2>
               <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>Pick a CSV file with headers. We'll handle the rest.</p>
               
               <div style={{ marginBottom: '32px', textAlign: 'left', maxWidth: '400px', margin: '0 auto 32px' }}>
-                <label style={{ display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600' }}>Target Campaign (Optional)</label>
-                <select 
-                  className="glass-input" 
+                <label htmlFor="import-campaign" style={{ display: 'block', marginBottom: '8px', fontSize: 'var(--font-sm)', fontWeight: '600' }}>Target Campaign (Optional)</label>
+                <select
+                  id="import-campaign"
+                  aria-describedby="import-campaign-help"
+                  className="glass-input"  
                   value={selectedCampaign} 
                   onChange={e => setSelectedCampaign(e.target.value)}
                 >
                   <option value="">-- No Campaign Association --</option>
                   {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-                <p style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>All imported leads will be tagged with this campaign.</p>
+                <p id="import-campaign-help" style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '4px' }}>All imported leads will be tagged with this campaign.</p>
               </div>
 
               <div style={{ display: 'flex', gap: '16px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                <label className="btn-primary" style={{ cursor: 'pointer', padding: '16px 32px' }}>
+                {/* Visually hidden (not display:none) so the file input stays keyboard-focusable */}
+                <label className="btn-primary file-trigger" style={{ cursor: 'pointer', padding: '16px 32px' }}>
                   Select CSV File
-                  <input type="file" style={{ display: 'none' }} accept=".csv" onChange={handleFileChange} />
+                  <input type="file" className="sr-only" accept=".csv,text/csv" onChange={handleFileChange} />
                 </label>
-                <button className="btn-secondary" onClick={downloadTemplate} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Download size={18} /> Download Template
+                <button type="button" className="btn-secondary" onClick={downloadTemplate}>
+                  <Download size={18} aria-hidden="true" /> Download Template
                 </button>
               </div>
             </motion.div>
@@ -283,23 +323,30 @@ const ImportLeads = () => {
 
           {currentStep === 1 && (
             <motion.div key="s1" initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ width: '100%' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-                <h2 style={{ fontSize: '20px' }}>Field Mapping</h2>
-                <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{Object.keys(mapping).length} of {systemFields.length} mapped</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '24px' }}>
+                <div>
+                  <h2 style={{ fontSize: 'var(--font-xl)' }}>Field Mapping</h2>
+                  {file && <p style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>{file.name} · {csvData.length} rows</p>}
+                </div>
+                <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }} aria-live="polite">{Object.values(mapping).filter(Boolean).length} of {systemFields.length} mapped</div>
               </div>
               
               <div style={{ maxHeight: '400px', overflowY: 'auto', paddingRight: '12px', marginBottom: '32px' }}>
                 {systemFields.map(field => (
-                  <div key={field.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 1.2fr) 1fr', alignItems: 'center', gap: '16px', padding: '16px 0', borderBottom: '1px solid var(--border-color)', flexWrap: 'wrap' }}>
+                  <div key={field.id} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', alignItems: 'center', gap: '8px 16px', padding: '16px 0', borderBottom: '1px solid var(--border-color)' }}>
                     <div>
-                      <div style={{ fontWeight: '700', fontSize: '14px', marginBottom: '2px' }}>{field.label}</div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{field.required ? 'Mandatory Requirement' : 'Optional Inclusion'}</div>
+                      <label htmlFor={`map-${field.id}`} style={{ display: 'block', fontWeight: '700', fontSize: '14px', marginBottom: '2px' }}>{field.label}</label>
+                      <div id={`map-${field.id}-hint`} style={{ fontSize: 'var(--font-xs)', color: field.required && !mapping[field.id] ? 'var(--danger-text)' : 'var(--text-secondary)' }}>{field.required ? 'Required' : 'Optional'}</div>
                     </div>
-                    <select 
-                      className="glass-input" 
+                    <select
+                      id={`map-${field.id}`}
+                      aria-describedby={`map-${field.id}-hint`}
+                      aria-required={field.required || undefined}
+                      aria-invalid={field.required && !mapping[field.id] ? true : undefined}
+                      className="glass-input"
                       value={mapping[field.id] || ''}
                       onChange={(e) => handleMappingChange(field.id, e.target.value)}
-                      style={{ border: field.required && !mapping[field.id] ? '1px solid var(--danger)' : '' }}
+                      style={{ borderColor: field.required && !mapping[field.id] ? 'var(--danger-text)' : undefined }}
                     >
                       <option value="">-- Ignore this column --</option>
                       {headers.map(h => <option key={h} value={h}>{h}</option>)}
@@ -309,11 +356,12 @@ const ImportLeads = () => {
               </div>
               
               <div style={{ marginTop: 'auto', display: 'flex', gap: '12px' }}>
-                <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setCurrentStep(0)}>Back</button>
-                <button 
-                  className="btn-primary" 
+                <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={() => setCurrentStep(0)}>Back</button>
+                <button
+                  type="button"
+                  className="btn-primary"
                   disabled={systemFields.some(f => f.required && !mapping[f.id])}
-                  style={{ flex: 2, opacity: systemFields.some(f => f.required && !mapping[f.id]) ? 0.5 : 1 }}
+                  style={{ flex: 2 }}
                   onClick={() => setCurrentStep(2)}
                 >
                   Verify Mapping Results
@@ -324,8 +372,8 @@ const ImportLeads = () => {
 
           {currentStep === 2 && (
             <motion.div key="s2" initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ width: '100%' }}>
-               <h2 style={{ fontSize: '20px', marginBottom: '24px' }}>Mapping Preview (First 3 Rows)</h2>
-               <div style={{ overflowX: 'auto', marginBottom: '32px' }}>
+               <h2 style={{ fontSize: 'var(--font-xl)', marginBottom: '24px' }}>Mapping Preview (First 3 Rows)</h2>
+               <div className="table-container" style={{ marginBottom: '32px' }}>
                 <table className="data-table" style={{ fontSize: '12px' }}>
                   <thead>
                     <tr>
@@ -346,76 +394,98 @@ const ImportLeads = () => {
                 </table>
                </div>
                <div style={{ display: 'flex', gap: '16px' }}>
-                <button className="btn-secondary" style={{ flex: 1 }} onClick={() => setCurrentStep(1)}>Revise Mapping</button>
-                <button className="btn-primary" style={{ flex: 2 }} onClick={() => setCurrentStep(3)}>Duplicate Control</button>
+                <button type="button" className="btn-secondary" style={{ flex: 1 }} onClick={() => setCurrentStep(1)}>Revise Mapping</button>
+                <button type="button" className="btn-primary" style={{ flex: 2 }} onClick={() => setCurrentStep(3)}>Duplicate Control</button>
                </div>
             </motion.div>
           )}
 
           {currentStep === 3 && (
             <motion.div key="s3" initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ width: '100%', textAlign: 'center' }}>
-               <AlertTriangle size={48} color="var(--brand-blue)" style={{ marginBottom: '24px' }} />
-               <h2 style={{ marginBottom: '12px' }}>Duplicate Resolution Strategy</h2>
+               <AlertTriangle size={48} color="var(--accent-primary)" aria-hidden="true" style={{ marginBottom: '24px' }} />
+               <h2 id="dup-strategy-heading" style={{ marginBottom: '12px' }}>Duplicate Resolution Strategy</h2>
                <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontWeight: 'bold' }}>
-                 📦 {csvData.length} Leads detected and ready for processing.
+                 {csvData.length} leads detected and ready for processing.
                </p>
-               
-               <div className="grid-equal" style={{ gap: '20px', marginBottom: '40px' }}>
-                <div 
-                  onClick={() => setDuplicateStrategy('skip')}
-                  style={{ 
-                    padding: '24px', 
-                    borderRadius: '16px', 
-                    border: `2px solid ${duplicateStrategy === 'skip' ? 'var(--brand-blue)' : 'var(--border-color)'}`,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    background: duplicateStrategy === 'skip' ? 'rgba(30, 58, 138, 0.05)' : 'none'
-                  }}
-                >
-                  <h4 style={{ marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>Skip Existing {duplicateStrategy === 'skip' && <Check size={18} />}</h4>
-                  <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Identify duplicates by mobile number or email and skip them. Never creates duplicate mobile numbers.</p>
-                </div>
-                <div 
-                   onClick={() => setDuplicateStrategy('overwrite')}
-                   style={{ 
-                    padding: '24px', 
-                    borderRadius: '16px', 
-                    border: `2px solid ${duplicateStrategy === 'overwrite' ? 'var(--brand-blue)' : 'var(--border-color)'}`,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    background: duplicateStrategy === 'overwrite' ? 'rgba(30, 58, 138, 0.05)' : 'none'
-                  }}
-                >
-                  <h4 style={{ marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>Overwrite/Merge {duplicateStrategy === 'overwrite' && <Check size={18} />}</h4>
-                  <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Update existing records matched by mobile number or email with data from this file.</p>
-                </div>
+
+               <div role="radiogroup" aria-labelledby="dup-strategy-heading" className="grid-equal" style={{ gap: '20px', marginBottom: '40px' }}>
+                {[
+                  { value: 'skip', title: 'Skip Existing', desc: 'Identify duplicates by mobile number or email and skip them. Never creates duplicate mobile numbers.' },
+                  { value: 'overwrite', title: 'Overwrite/Merge', desc: 'Update existing records matched by mobile number or email with data from this file.' },
+                ].map(opt => {
+                  const selected = duplicateStrategy === opt.value;
+                  return (
+                    <label
+                      key={opt.value}
+                      className="file-trigger"
+                      style={{
+                        display: 'block',
+                        padding: '24px',
+                        borderRadius: 'var(--radius-lg)',
+                        border: `2px solid ${selected ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        background: selected ? 'var(--accent-soft)' : 'transparent'
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="duplicate-strategy"
+                        value={opt.value}
+                        checked={selected}
+                        onChange={() => setDuplicateStrategy(opt.value)}
+                        className="sr-only"
+                      />
+                      <span style={{ marginBottom: '8px', display: 'flex', justifyContent: 'space-between', fontWeight: '700' }}>
+                        {opt.title} {selected && <Check size={18} aria-hidden="true" />}
+                      </span>
+                      <span style={{ display: 'block', fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>{opt.desc}</span>
+                    </label>
+                  );
+                })}
                </div>
-               
-               <button className="btn-primary" style={{ width: '100%', padding: '16px' }} onClick={startImport}>Execute Import Process</button>
+
+               <button type="button" className="btn-primary" style={{ width: '100%', padding: '16px' }} onClick={startImport} disabled={loading}>
+                 {loading ? 'Importing…' : 'Execute Import Process'}
+               </button>
             </motion.div>
           )}
 
           {currentStep === 4 && (
             <motion.div key="s4" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} style={{ margin: 'auto', textAlign: 'center' }}>
                {loading ? (
-                <>
+                <div role="status" aria-live="polite">
                   <div className="loader" style={{ margin: '0 auto 24px' }}></div>
                   <h2>Processing Batch Data...</h2>
-                  <p style={{ color: 'var(--text-secondary)' }}>This handles parsing, field transformation, and database persistence.</p>
-                </>
+                  <p style={{ color: 'var(--text-secondary)' }}>Please keep this page open until the import finishes.</p>
+                </div>
+               ) : importFailed ? (
+                <div role="alert">
+                  <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'var(--danger-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: 'var(--danger-text)' }}>
+                    <AlertCircle size={40} aria-hidden="true" />
+                  </div>
+                  <h2 style={{ marginBottom: '12px' }}>Import Failed</h2>
+                  <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
+                    {importStatus.errors?.[0]?.message || 'No leads were imported.'} Your file and mapping are kept so you can try again.
+                  </p>
+                  <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-secondary" onClick={() => setCurrentStep(3)}>Back</button>
+                    <button type="button" className="btn-primary" onClick={startImport}>Retry Import</button>
+                  </div>
+                </div>
                ) : (
                 <>
-                  <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'var(--success)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: 'white' }}>
-                    <CheckCircle2 size={40} />
+                  <div style={{ width: '80px', height: '80px', borderRadius: '50%', background: 'var(--success-text)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', color: '#ffffff' }}>
+                    <CheckCircle2 size={40} aria-hidden="true" />
                   </div>
                   <h2 style={{ marginBottom: '12px' }}>Batch Import Complete</h2>
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: '32px', marginBottom: '40px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '24px 32px', marginBottom: '40px' }}>
                     <div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--success)' }}>{importStatus.completed}</div>
+                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--success-text)' }}>{importStatus.completed}</div>
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Created</div>
                     </div>
                     <div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--brand-blue)' }}>{importStatus.updated || 0}</div>
+                      <div style={{ fontSize: '24px', fontWeight: '800', color: 'var(--accent-primary)' }}>{importStatus.updated || 0}</div>
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Updated</div>
                     </div>
                     <div>
@@ -423,24 +493,24 @@ const ImportLeads = () => {
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Skipped</div>
                     </div>
                     <div>
-                      <div style={{ fontSize: '24px', fontWeight: '800', color: importStatus.error_count > 0 ? 'var(--danger)' : 'inherit' }}>{importStatus.error_count}</div>
+                      <div style={{ fontSize: '24px', fontWeight: '800', color: importStatus.error_count > 0 ? 'var(--danger-text)' : 'inherit' }}>{importStatus.error_count}</div>
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Errors</div>
                     </div>
                   </div>
 
                   {importStatus.errors && importStatus.errors.length > 0 && (
-                    <div style={{ textAlign: 'left', background: 'rgba(239, 68, 68, 0.05)', padding: '16px', borderRadius: '12px', marginBottom: '24px', maxHeight: '150px', overflowY: 'auto' }}>
-                      <h4 style={{ fontSize: '13px', color: 'var(--danger)', marginBottom: '8px' }}>Error Details:</h4>
+                    <div style={{ textAlign: 'left', background: 'var(--danger-soft)', padding: '16px', borderRadius: '12px', marginBottom: '24px', maxHeight: '180px', overflowY: 'auto' }}>
+                      <h3 style={{ fontSize: 'var(--font-sm)', color: 'var(--danger-text)', marginBottom: '8px' }}>Error details</h3>
                       {importStatus.errors.slice(0, 5).map((err, i) => (
-                        <div key={i} style={{ fontSize: '11px', marginBottom: '4px' }}>
-                          Row Mapping: {JSON.stringify(err.errors)}
+                        <div key={i} style={{ fontSize: 'var(--font-xs)', marginBottom: '4px', wordBreak: 'break-word' }}>
+                          {err.row != null ? `Row ${err.row}: ` : ''}{err.message || JSON.stringify(err.errors ?? err)}
                         </div>
                       ))}
-                      {importStatus.errors.length > 5 && <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>...and {importStatus.errors.length - 5} more errors</div>}
+                      {importStatus.errors.length > 5 && <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)' }}>...and {importStatus.errors.length - 5} more errors</div>}
                     </div>
                   )}
 
-                  <button className="btn-primary" style={{ padding: '14px 48px' }} onClick={() => navigate('/leads')}>View Imported Data</button>
+                  <button type="button" className="btn-primary" style={{ padding: '14px 48px' }} onClick={() => navigate('/leads')}>View Imported Data</button>
                 </>
                )}
             </motion.div>

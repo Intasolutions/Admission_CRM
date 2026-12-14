@@ -23,7 +23,13 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      // Core ESLint does not see identifiers used only in JSX (no eslint-plugin-react), so
+      // ignore Capitalized names and `motion` (<motion.div>) to avoid false positives.
+      'no-unused-vars': ['error', {
+        varsIgnorePattern: '^(motion|[A-Z_])',
+        argsIgnorePattern: '^(_|[A-Z])',
+        caughtErrors: 'none',
+      }],
     },
   },
 ])

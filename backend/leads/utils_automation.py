@@ -5,17 +5,23 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-def process_workflows(lead, trigger_type, trigger_value=None, user=None):
-    """
-    Check and execute workflows based on a trigger.
-    """
+def matching_workflows(trigger_type, trigger_value=None):
     workflows = Workflow.objects.filter(trigger_type=trigger_type, is_active=True)
-    
     # If trigger_value is provided, it must match or be None in the workflow
     if trigger_value:
         from django.db.models import Q
         workflows = workflows.filter(Q(trigger_value=trigger_value) | Q(trigger_value__isnull=True) | Q(trigger_value=''))
-    
+    return workflows
+
+
+def process_workflows(lead, trigger_type, trigger_value=None, user=None, workflows=None):
+    """
+    Check and execute workflows based on a trigger. ``workflows`` may be passed in already
+    loaded (e.g. once for a whole bulk import) to avoid a query per lead.
+    """
+    if workflows is None:
+        workflows = matching_workflows(trigger_type, trigger_value)
+
     for workflow in workflows:
         try:
             execute_workflow_action(lead, workflow, user=user)
@@ -37,6 +43,7 @@ def execute_workflow_action(lead, workflow, user=None):
             try:
                 stage = LeadStage.objects.get(id=stage_id)
                 lead.stage = stage
+                lead._audit_user = user  # recorded in the audit trail by the pre_save signal
                 lead.save(update_fields=['stage']) # Optimized save
                 WorkflowLog.objects.create(
                     workflow=workflow,

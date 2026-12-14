@@ -1,17 +1,60 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Plus, Search, Filter, MoreHorizontal, User, Mail, Phone,
   Users, Upload, Trash2, AlertCircle, CheckCircle2, Clock,
   ChevronRight, ArrowRight, X, Download, Calendar, Target
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import toast from 'react-hot-toast';
 import api from '../api/client';
+import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import Dialog from '../components/ui/Dialog';
+import { confirmDialog, promptDialog } from '../components/ui/confirm';
+
+// Visually hidden but still focusable / keyboard operable
+const visuallyHidden = {
+  position: 'absolute', width: '1px', height: '1px', padding: 0, margin: '-1px',
+  overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0
+};
+
+const StatusBadge = ({ isAtRisk, lastContacted, isFinal }) => {
+  if (isAtRisk) return (
+    <div className="badge badge-amber">
+      <span className="badge-dot" /> Follow Up Missing
+    </div>
+  );
+  if (!lastContacted && !isFinal) return (
+    <div className="badge badge-indigo">
+      <span className="badge-dot" /> New
+    </div>
+  );
+  return (
+    <div className="badge badge-emerald">
+      <span className="badge-dot" /> Healthy
+    </div>
+  );
+};
+
+
+const reportBulkResult = (res, verb) => {
+  const updated = res?.data?.updated ?? res?.data?.deleted ?? 0;
+  const errors = Array.isArray(res?.data?.errors) ? res.data.errors : [];
+  if (updated > 0) toast.success(`${updated} lead${updated === 1 ? '' : 's'} ${verb}`);
+  if (errors.length > 0) {
+    const first = errors[0];
+    toast.error(`${errors.length} lead${errors.length === 1 ? '' : 's'} failed${first?.error ? `: ${first.error}` : ''}`);
+  }
+  if (updated === 0 && errors.length === 0) toast('No leads were changed');
+};
 
 const Leads = () => {
   const { user } = useAuth();
+  // Mirrors the API: marketers (and other non-sales roles) can only read leads.
+  const canManage = ['admin', 'manager'].includes(user?.role);
+  const canWork = canManage || ['sales', 'agent'].includes(user?.role);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [leads, setLeads] = useState([]);
@@ -22,7 +65,7 @@ const Leads = () => {
   const pageSizeRef = useRef(pageSize);
   pageSizeRef.current = pageSize;
   const [selectedLeads, setSelectedLeads] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') || '');
   const [activeDropdown, setActiveDropdown] = useState(null);
   const [stages, setStages] = useState([]);
   const [users, setUsers] = useState([]);
@@ -35,6 +78,8 @@ const Leads = () => {
   const [targetUserId, setTargetUserId] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const fetchControllerRef = useRef(null);
 
   // --- Theme Constants ---
   const colors = {
@@ -48,6 +93,10 @@ const Leads = () => {
   };
 
   const fetchLeads = async (page = 1, currentSize = pageSizeRef.current) => {
+    // Abort any in-flight request so a slow, stale response can't overwrite newer results
+    if (fetchControllerRef.current) fetchControllerRef.current.abort();
+    const controller = new AbortController();
+    fetchControllerRef.current = controller;
     setLoading(true);
     try {
       const stageId = searchParams.get('stage');
@@ -79,7 +128,8 @@ const Leads = () => {
       if (searchQuery) url += `&search=${encodeURIComponent(searchQuery)}`;
       if (dateRange.startDate) url += `&start_date=${dateRange.startDate}`;
       if (dateRange.endDate) url += `&end_date=${dateRange.endDate}`;
-      const res = await api.get(url);
+      const res = await api.get(url, { signal: controller.signal });
+      if (controller.signal.aborted || fetchControllerRef.current !== controller) return;
       const leadsData = Array.isArray(res.data) ? res.data : (res.data?.results || []);
       const totalCount = Array.isArray(res.data)
         ? res.data.length
@@ -88,33 +138,45 @@ const Leads = () => {
       setLeads(leadsData);
       setPagination({ count: totalCount, current: currentSize === 'all' ? 1 : page });
     } catch (err) {
+      if (controller.signal.aborted || err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
       console.error('Fetch leads error:', err);
       setLeads([]);
+      toast.error(extractApiError(err, 'Failed to load leads'));
     } finally {
-      setLoading(false);
+      if (fetchControllerRef.current === controller) setLoading(false);
     }
   };
 
+  useEffect(() => () => fetchControllerRef.current?.abort(), []);
 
   const fetchStages = async () => {
     try {
       const res = await api.get('stages/');
       setStages(Array.isArray(res.data) ? res.data : []);
-    } catch (err) { }
+    } catch (err) {
+      console.error('Fetch stages error:', err);
+      toast.error('Failed to load pipeline stages');
+    }
   };
 
-  const fetchUsers = async () => {
+  const fetchUsers = useCallback(async () => {
     try {
       const res = await api.get('users/');
       setUsers(Array.isArray(res.data) ? res.data : []);
-    } catch (err) { }
-  };
+    } catch (err) {
+      console.error('Fetch users error:', err);
+      toast.error('Failed to load users');
+    }
+  }, []);
 
   const fetchCampaigns = async () => {
     try {
       const res = await api.get('campaigns/');
       setCampaigns(Array.isArray(res.data) ? res.data : []);
-    } catch (err) { }
+    } catch (err) {
+      console.error('Fetch campaigns error:', err);
+      toast.error('Failed to load campaigns');
+    }
   };
 
   useEffect(() => {
@@ -122,11 +184,39 @@ const Leads = () => {
     window.addEventListener('resize', handleResize);
     fetchStages();
     fetchCampaigns();
-    if (user?.role === 'admin') {
-      fetchUsers();
-    }
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  // Users list is admin-only; re-run when the authenticated role becomes known/changes
+  useEffect(() => {
+    if (user?.role === 'admin') fetchUsers();
+  }, [user?.role, fetchUsers]);
+
+  // Close row action menus on outside click or Escape
+  useEffect(() => {
+    if (activeDropdown === null) return undefined;
+    const onPointerDown = (e) => {
+      if (!e.target.closest('[data-row-menu]')) setActiveDropdown(null);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setActiveDropdown(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeDropdown]);
+
+  // Keep the search box in sync with ?search= (e.g. the header search navigates here again).
+  // Only reacts to changes of the URL param itself, so typing locally isn't overwritten.
+  const urlSearch = searchParams.get('search') || '';
+  useEffect(() => {
+    setSearchQuery(urlSearch);
+  }, [urlSearch]);
 
   useEffect(() => {
     const stageId = searchParams.get('stage') || '';
@@ -139,6 +229,8 @@ const Leads = () => {
   useEffect(() => {
     const timer = setTimeout(() => fetchLeads(1, pageSize), searchQuery ? 500 : 0);
     return () => clearTimeout(timer);
+    // fetchLeads reads exactly these inputs; stale responses are discarded via AbortController
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, searchQuery, dateRange, pageSize]);
 
   const handlePageSizeChange = (newSize) => {
@@ -158,23 +250,58 @@ const Leads = () => {
   };
 
   const handleBulkDelete = async () => {
-    if (window.confirm(`Delete ${selectedLeads.length} leads permanently?`)) {
-      try {
-        await Promise.all(selectedLeads.map(id => api.delete(`leads/${id}/`)));
-        fetchLeads(pagination.current);
-        setSelectedLeads([]);
-      } catch (err) { console.error(err); }
+    const count = selectedLeads.length;
+    if (!count) return;
+    const ok = await confirmDialog({
+      title: 'Delete leads?',
+      message: `Delete ${count} lead${count === 1 ? '' : 's'} permanently? This cannot be undone.`,
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    setIsBulkSaving(true);
+    try {
+      const res = await api.post('leads/bulk_delete/', { ids: selectedLeads });
+      reportBulkResult(res, 'deleted');
+      setSelectedLeads([]);
+      fetchLeads(pagination.current);
+    } catch (err) {
+      console.error(err);
+      toast.error(err?.response?.status === 403
+        ? 'You do not have permission to delete leads.'
+        : extractApiError(err, 'Failed to delete leads'));
+    } finally {
+      setIsBulkSaving(false);
     }
   };
 
+  const handleDeleteLead = async (lead) => {
+    setActiveDropdown(null);
+    const ok = await confirmDialog({
+      title: 'Delete lead?',
+      message: `Delete "${lead.name || 'this lead'}" permanently? This cannot be undone.`,
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`leads/${lead.id}/`);
+      toast.success('Lead deleted');
+      setSelectedLeads(prev => prev.filter(id => id !== lead.id));
+      fetchLeads(pagination.current);
+    } catch (err) {
+      console.error(err);
+      toast.error(extractApiError(err, 'Failed to delete lead'));
+    }
+  };
 
   const handleBulkStageUpdate = async () => {
     if (!targetStageId) return;
 
-    const targetStage = stages.find(s => s.id === parseInt(targetStageId));
+    const targetStage = stages.find(s => String(s.id) === String(targetStageId));
     const targetNameLower = (targetStage?.name || '').toLowerCase();
-    
-    const isLstAgent = (user?.username || '').toLowerCase().includes('lst') || user?.role === 'admin' || user?.role === 'manager';
+
+    const isLstAgent = user?.is_lst_agent || user?.role === 'admin' || user?.role === 'manager';
     // Disallow moving leads in Lost or Next Intake to Next Intake unless LST agent or admin
     if (!isLstAgent && targetNameLower.includes('intake')) {
       const invalidLead = leads.find(l => selectedLeads.includes(l.id) && ((l.stage_name || '').toLowerCase().includes('lost') || (l.stage_name || '').toLowerCase().includes('intake')));
@@ -185,83 +312,90 @@ const Leads = () => {
     }
 
     let lostReason = null;
-
     if (targetStage && (targetNameLower.includes('lost') || targetNameLower.includes('intake') || targetNameLower.includes('domestic'))) {
-      const reason = window.prompt("Please enter the reason (mandatory):");
+      const reason = await promptDialog({
+        title: `Move to ${targetStage.name}`,
+        message: 'A reason is mandatory for this stage.',
+        label: 'Reason',
+        placeholder: 'Why is this lead moving to this stage?',
+        required: true,
+        multiline: true,
+      });
       if (reason === null || reason.trim() === '') {
-        import('react-hot-toast').then(m => m.toast.error('A reason is required for this stage.'));
+        toast.error('A reason is required for this stage.');
         return;
       }
       lostReason = reason.trim();
     }
 
+    setIsBulkSaving(true);
     try {
-      const payload = { stage: targetStageId };
+      const payload = { ids: selectedLeads, stage: targetStageId };
       if (lostReason) payload.lost_reason = lostReason;
-
-      await Promise.all(selectedLeads.map(id => api.patch(`leads/${id}/`, payload)));
-      fetchLeads(pagination.current);
+      const res = await api.post('leads/bulk_update/', payload);
+      reportBulkResult(res, 'updated');
       setSelectedLeads([]);
       setIsBulkStageModalOpen(false);
-    } catch (err) { 
-      console.error(err); 
-      let errorMsg = "Failed to update one or more leads. Please check stage sequence or missing document constraints.";
-      if (err.response && err.response.data) {
-        const data = err.response.data;
-        if (typeof data === 'string') {
-          errorMsg = data;
-        } else if (data.detail) {
-          errorMsg = data.detail;
-        } else if (data.non_field_errors && data.non_field_errors[0]) {
-          errorMsg = data.non_field_errors[0];
-        } else {
-          const firstKey = Object.keys(data)[0];
-          if (firstKey && Array.isArray(data[firstKey]) && data[firstKey][0]) {
-            errorMsg = data[firstKey][0];
-          }
-        }
-      }
-      import('react-hot-toast').then(m => m.toast.error(errorMsg));
+      setTargetStageId('');
+      fetchLeads(pagination.current);
+    } catch (err) {
+      console.error(err);
+      toast.error(extractApiError(err, 'Failed to update leads. Please check stage sequence or missing document constraints.'));
+    } finally {
+      setIsBulkSaving(false);
     }
   };
 
   const handleBulkAssignUser = async () => {
     if (!targetUserId) return;
+    setIsBulkSaving(true);
     try {
-      await Promise.all(selectedLeads.map(id => api.patch(`leads/${id}/`, { assigned_to: targetUserId })));
-      fetchLeads(pagination.current);
+      const res = await api.post('leads/bulk_update/', { ids: selectedLeads, assigned_to: targetUserId });
+      reportBulkResult(res, 'reassigned');
       setSelectedLeads([]);
       setIsBulkAssignModalOpen(false);
-    } catch (err) { console.error(err); }
+      setTargetUserId('');
+      fetchLeads(pagination.current);
+    } catch (err) {
+      console.error(err);
+      toast.error(extractApiError(err, 'Failed to reassign leads'));
+    } finally {
+      setIsBulkSaving(false);
+    }
   };
 
-  // --- UI Components ---
-  const StatusBadge = ({ isAtRisk, lastContacted, isFinal }) => {
-    if (isAtRisk) return (
-      <div className="badge badge-amber">
-        <span className="badge-dot" /> Follow Up Missing
-      </div>
-    );
-    if (!lastContacted && !isFinal) return (
-      <div className="badge badge-indigo">
-        <span className="badge-dot" /> New
-      </div>
-    );
-    return (
-      <div className="badge badge-emerald">
-        <span className="badge-dot" /> Healthy
-      </div>
-    );
+  const closeBulkModal = () => {
+    if (isBulkSaving) return;
+    setIsBulkStageModalOpen(false);
+    setIsBulkAssignModalOpen(false);
   };
+
+  const hasActiveFilters = !!(searchQuery || dateRange.startDate || dateRange.endDate || searchParams.toString());
+
+  const renderEmptyState = () => (
+    <div style={{ textAlign: 'center', padding: '48px 20px', color: colors.textSub }}>
+      <Users size={36} style={{ opacity: 0.35, display: 'block', margin: '0 auto 12px' }} />
+      <p style={{ fontWeight: '700', color: colors.textMain, marginBottom: '4px' }}>No leads found</p>
+      <p style={{ fontSize: '13px' }}>
+        {hasActiveFilters ? 'Try clearing your search or filters.' : 'Create your first lead to get started.'}
+      </p>
+    </div>
+  );
 
   const renderMobileCards = () => (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px' }}>
+      {loading && leads.length === 0 && (
+        Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="animate-pulse" style={{ height: '110px', background: '#f1f5f9', borderRadius: '12px' }} />
+        ))
+      )}
+      {!loading && leads.length === 0 && renderEmptyState()}
       {leads.map(lead => (
         <div
           key={lead.id}
           className="glass-card"
           onClick={(e) => {
-            if (e.target.tagName !== 'INPUT' && !e.target.closest('a')) {
+            if (!e.target.closest('input, label, a, button')) {
               navigate(`/leads/${lead.id}`);
             }
           }}
@@ -273,17 +407,25 @@ const Leads = () => {
             cursor: 'pointer'
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <input type="checkbox" checked={selectedLeads.includes(lead.id)} onChange={() => toggleSelectOne(lead.id)} />
-              <Link to={`/leads/${lead.id}`} style={{ fontWeight: '700', color: colors.textMain }}>{lead.name}</Link>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', minWidth: 0 }}>
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '36px', minHeight: '36px', margin: '-8px 0 -8px -8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${lead.name || 'lead'}`}
+                  checked={selectedLeads.includes(lead.id)}
+                  onChange={() => toggleSelectOne(lead.id)}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+              </label>
+              <Link to={`/leads/${lead.id}`} style={{ fontWeight: '700', color: colors.textMain, overflowWrap: 'anywhere' }}>{lead.name}</Link>
             </div>
-            <div style={{ fontWeight: '800', color: colors.primary, fontSize: '12px' }}>{lead.lead_score}%</div>
+            <div style={{ fontWeight: '800', color: colors.primary, fontSize: '12px', flexShrink: 0 }}>{lead.lead_score}%</div>
           </div>
-          <div style={{ fontSize: '13px', color: colors.textSub, marginBottom: '12px' }}>{lead.company || 'No Course'}</div>
+          <div style={{ fontSize: '13px', color: colors.textSub, marginBottom: '12px', overflowWrap: 'anywhere' }}>{lead.company || 'No Course'}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <StatusBadge isAtRisk={lead.is_at_risk} lastContacted={lead.last_contacted_at} isFinal={lead.is_final} />
-            <Link to={`/leads/${lead.id}`}><ChevronRight size={18} color={colors.textSub} /></Link>
+            <Link to={`/leads/${lead.id}`} aria-label={`Open ${lead.name || 'lead'}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '36px', minHeight: '36px' }}><ChevronRight size={18} color={colors.textSub} /></Link>
           </div>
         </div>
       ))}
@@ -311,7 +453,7 @@ const Leads = () => {
               <Upload size={18} /> Import
             </button>
           )}
-          {user && (
+          {canWork && (
             <button onClick={() => setIsModalOpen(true)} className="btn-primary" style={{ flex: isMobile ? 1 : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
               <Plus size={20} /> Create Lead
             </button>
@@ -322,7 +464,7 @@ const Leads = () => {
       <LeadModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onRefresh={fetchLeads} />
 
       {/* Main Table Card */}
-      <div className="glass-card" style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background: 'white', boxShadow: '0 1px 3px 0 rgba(0,0,0,0.05)' }}>
+      <div className="glass-card" style={{ padding: 0, border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background: 'white', boxShadow: '0 1px 3px 0 rgba(0,0,0,0.05)' }}>
 
         {/* Controls Row */}
         <div style={{ padding: '20px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: '16px', alignItems: 'center' }}>
@@ -332,7 +474,8 @@ const Leads = () => {
               type="text"
               className="glass-input"
               placeholder="Search by name, phone, course or email..."
-              style={{ paddingLeft: '44px', width: '100%', height: '48px', borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '14px' }}
+              aria-label="Search leads"
+              style={{ paddingLeft: '44px', width: '100%', height: '48px', borderRadius: '12px', border: '1px solid #e2e8f0' }}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -341,6 +484,7 @@ const Leads = () => {
             className="btn-secondary"
             style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '48px', width: isMobile ? '100%' : 'auto', justifyContent: 'center', borderRadius: '12px', background: (showFilters || dateRange.startDate || dateRange.endDate) ? '#f5f3ff' : 'white', borderColor: (dateRange.startDate || dateRange.endDate) ? '#ddd6fe' : '#e2e8f0', color: (dateRange.startDate || dateRange.endDate) ? '#7c3aed' : colors.textMain }}
             onClick={() => setShowFilters(!showFilters)}
+            aria-expanded={showFilters}
           >
             <Filter size={18} /> Filters {(dateRange.startDate || dateRange.endDate) ? '(Active)' : ''} {showFilters && <X size={14} />}
           </button>
@@ -443,49 +587,36 @@ const Leads = () => {
                   />
                 </div>
                 {user?.role === 'admin' && (
-                  <div style={{ minWidth: '180px', flex: 1, display: 'flex', alignItems: 'flex-end', gap: '10px' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', height: '42px', padding: '0 16px', borderRadius: '12px', background: searchParams.get('at_risk') ? '#fee2e2' : 'white', border: `1px solid ${searchParams.get('at_risk') ? '#ef4444' : '#e2e8f0'}`, color: searchParams.get('at_risk') ? '#ef4444' : colors.textMain, fontWeight: '600', fontSize: '13px' }}>
-                      <input
-                        type="checkbox"
-                        checked={!!searchParams.get('at_risk')}
-                        onChange={e => {
-                          const newParams = new URLSearchParams(searchParams);
-                          if (e.target.checked) newParams.set('at_risk', 'true'); else newParams.delete('at_risk');
-                          navigate(`/leads?${newParams.toString()}`);
-                        }}
-                        style={{ display: 'none' }}
-                      />
-                      <AlertCircle size={16} />
-                      {searchParams.get('at_risk') ? 'Showing At-Risk Only' : 'Show Not Contacted'}
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', height: '42px', padding: '0 16px', borderRadius: '12px', background: searchParams.get('missed_followups_only') ? '#fee2e2' : 'white', border: `1px solid ${searchParams.get('missed_followups_only') ? '#ef4444' : '#e2e8f0'}`, color: searchParams.get('missed_followups_only') ? '#ef4444' : colors.textMain, fontWeight: '600', fontSize: '13px' }}>
-                      <input
-                        type="checkbox"
-                        checked={!!searchParams.get('missed_followups_only')}
-                        onChange={e => {
-                          const newParams = new URLSearchParams(searchParams);
-                          if (e.target.checked) newParams.set('missed_followups_only', 'true'); else newParams.delete('missed_followups_only');
-                          navigate(`/leads?${newParams.toString()}`);
-                        }}
-                        style={{ display: 'none' }}
-                      />
-                      <Clock size={16} />
-                      {searchParams.get('missed_followups_only') ? 'Showing Missed Followups' : 'Missed Followups'}
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', height: '42px', padding: '0 16px', borderRadius: '12px', background: searchParams.get('pending_followups') ? '#fef3c7' : 'white', border: `1px solid ${searchParams.get('pending_followups') ? '#f59e0b' : '#e2e8f0'}`, color: searchParams.get('pending_followups') ? '#d97706' : colors.textMain, fontWeight: '600', fontSize: '13px' }}>
-                      <input
-                        type="checkbox"
-                        checked={!!searchParams.get('pending_followups')}
-                        onChange={e => {
-                          const newParams = new URLSearchParams(searchParams);
-                          if (e.target.checked) newParams.set('pending_followups', 'true'); else newParams.delete('pending_followups');
-                          navigate(`/leads?${newParams.toString()}`);
-                        }}
-                        style={{ display: 'none' }}
-                      />
-                      <Calendar size={16} />
-                      {searchParams.get('pending_followups') ? 'Showing Pending Followups' : 'Pending Followups'}
-                    </label>
+                  <div role="group" aria-label="Follow-up filters" style={{ minWidth: 0, flex: '1 1 100%', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '10px' }}>
+                    {[
+                      { key: 'at_risk', icon: AlertCircle, on: 'Showing At-Risk Only', off: 'Show Not Contacted', bg: '#fee2e2', border: '#ef4444', text: '#dc2626' },
+                      { key: 'missed_followups_only', icon: Clock, on: 'Showing Missed Followups', off: 'Missed Followups', bg: '#fee2e2', border: '#ef4444', text: '#dc2626' },
+                      { key: 'pending_followups', icon: Calendar, on: 'Showing Pending Followups', off: 'Pending Followups', bg: '#fef3c7', border: '#f59e0b', text: '#b45309' },
+                    ].map(chip => {
+                      const active = !!searchParams.get(chip.key);
+                      const ChipIcon = chip.icon;
+                      return (
+                        <label
+                          key={chip.key}
+                          style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', minHeight: '42px', padding: '8px 16px', borderRadius: '12px', background: active ? chip.bg : 'white', border: `1px solid ${active ? chip.border : '#e2e8f0'}`, color: active ? chip.text : colors.textMain, fontWeight: '600', fontSize: '13px' }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={e => {
+                              const newParams = new URLSearchParams(searchParams);
+                              if (e.target.checked) newParams.set(chip.key, 'true'); else newParams.delete(chip.key);
+                              navigate(`/leads?${newParams.toString()}`);
+                            }}
+                            onFocus={e => { e.currentTarget.parentElement.style.outline = '2px solid #7c3aed'; e.currentTarget.parentElement.style.outlineOffset = '2px'; }}
+                            onBlur={e => { e.currentTarget.parentElement.style.outline = 'none'; }}
+                            style={visuallyHidden}
+                          />
+                          <ChipIcon size={16} aria-hidden="true" />
+                          {active ? chip.on : chip.off}
+                        </label>
+                      );
+                    })}
                   </div>
                 )}
                 {(dateRange.startDate || dateRange.endDate) && (
@@ -493,7 +624,7 @@ const Leads = () => {
                     <button
                       onClick={() => setDateRange({ startDate: '', endDate: '' })}
                       className="btn-secondary"
-                      style={{ height: '42px', fontSize: '13px', background: '#fee2e2', color: '#ef4444' }}
+                      style={{ height: '42px', fontSize: '13px', background: '#fee2e2', color: '#dc2626' }}
                     >
                       Clear Dates
                     </button>
@@ -510,14 +641,14 @@ const Leads = () => {
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}>
                   <th style={{ padding: '16px', width: '40px' }}>
-                    <input type="checkbox" checked={selectedLeads.length === leads.length && leads.length > 0} onChange={toggleSelectAll} />
+                    <input type="checkbox" aria-label="Select all leads on this page" checked={selectedLeads.length === leads.length && leads.length > 0} onChange={toggleSelectAll} />
                   </th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Lead Details</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Health</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Contact</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Value</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Current Stage</th>
-                  <th style={{ padding: '16px' }}></th>
+                  <th style={{ padding: '16px' }}><span style={visuallyHidden}>Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -525,12 +656,14 @@ const Leads = () => {
                   Array.from({ length: 5 }).map((_, i) => (
                     <tr key={i}><td colSpan="7" style={{ padding: '20px' }}><div className="animate-pulse" style={{ height: '40px', background: '#f1f5f9', borderRadius: '8px' }}></div></td></tr>
                   ))
+                ) : leads.length === 0 ? (
+                  <tr><td colSpan="7" style={{ padding: 0 }}>{renderEmptyState()}</td></tr>
                 ) : leads.map((lead) => (
                   <tr
                     key={lead.id}
                     className="table-row-hover"
                     onClick={(e) => {
-                      if (e.target.tagName !== 'INPUT' && !e.target.closest('button') && !e.target.closest('.glass-card')) {
+                      if (!e.target.closest('input, button, a, [data-row-menu]')) {
                         navigate(`/leads/${lead.id}`);
                       }
                     }}
@@ -542,7 +675,7 @@ const Leads = () => {
                     }}
                   >
                     <td style={{ padding: '16px' }}>
-                      <input type="checkbox" checked={selectedLeads.includes(lead.id)} onChange={() => toggleSelectOne(lead.id)} />
+                      <input type="checkbox" aria-label={`Select ${lead.name || 'lead'}`} checked={selectedLeads.includes(lead.id)} onChange={() => toggleSelectOne(lead.id)} />
                     </td>
                     <td style={{ padding: '16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -587,23 +720,31 @@ const Leads = () => {
                         {lead.stage_name || 'Inbox'}
                       </span>
                       {lead.lost_reason && (
-                        <div style={{ marginTop: '6px', fontSize: '11px', color: '#ef4444', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <div style={{ marginTop: '6px', fontSize: '11px', color: '#dc2626', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           <AlertCircle size={10} /> {lead.lost_reason}
                         </div>
                       )}
                     </td>
-                    <td style={{ padding: '16px' }}>
-                      <button onClick={() => setActiveDropdown(activeDropdown === lead.id ? null : lead.id)} style={{ padding: '8px', borderRadius: '8px', border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                    <td style={{ padding: '16px', position: 'relative' }} data-row-menu>
+                      <button
+                        onClick={() => setActiveDropdown(activeDropdown === lead.id ? null : lead.id)}
+                        aria-label={`Actions for ${lead.name || 'lead'}`}
+                        aria-haspopup="menu"
+                        aria-expanded={activeDropdown === lead.id}
+                        style={{ padding: '8px', minWidth: '36px', minHeight: '36px', borderRadius: '8px', border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      >
                         <MoreHorizontal size={20} color={colors.textSub} />
                       </button>
                       {activeDropdown === lead.id && (
-                        <div className="glass-card" style={{ position: 'absolute', right: '40px', zIndex: 100, width: '180px', padding: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', background: 'white', border: '1px solid #e2e8f0' }}>
-                          <button onClick={() => navigate(`/leads/${lead.id}`)} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div role="menu" className="glass-card" style={{ position: 'absolute', right: '40px', top: '8px', zIndex: 100, width: '180px', padding: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.1)', background: 'white', border: '1px solid #e2e8f0' }}>
+                          <button role="menuitem" onClick={() => { setActiveDropdown(null); navigate(`/leads/${lead.id}`); }} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <ChevronRight size={14} /> View Details
                           </button>
-                          <button onClick={handleBulkDelete} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', color: '#ef4444', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <Trash2 size={14} /> Delete
-                          </button>
+                          {canManage && (
+                            <button role="menuitem" onClick={() => handleDeleteLead(lead)} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', color: '#dc2626', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <Trash2 size={14} /> Delete
+                            </button>
+                          )}
                         </div>
                       )}
                     </td>
@@ -723,61 +864,81 @@ const Leads = () => {
       <AnimatePresence>
         {selectedLeads.length > 0 && (
           <motion.div
-            initial={{ y: 100 }} animate={{ y: 0 }} exit={{ y: 100 }}
+            role="region"
+            aria-label="Bulk actions"
+            initial={{ y: 100, x: '-50%' }} animate={{ y: 0, x: '-50%' }} exit={{ y: 100, x: '-50%' }}
             style={{
-              position: 'fixed', bottom: '30px', left: '50%', transform: 'translateX(-50%)',
-              background: 'rgba(30, 41, 59, 0.9)', backdropFilter: 'blur(12px)',
-              padding: '12px 24px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '24px',
+              position: 'fixed', bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', left: '50%', x: '-50%',
+              width: 'max-content', maxWidth: 'calc(100vw - 32px)',
+              background: 'rgba(30, 41, 59, 0.95)', backdropFilter: 'blur(12px)',
+              padding: '10px 16px', borderRadius: '20px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: '12px',
               boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)', zIndex: 1000, border: '1px solid rgba(255,255,255,0.1)'
             }}
           >
-            <div style={{ color: 'white', fontWeight: '700', fontSize: '14px' }}>{selectedLeads.length} Selected</div>
-            <div style={{ width: '1px', height: '20px', background: 'rgba(255,255,255,0.2)' }} />
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div style={{ color: 'white', fontWeight: '700', fontSize: '14px', whiteSpace: 'nowrap' }} aria-live="polite">{selectedLeads.length} Selected</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
               {user?.role === 'admin' && (
-                <button onClick={() => setIsBulkAssignModalOpen(true)} className="btn-secondary" style={{ height: '32px', fontSize: '12px', background: 'white' }}>Assign User</button>
+                <button onClick={() => setIsBulkAssignModalOpen(true)} disabled={isBulkSaving} className="btn-secondary" style={{ minHeight: '40px', fontSize: '13px', background: 'white', padding: '8px 14px' }}>Assign User</button>
               )}
-              <button onClick={() => setIsBulkStageModalOpen(true)} className="btn-secondary" style={{ height: '32px', fontSize: '12px', background: 'white' }}>Update Stage</button>
-              {user && !['sales', 'agent'].includes(user.role) && (
-                <button onClick={handleBulkDelete} style={{ height: '32px', fontSize: '12px', background: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Delete</button>
+              {canWork && (
+                <button onClick={() => setIsBulkStageModalOpen(true)} disabled={isBulkSaving} className="btn-secondary" style={{ minHeight: '40px', fontSize: '13px', background: 'white', padding: '8px 14px' }}>Update Stage</button>
+              )}
+              {canManage && (
+                <button onClick={handleBulkDelete} disabled={isBulkSaving} style={{ minHeight: '40px', padding: '8px 14px', fontSize: '13px', fontWeight: '600', background: '#dc2626', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Delete</button>
               )}
             </div>
-            <button onClick={() => setSelectedLeads([])} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer' }}><X size={18} /></button>
+            <button
+              onClick={() => setSelectedLeads([])}
+              aria-label="Clear selection"
+              style={{ minWidth: '40px', minHeight: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', color: 'rgba(255,255,255,0.8)', cursor: 'pointer' }}
+            >
+              <X size={18} />
+            </button>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Modals - Standard Select Styling */}
-      {(isBulkStageModalOpen || isBulkAssignModalOpen) && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="glass-card" style={{ width: '400px', padding: '32px', background: 'white', borderRadius: '24px' }}>
-            <h3 style={{ marginBottom: '8px', fontSize: '20px', fontWeight: '800' }}>{isBulkStageModalOpen ? 'Bulk Stage Update' : 'Bulk Reassign Leads'}</h3>
-            <p style={{ color: colors.textSub, marginBottom: '24px', fontSize: '14px' }}>This will affect {selectedLeads.length} selected records.</p>
-
-            <select
-              className="glass-input"
-              style={{ width: '100%', marginBottom: '24px', height: '48px', borderRadius: '12px' }}
-              value={isBulkStageModalOpen ? targetStageId : targetUserId}
-              onChange={e => isBulkStageModalOpen ? setTargetStageId(e.target.value) : setTargetUserId(e.target.value)}
+      <Dialog
+        open={isBulkStageModalOpen || isBulkAssignModalOpen}
+        onClose={closeBulkModal}
+        title={isBulkStageModalOpen ? 'Bulk Stage Update' : 'Bulk Reassign Leads'}
+        maxWidth={420}
+        footer={
+          <div style={{ display: 'flex', gap: '12px', width: '100%' }}>
+            <button className="btn-secondary" style={{ flex: 1, minHeight: '44px', justifyContent: 'center' }} onClick={closeBulkModal} disabled={isBulkSaving}>Cancel</button>
+            <button
+              className="btn-primary"
+              style={{ flex: 1, minHeight: '44px', justifyContent: 'center', opacity: (isBulkSaving || !(isBulkStageModalOpen ? targetStageId : targetUserId)) ? 0.6 : 1 }}
+              onClick={isBulkStageModalOpen ? handleBulkStageUpdate : handleBulkAssignUser}
+              disabled={isBulkSaving || !(isBulkStageModalOpen ? targetStageId : targetUserId)}
             >
-              <option value="">Choose target...</option>
-              {(isBulkStageModalOpen ? stages : users).map(item => {
-                const isItemLst = item.is_lst_agent || (item.username || '').toLowerCase().includes('lst');
-                return (
-                  <option key={item.id} value={item.id}>
-                    {item.name || `${item.username}${isItemLst ? ' ⭐ (Lost Leads Agent)' : ''}`}
-                  </option>
-                );
-              })}
-            </select>
-
-            <div style={{ display: 'flex', gap: '12px' }}>
-              <button className="btn-secondary" style={{ flex: 1, height: '48px' }} onClick={() => { setIsBulkStageModalOpen(false); setIsBulkAssignModalOpen(false); }}>Cancel</button>
-              <button className="btn-primary" style={{ flex: 1, height: '48px' }} onClick={isBulkStageModalOpen ? handleBulkStageUpdate : handleBulkAssignUser}>Apply Changes</button>
-            </div>
-          </motion.div>
-        </div>
-      )}
+              {isBulkSaving ? 'Applying…' : 'Apply Changes'}
+            </button>
+          </div>
+        }
+      >
+        <p style={{ color: colors.textSub, marginBottom: '16px', fontSize: '14px' }}>This will affect {selectedLeads.length} selected record{selectedLeads.length === 1 ? '' : 's'}.</p>
+        <label htmlFor="bulk-target" style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px', color: colors.textMain }}>
+          {isBulkStageModalOpen ? 'Target stage' : 'Assign to'}
+        </label>
+        <select
+          id="bulk-target"
+          className="glass-input"
+          style={{ width: '100%', height: '48px', borderRadius: '12px' }}
+          value={isBulkStageModalOpen ? targetStageId : targetUserId}
+          onChange={e => isBulkStageModalOpen ? setTargetStageId(e.target.value) : setTargetUserId(e.target.value)}
+        >
+          <option value="">Choose target...</option>
+          {(isBulkStageModalOpen ? stages : users).map(item => {
+            const isItemLst = item.is_lst_agent;
+            return (
+              <option key={item.id} value={item.id}>
+                {item.name || `${item.username}${isItemLst ? ' ⭐ (Lost Leads Agent)' : ''}`}
+              </option>
+            );
+          })}
+        </select>
+      </Dialog>
     </div>
   );
 };

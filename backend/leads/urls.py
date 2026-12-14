@@ -3,7 +3,7 @@ from .views import (
     LeadViewSet, LeadStageViewSet, ActivityViewSet, 
     ReminderViewSet, UserViewSet, CustomFieldViewSet, CampaignViewSet,
     LeadDocumentViewSet, IntegrationViewSet, WorkflowViewSet, WorkflowLogViewSet,
-    CallRecordViewSet, InternalTaskViewSet, QuotationViewSet, QuotationItemViewSet,
+    CallRecordViewSet, InternalTaskViewSet,
     LeadAuditLogViewSet, SheetImportView
 )
 from rest_framework.routers import DefaultRouter
@@ -17,8 +17,6 @@ router.register(r'users', UserViewSet)
 router.register(r'custom-fields', CustomFieldViewSet)
 router.register(r'campaigns', CampaignViewSet, basename='campaign')
 router.register(r'documents', LeadDocumentViewSet, basename='document')
-router.register(r'quotations', QuotationViewSet, basename='quotation')
-router.register(r'quotation-items', QuotationItemViewSet, basename='quotation-item')
 router.register(r'integrations', IntegrationViewSet, basename='integration')
 router.register(r'workflows', WorkflowViewSet, basename='workflow')
 router.register(r'workflow-logs', WorkflowLogViewSet, basename='workflow-log')
@@ -26,7 +24,9 @@ router.register(r'call-records', CallRecordViewSet, basename='call-record')
 router.register(r'internal-tasks', InternalTaskViewSet, basename='internal-task')
 router.register(r'audit-logs', LeadAuditLogViewSet, basename='audit-log')
 
-urlpatterns = router.urls + [
+# Explicit paths must come BEFORE the router: otherwise `leads/<pk>/` swallows
+# `leads/sheet_import/` (pk='sheet_import') and the webhook is unreachable.
+urlpatterns = [
     path('leads/sheet_import/', SheetImportView.as_view(), name='sheet-import'),
-]
+] + router.urls
 

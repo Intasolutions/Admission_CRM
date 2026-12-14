@@ -1,9 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { Plus, Shield, User, Mail, Trash2, ArrowLeft, Key, Edit2 } from 'lucide-react';
+import { Plus, Shield, Trash2, ArrowLeft, Edit2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import api from '../api/client';
 import UserModal from '../components/UserModal';
+import { confirmDialog } from '../components/ui/confirm';
+
+const iconButtonStyle = {
+    minWidth: '44px',
+    minHeight: '44px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: '8px',
+    background: 'none',
+    border: '1px solid transparent',
+    cursor: 'pointer'
+};
 
 const UserManagement = () => {
     const navigate = useNavigate();
@@ -19,21 +32,30 @@ const UserManagement = () => {
     const fetchUsers = async () => {
         try {
             const res = await api.get('users/');
-            setUsers(res.data);
+            setUsers(Array.isArray(res.data) ? res.data : (res.data?.results || []));
         } catch (err) {
             console.error(err);
+            toast.error('Failed to load users');
         } finally {
             setLoading(false);
         }
     };
 
-    const handleDelete = async (id) => {
-        if (!window.confirm('Are you sure you want to remove this team member?')) return;
+    const handleDelete = async (u) => {
+        const ok = await confirmDialog({
+            title: 'Remove team member?',
+            message: `Remove ${u.username || 'this user'} from the CRM? They will lose access immediately.`,
+            confirmText: 'Remove',
+            danger: true,
+        });
+        if (!ok) return;
         try {
-            await api.delete(`users/${id}/`);
+            await api.delete(`users/${u.id}/`);
+            toast.success('Team member removed');
             fetchUsers();
         } catch (err) {
             console.error(err);
+            toast.error(err?.response?.data?.detail || 'Failed to remove team member');
         }
     };
 
@@ -59,7 +81,7 @@ const UserManagement = () => {
             <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
                 <div>
                     <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>User & Role Management</h1>
-                    <p style={{ color: 'var(--text-secondary)' }}>Manage team access and permissions (BRD 6.1).</p>
+                    <p style={{ color: 'var(--text-secondary)' }}>Manage team access and permissions.</p>
                 </div>
                 <button 
                     onClick={handleNewUser}
@@ -77,8 +99,8 @@ const UserManagement = () => {
                 editingUser={editingUser}
             />
 
-            <div className="glass-card table-container" style={{ padding: '0', overflow: 'hidden' }}>
-                <table className="data-table">
+            <div className="glass-card table-container" style={{ padding: '0', overflowX: 'auto' }}>
+                <table className="data-table" style={{ minWidth: '760px' }}>
                     <thead>
                         <tr>
                             <th>User Name</th>
@@ -91,7 +113,9 @@ const UserManagement = () => {
                     </thead>
                     <tbody>
                         {loading ? (
-                            <tr><td colSpan="5" style={{ textAlign: 'center', padding: '40px' }}>Loading users...</td></tr>
+                            <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px' }}>Loading users...</td></tr>
+                        ) : users.length === 0 ? (
+                            <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px' }}>No team members yet.</td></tr>
                         ) : users.map((u) => (
                             <tr key={u.id}>
                                 <td>
@@ -101,7 +125,7 @@ const UserManagement = () => {
                                         </div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                             <span style={{ fontWeight: '600' }}>{u.username}</span>
-                                            {(u.is_lst_agent || (u.username || '').toLowerCase().includes('lst')) && (
+                                            {u.is_lst_agent && (
                                                 <span style={{ 
                                                     fontSize: '10px', 
                                                     background: '#eff6ff', 
@@ -117,7 +141,7 @@ const UserManagement = () => {
                                         </div>
                                     </div>
                                 </td>
-                                <td>{u.email}</td>
+                                <td style={{ overflowWrap: 'anywhere' }}>{u.email}</td>
                                 <td>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--brand-blue)', fontSize: '13px', fontWeight: '600', textTransform: 'capitalize' }}>
                                         <Shield size={14} /> {u.role || 'Full Access'}
@@ -143,23 +167,25 @@ const UserManagement = () => {
                                     </div>
                                 </td>
                                 <td>
-                                    <span style={{ fontSize: '12px', background: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', padding: '4px 10px', borderRadius: '12px', fontWeight: '600' }}>
+                                    <span style={{ fontSize: '12px', background: 'rgba(34, 197, 94, 0.1)', color: '#047857', padding: '4px 10px', borderRadius: '12px', fontWeight: '600' }}>
                                         Active
                                     </span>
                                 </td>
                                 <td>
-                                    <div style={{ display: 'flex', gap: '10px' }}>
+                                    <div style={{ display: 'flex', gap: '4px' }}>
                                         <button 
                                             onClick={() => handleEdit(u)}
-                                            style={{ color: 'var(--brand-blue)', background: 'none' }} 
+                                            style={{ ...iconButtonStyle, color: 'var(--brand-blue)' }} 
                                             title="Edit User"
+                                            aria-label={`Edit ${u.username || 'user'}`}
                                         >
                                             <Edit2 size={18} />
                                         </button>
                                         <button 
-                                            onClick={() => handleDelete(u.id)}
-                                            style={{ color: 'var(--danger)', background: 'none' }} 
+                                            onClick={() => handleDelete(u)}
+                                            style={{ ...iconButtonStyle, color: '#dc2626' }} 
                                             title="Remove User"
+                                            aria-label={`Remove ${u.username || 'user'}`}
                                         >
                                             <Trash2 size={18} />
                                         </button>
