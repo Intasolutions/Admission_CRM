@@ -261,7 +261,7 @@ const UserForm = ({ onClose, onRefresh, editingUser, rolesProp }) => {
           )}
           {canOpenAccess && (
             <Link to={accessHref} className="btn-text rbac-access-link" onClick={onClose}>
-              <KeyRound size={16} aria-hidden="true" /> {canManageRoles && !isSelf ? 'Manage permissions & overrides' : 'View effective permissions'}
+              <KeyRound size={16} aria-hidden="true" /> {canManageRoles && !isSelf ? 'Manage access and exceptions' : 'See what they can do'}
               <ExternalLink size={14} aria-hidden="true" />
             </Link>
           )}

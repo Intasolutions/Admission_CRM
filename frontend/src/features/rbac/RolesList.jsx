@@ -103,12 +103,12 @@ const RolesList = ({ roles, index, loading, canManage, onEdit, onNew, onChanged,
 
   const handleClone = async (role) => {
     const name = await promptDialog({
-      title: `Clone “${role.name}”`,
-      message: 'The new role starts with the same permissions and lead scope. Users are not copied.',
+      title: `Duplicate “${role.name}”`,
+      message: 'The new role starts with the same permissions and lead access. People are not copied.',
       label: 'New role name',
       defaultValue: `${role.name} (copy)`,
       required: true,
-      confirmText: 'Clone role',
+      confirmText: 'Duplicate role',
     });
     if (!name) return;
     try {
@@ -117,7 +117,7 @@ const RolesList = ({ roles, index, loading, canManage, onEdit, onNew, onChanged,
       onChanged();
       onEdit(created);
     } catch (err) {
-      toast.error(apiErrorMessage(err, 'Could not clone this role.'));
+      toast.error(apiErrorMessage(err, 'Could not duplicate this role.'));
     }
   };
 
@@ -160,7 +160,7 @@ const RolesList = ({ roles, index, loading, canManage, onEdit, onNew, onChanged,
           <span className="sr-only">Filter roles</span>
           <select className="glass-input" value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="all">All roles</option>
-            <option value="system">System roles</option>
+            <option value="system">Built-in roles</option>
             <option value="custom">Custom roles</option>
           </select>
         </label>
@@ -206,7 +206,7 @@ const RolesList = ({ roles, index, loading, canManage, onEdit, onNew, onChanged,
 
                 <dl className="rbac-role-stats">
                   <div>
-                    <dt>Lead scope</dt>
+                    <dt>Lead access</dt>
                     <dd>{scopeLabel(index, role.lead_scope)}</dd>
                   </div>
                   <div>
@@ -250,7 +250,7 @@ const RolesList = ({ roles, index, loading, canManage, onEdit, onNew, onChanged,
                   </button>
                   {canManage && (
                     <button type="button" className="btn-text" onClick={() => handleClone(role)}>
-                      <Copy size={16} aria-hidden="true" /> Clone<span className="sr-only"> {role.name}</span>
+                      <Copy size={16} aria-hidden="true" /> Duplicate<span className="sr-only"> {role.name}</span>
                     </button>
                   )}
                   {onShowUsers && (

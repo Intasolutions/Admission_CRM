@@ -1,46 +1,47 @@
 # Roles & permissions
 
 This guide is for administrators. It explains who can do what in the CRM, and how to change it.
-Open **Settings → Roles & permissions** in the app (you need the *View roles & permissions*
-permission to see it, and *Create / edit / delete roles…* to change anything).
+Open **Settings → Roles & permissions** in the app (you need *See roles and access* to open
+it, and *Manage roles and access* to change anything).
 
 ## How access is worked out
 
 Every user has exactly one **role**. A role is a named bundle of **permissions** plus a
-**lead data scope**. On top of the role, an administrator can give one user **overrides**:
+**lead access** setting. On top of the role, an administrator can give one person **exceptions**
+("Always allow" or "Never allow" a single option):
 
 ```
-effective permissions = (role permissions + granted overrides) − revoked overrides
+what a person can do = (their role + "always allow" exceptions) − "never allow" exceptions
 ```
 
 - **Superusers** (Django `is_superuser`) always have every permission and see all leads,
   whatever their role says.
-- The **Administrator** role is *locked*: it always has every permission and the `all` scope,
+- The **Administrator** role *can't be changed*: it can always do everything and see all leads,
   and it cannot be edited, renamed or deleted.
 - **Deactivated** users cannot sign in (and their existing sessions stop working).
-- Some permissions *require* others (for example *Edit deal value* requires *Edit lead
-  details*). When you save a role or an override, the required permissions are added
-  automatically. If a requirement is taken away (for example by a revoke override), every
-  permission that depends on it stops working too.
+- Some options only work together with another (for example *Change the fee amount* needs
+  *Edit lead details*). When you turn an option on, anything it needs is turned on for you.
+  When you turn off an option that others need, the screen asks first and then turns those
+  off too.
 
-### Lead data scopes
+### Lead access
 
-| Scope | The role's users can see and work on |
+| Lead access | The role's users can see and work on |
 |---|---|
 | **All leads** (`all`) | every lead |
-| **Team leads** (`team`) | leads assigned to them, leads in a campaign they belong to, and leads they created that nobody has been assigned to yet |
-| **Own leads** (`own`) | leads assigned to them, and leads they created that are still unassigned |
+| **Their team's leads** (`team`) | leads assigned to them, leads in a campaign they belong to, and leads they created that nobody has been assigned to yet |
+| **Only their own leads** (`own`) | leads assigned to them, and leads they created that are still unassigned |
 | **No leads** (`none`) | no lead data at all |
 
-The scope applies everywhere lead data appears: lead lists, the pipeline, follow-ups,
+Lead access applies everywhere lead data appears: lead lists, the pipeline, follow-ups,
 documents, call records, activities, dashboards and reports.
 
 Leads in **Lost / Next-intake / Domestic** stages are hidden from users without
-*See & revive Lost / Next-intake / Domestic leads* (`leads.view_closed`), even inside their scope.
+*Work on lost and next-intake leads* (`leads.view_closed`), even if their lead access covers them.
 
 ### Contact masking
 
-Users without *See phone & email* (`leads.view_contact`) see masked contact details:
+Users without *See phone numbers and emails* (`leads.view_contact`) see masked contact details:
 phone `••••••1234` (last four digits) and e-mail `a•••@domain.com`. They cannot search by
 phone or e-mail, CSV exports they make are masked too, and they can never overwrite a
 lead's phone or e-mail.
@@ -48,26 +49,26 @@ lead's phone or e-mail.
 ## Built-in roles
 
 These are created on upgrade and reproduce what each role could do before roles became
-configurable. All except *Developer* are **system roles**: they can be edited (except
+configurable. All except *Developer* are **built-in roles**: they can be edited (except
 Administrator) but not deleted.
 
-| Role | Scope | Summary |
+| Role | Lead access | Summary |
 |---|---|---|
-| **Administrator** (`admin`) | all | everything (locked) |
+| **Administrator** (`admin`) | all | everything (can't be changed) |
 | **Manager** (`manager`) | all | everything except: campaigns (`campaigns.*`), users (`users.*`), roles (`roles.*`) and settings (`settings.*`) |
 | **Sales Rep** (`sales`) | team | dashboard; view / create / edit leads, move stages, edit deal value, see contact details, bulk actions; pipeline; activities (incl. delete); follow-ups (incl. delete); view & upload documents; view & log calls; reports; own tasks (create, edit, delete, assign to others) |
 | **Agent** (`agent`) | team | same as Sales Rep |
 | **Marketer** (`marketer`) | all | read-only: dashboard, leads (contact masked), pipeline, campaigns, reports, marketing analytics; own tasks |
-| **Developer** (`developer`) | all | read-only: dashboard, leads (contact masked), pipeline, activities, reports, audit & workflow logs; own tasks. Not a system role — edit or delete it freely |
+| **Developer** (`developer`) | all | read-only: dashboard, leads (contact masked), pipeline, activities, reports, audit & workflow logs; own tasks. Not a built-in role — edit or delete it freely |
 
 Changes made by the upgrade:
 
-- The old "LST agent" tick box became a per-user override that grants
+- The old "LST agent" tick box became a personal "always allow" exception for
   `leads.view_closed` and `reports.lost`.
 - Marketers used to see only leads that had age / place / qualification filled in; they
   now see all leads (except closed ones), with phone and e-mail masked.
 - Developers used to have no lead access; they now have the read-only role above.
-- Moving a lead to another campaign needs *Assign / reassign leads* (`leads.assign`) as
+- Moving a lead to another campaign needs *Assign leads to people* (`leads.assign`) as
   well as *Edit lead details*, because the campaign decides which team works the lead.
   Managers keep this ability; reps still cannot do it.
 - Deleting entries of a lead's audit trail is now for superusers only.
@@ -78,13 +79,13 @@ Changes made by the upgrade:
 The system refuses (with an explanation) any change that would:
 
 - edit, rename or delete the **Administrator** role;
-- delete a **system** role; delete a custom role that still has users without choosing
+- delete a **built-in** role; delete a custom role that still has users without choosing
   another role to move them to;
-- change **your own** role, overrides or active status (ask another administrator);
+- change **your own** role, exceptions or active status (ask another administrator);
 - leave **no active user** who can manage roles (`roles.manage`; superusers count);
 - use a permission code that does not exist.
 
-Every change to roles, role assignments, overrides and activation is recorded in the
+Every change to roles, role assignments, exceptions and activation is recorded in the
 **audit log** (Roles & permissions → Audit), with who did it, when, and what changed.
 
 ## Stage kinds
@@ -94,7 +95,7 @@ name, so stages can be renamed or translated freely.
 
 | Kind | Meaning and rules |
 |---|---|
-| **Open** (`open`) | a normal pipeline step. Without *Bypass stage rules*, users can only move a lead to the next stage (by order) and must first upload a call record or document for the current stage |
+| **Open** (`open`) | a normal pipeline step. Without *Skip stage rules*, users can only move a lead to the next stage (by order) and must first upload a call record or document for the current stage |
 | **Won / Enrolled** (`won`) | counts as won in the win rate and is excluded from the archive |
 | **Lost** (`lost`) | exit stage: a reason is required; pending follow-ups are deleted; the lead is hidden from users without `leads.view_closed`, who also cannot add follow-ups to it |
 | **Next intake** (`next_intake`) | exit stage, same rules as Lost |
@@ -107,62 +108,62 @@ sequential order. Set a stage's kind under **Settings → Lead stages**
 
 ## Permission catalog
 
-Danger ⚠ = shown with a red warning; think twice before granting it.
+⚠ = shown with a red warning on screen; think twice before allowing it.
 
-| Code | What it allows | Requires | |
+| Option | What it allows | Needs | |
 |---|---|---|---|
-| `dashboard.view` | View dashboard | | |
-| `leads.view` | View leads (within data scope) | | |
-| `leads.create` | Create leads (without *assign*, new leads stay unassigned for an admin to assign) | leads.view | |
-| `leads.edit` | Edit lead details | leads.view | |
-| `leads.delete` | Delete leads (single and bulk) | leads.view | ⚠ |
-| `leads.assign` | Assign / reassign leads (owner and campaign) | leads.view | |
-| `leads.change_stage` | Move leads between stages | leads.view | |
-| `leads.skip_stage_rules` | Bypass stage rules (sequential order + evidence upload; complete follow-ups directly) | leads.change_stage | ⚠ |
-| `leads.edit_deal_value` | Edit deal value | leads.edit | |
-| `leads.view_contact` | See phone & email (otherwise masked) | leads.view | |
-| `leads.view_closed` | See & revive Lost / Next-intake / Domestic leads; follow-ups on them | leads.view | |
-| `leads.bulk_actions` | Bulk stage change / assign | leads.view | |
-| `leads.import` | Import leads (CSV / Google Sheets) | leads.create | |
-| `leads.export` | Export leads to CSV | leads.view | ⚠ |
-| `pipeline.view` | View pipeline board | leads.view | |
-| `activities.view` | View activity timeline | leads.view | |
-| `activities.create` | Add notes / log activities | activities.view | |
-| `activities.delete` | Delete activities | activities.view | ⚠ |
-| `reminders.view` | View follow-ups | leads.view | |
-| `reminders.manage` | Create & edit follow-ups | reminders.view | |
-| `reminders.delete` | Delete follow-ups | reminders.view | |
-| `documents.view` | View & download documents | leads.view | |
-| `documents.upload` | Upload documents / evidence | documents.view | |
-| `documents.delete` | Delete (or change) documents | documents.view | ⚠ |
-| `calls.view` | View call records | leads.view | |
-| `calls.log` | Log calls | calls.view | |
-| `calls.delete` | Delete / edit call records | calls.view | ⚠ |
-| `tasks.view` | View own tasks | | |
-| `tasks.view_all` | View everyone's tasks | tasks.view | |
-| `tasks.create` | Create tasks | tasks.view | |
-| `tasks.assign_others` | Assign tasks to other users | tasks.create | |
-| `tasks.edit` | Edit tasks | tasks.view | |
-| `tasks.delete` | Delete tasks | tasks.view | |
-| `tasks.daily_sync` | Run daily sync / rollover for everyone | tasks.view_all | |
-| `campaigns.view` | View campaigns | | |
-| `campaigns.create` | Create campaigns | campaigns.view | |
-| `campaigns.edit` | Edit campaigns & members | campaigns.view | |
-| `campaigns.delete` | Delete campaigns | campaigns.view | ⚠ |
-| `reports.view` | View reports & leaderboard | | |
-| `reports.marketing` | View marketing analytics | | |
-| `reports.lost` | View lost / next-intake report | leads.view_closed | |
-| `audit.view` | View audit & workflow logs | | |
-| `users.view` | View user management (incl. e-mails and everyone's effective permissions) | | |
-| `users.create` | Create users | users.view | |
-| `users.edit` | Edit users, reset passwords, activate/deactivate | users.view | ⚠ |
-| `users.delete` | Delete users | users.view | ⚠ |
-| `roles.view` | View roles & permissions (and the audit log) | | |
-| `roles.manage` | Create / edit / delete roles, assign roles, set user overrides | roles.view | ⚠ |
-| `settings.stages` | Manage lead stages (incl. kinds) | | |
-| `settings.custom_fields` | Manage custom fields | | |
-| `settings.workflows` | Manage workflows | | |
-| `settings.integrations` | Manage integrations (holds secrets) | | ⚠ |
+| **See the dashboard** (`dashboard.view`) | Open the home screen with lead counts, follow-ups and charts. |  |  |
+| **See leads** (`leads.view`) | Open the leads list and lead pages. Which leads they see is set by the role's lead access. |  |  |
+| **Add new leads** (`leads.create`) | Create a lead by hand. | *See leads* |  |
+| **Edit lead details** (`leads.edit`) | Change a lead's name, course, place and other details. | *See leads* |  |
+| **Delete leads** (`leads.delete`) | Permanently remove a lead and its history. | *See leads* | ⚠ |
+| **Assign leads to people** (`leads.assign`) | Choose or change who handles a lead, and move a lead to another campaign. | *See leads* |  |
+| **Move leads to another stage** (`leads.change_stage`) | Update a lead's stage, for example from New to Contacted. | *See leads* |  |
+| **Skip stage rules** (`leads.skip_stage_rules`) | Move a lead to any stage without following the stage order or uploading proof first. | *Move leads to another stage* | ⚠ |
+| **Change the fee amount** (`leads.edit_deal_value`) | Edit the fee or deal amount recorded for a lead. | *Edit lead details* |  |
+| **See phone numbers and emails** (`leads.view_contact`) | Without this, contact details are partly hidden (like ••••••1234) and calling or WhatsApp is not available. | *See leads* |  |
+| **Work on lost and next-intake leads** (`leads.view_closed`) | See leads marked Lost, Next intake or Domestic, and bring them back into the pipeline. | *See leads* |  |
+| **Update many leads at once** (`leads.bulk_actions`) | Select several leads and change their stage or owner together. | *See leads* |  |
+| **Import leads** (`leads.import`) | Bring in leads from a spreadsheet or Google Sheets. | *Add new leads* |  |
+| **Download leads** (`leads.export`) | Save the lead list as a spreadsheet file. | *See leads* | ⚠ |
+| **See the pipeline board** (`pipeline.view`) | Open the board view of leads grouped by stage. | *See leads* |  |
+| **See a lead's history** (`activities.view`) | Read notes and past actions on a lead. | *See leads* |  |
+| **Add notes** (`activities.create`) | Write notes and record what was done with a lead. | *See a lead's history* |  |
+| **Delete notes** (`activities.delete`) | Remove entries from a lead's history. | *See a lead's history* | ⚠ |
+| **See follow-ups** (`reminders.view`) | See scheduled follow-ups and reminders. | *See leads* |  |
+| **Schedule follow-ups** (`reminders.manage`) | Create and change follow-up reminders. | *See follow-ups* |  |
+| **Delete follow-ups** (`reminders.delete`) | Remove scheduled follow-ups. | *See follow-ups* |  |
+| **See and download documents** (`documents.view`) | Open files attached to a lead. | *See leads* |  |
+| **Upload documents** (`documents.upload`) | Attach files such as certificates or call screenshots. | *See and download documents* |  |
+| **Delete documents** (`documents.delete`) | Remove files attached to a lead. | *See and download documents* | ⚠ |
+| **See call records** (`calls.view`) | See logged calls and recordings. | *See leads* |  |
+| **Log calls** (`calls.log`) | Record a call made to a lead. | *See call records* |  |
+| **Edit or delete call records** (`calls.delete`) | Change or remove logged calls. | *See call records* | ⚠ |
+| **See their own tasks** (`tasks.view`) | See tasks given to them or created by them. |  |  |
+| **See everyone's tasks** (`tasks.view_all`) | See the whole team's tasks and workload. | *See their own tasks* |  |
+| **Create tasks** (`tasks.create`) | Add new tasks. | *See their own tasks* |  |
+| **Give tasks to other people** (`tasks.assign_others`) | Without this, they can only create tasks for themselves. | *Create tasks* |  |
+| **Update tasks** (`tasks.edit`) | Change the status, notes and due date of tasks. | *See their own tasks* |  |
+| **Delete tasks** (`tasks.delete`) | Remove tasks. | *See their own tasks* |  |
+| **Run the daily task sync** (`tasks.daily_sync`) | Move the whole team's unfinished tasks to the next day. | *See everyone's tasks* |  |
+| **See campaigns** (`campaigns.view`) | Open the campaigns page. |  |  |
+| **Create campaigns** (`campaigns.create`) | Start a new campaign. | *See campaigns* |  |
+| **Edit campaigns** (`campaigns.edit`) | Change campaign details, budget and team members. | *See campaigns* |  |
+| **Delete campaigns** (`campaigns.delete`) | Remove a campaign. | *See campaigns* | ⚠ |
+| **See reports** (`reports.view`) | Open reports with stage, source and counsellor rankings. |  |  |
+| **See marketing analytics** (`reports.marketing`) | Open the marketing dashboard (age, place and qualification of leads). |  |  |
+| **See the lost & next-intake report** (`reports.lost`) | Open the report of lost and next-intake leads. | *Work on lost and next-intake leads* |  |
+| **See change history** (`audit.view`) | See who changed what on a lead, and what automations did. |  |  |
+| **See the user list** (`users.view`) | Open the users page. |  |  |
+| **Add users** (`users.create`) | Create accounts for new staff. | *See the user list* |  |
+| **Edit users** (`users.edit`) | Change user details, reset passwords, and turn accounts on or off. | *See the user list* | ⚠ |
+| **Delete users** (`users.delete`) | Remove staff accounts. | *See the user list* | ⚠ |
+| **See roles and access** (`roles.view`) | Open this page without being able to change anything. |  |  |
+| **Manage roles and access** (`roles.manage`) | Create and change roles, give people roles, and set personal exceptions. | *See roles and access* | ⚠ |
+| **Manage pipeline stages** (`settings.stages`) | Add, rename and reorder stages. |  |  |
+| **Manage custom fields** (`settings.custom_fields`) | Add extra fields to lead records. |  |  |
+| **Manage automations** (`settings.workflows`) | Set up automatic actions, such as assigning or notifying. |  |  |
+| **Manage integrations** (`settings.integrations`) | Connect Google Sheets and other tools. |  | ⚠ |
 
 Everyone signed in can read the stage list, custom fields and the permission catalog.
 The user list (names and roles only) is available to anyone who needs it for a picker or

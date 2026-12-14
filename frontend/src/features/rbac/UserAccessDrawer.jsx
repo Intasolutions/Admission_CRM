@@ -14,9 +14,9 @@ const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
 const VIEWS = [
   ['all', 'All'],
-  ['effective', 'Has'],
-  ['overrides', 'Overrides'],
-  ['missing', "Doesn't have"],
+  ['effective', 'Allowed'],
+  ['overrides', 'Exceptions only'],
+  ['missing', 'Not allowed'],
 ];
 
 const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSaved }) => {
@@ -41,7 +41,7 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
         setOverrides(o);
       })
       .catch((err) => {
-        if (alive) setError(apiErrorMessage(err, 'Could not load effective permissions.'));
+        if (alive) setError(apiErrorMessage(err, 'Could not load what this person can do.'));
       });
     return () => {
       alive = false;
@@ -78,7 +78,7 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
   const requestClose = async () => {
     if (dirty) {
       const ok = await confirmDialog({
-        title: 'Discard override changes?',
+        title: 'Discard your changes?',
         message: `${changeCount} unsaved change${changeCount === 1 ? '' : 's'} for ${displayName(user)} will be lost.`,
         confirmText: 'Discard',
         cancelText: 'Keep editing',
@@ -94,9 +94,9 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
     const dangerGrants = newGrants.filter((c) => isDanger(index, c));
     if (dangerGrants.length) {
       const ok = await confirmDialog({
-        title: 'Grant sensitive permissions?',
+        title: 'Allow sensitive actions?',
         message: `${displayName(user)} will be able to: ${dangerGrants.map((c) => labelOf(index, c)).join(', ')}.`,
-        confirmText: 'Grant & save',
+        confirmText: 'Allow and save',
         danger: true,
       });
       if (!ok) return;
@@ -107,11 +107,11 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
       const updated = await rbacApi.updateUser(user.id, {
         permission_overrides: { grant: [...overrides.grant], revoke: [...overrides.revoke] },
       });
-      toast.success(`Saved access overrides for ${displayName(user)}.`);
+      toast.success(`Saved exceptions for ${displayName(user)}.`);
       onSaved?.(updated);
       setTick((t) => t + 1);
     } catch (err) {
-      setSaveError(apiErrorMessage(err, 'Could not save overrides.'));
+      setSaveError(apiErrorMessage(err, 'Could not save the exceptions.'));
     } finally {
       setSaving(false);
     }
@@ -119,9 +119,9 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
 
   const clearAll = async () => {
     const ok = await confirmDialog({
-      title: 'Remove all overrides?',
-      message: `${displayName(user)} will have exactly the permissions of their role.`,
-      confirmText: 'Remove overrides',
+      title: 'Remove all exceptions?',
+      message: `${displayName(user)} will be able to do exactly what their role allows.`,
+      confirmText: 'Remove exceptions',
     });
     if (ok) setOverrides({ grant: new Set(), revoke: new Set() });
   };
@@ -154,7 +154,7 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
               </button>
             )}
             <button type="button" className="btn-primary" onClick={save} disabled={!dirty || saving}>
-              <Save size={16} aria-hidden="true" /> {saving ? 'Saving…' : 'Save overrides'}
+              <Save size={16} aria-hidden="true" /> {saving ? 'Saving…' : 'Save exceptions'}
             </button>
           </>
         ) : null
@@ -172,17 +172,17 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
       )}
       {isSelf && (
         <Banner tone="info" icon={Info} title="This is your account">
-          You can't change your own role, overrides or active status — this prevents locking yourself out. Ask another
+          You can't change your own role, exceptions or active status — this prevents locking yourself out. Ask another
           administrator.
         </Banner>
       )}
       {user.is_superuser && !isSelf && (
         <Banner tone="info" icon={Info} title="Superuser">
-          Superusers always have every permission, whatever their role or overrides.
+          Superusers can always do everything, whatever their role or exceptions.
         </Banner>
       )}
       {!canManage && !isSelf && (
-        <p className="rbac-muted">Changing overrides needs “Manage roles &amp; permissions”.</p>
+        <p className="rbac-muted">Only people who can “Manage roles and access” can change exceptions.</p>
       )}
 
       {!eff && !error && <div className="skeleton" style={{ height: 240, borderRadius: 12 }} aria-label="Loading" />}
@@ -191,7 +191,7 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
         <>
           <dl className="rbac-summary">
             <div>
-              <dt>Effective</dt>
+              <dt>Can do</dt>
               <dd>
                 {effective.size}
                 <span className="rbac-muted">/{index.total}</span>
@@ -202,11 +202,11 @@ const UserAccessDrawer = ({ user, index, roles, canManage, isSelf, onClose, onSa
               <dd>{roleCodes.size}</dd>
             </div>
             <div>
-              <dt>Granted</dt>
+              <dt>Extra allowed</dt>
               <dd className="rbac-text-success">+{grantedCount}</dd>
             </div>
             <div>
-              <dt>Revoked</dt>
+              <dt>Blocked</dt>
               <dd className="rbac-text-danger">−{revokedCount}</dd>
             </div>
           </dl>

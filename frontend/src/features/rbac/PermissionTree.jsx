@@ -2,6 +2,7 @@ import React, { useId, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { ChevronDown, ChevronRight, Search, Check, X as XIcon } from 'lucide-react';
 import { Switch, TriCheckbox, DangerBadge } from './RbacControls';
+import { confirmDialog } from '../../components/ui/confirm';
 import {
   activeDependents,
   effectiveFrom,
@@ -13,14 +14,19 @@ import {
   withRequirements,
 } from './catalog';
 
-const listLabels = (index, codes) => codes.map((c) => `“${labelOf(index, c)}”`).join(', ');
+// "“A”", "“A” and “B”", "“A”, “B” and 5 more" — keeps messages short however many there are.
+const listLabels = (index, codes, max = 2) => {
+  const names = codes.map((c) => `“${labelOf(index, c)}”`);
+  if (names.length <= max) return names.join(' and ');
+  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+};
 
 
 const SOURCE_TEXT = {
-  role: 'From role',
-  granted: 'Granted to this user',
-  revoked: 'Revoked for this user',
-  none: 'Not included',
+  role: 'from their role',
+  granted: 'allowed just for this person',
+  revoked: 'blocked just for this person',
+  none: 'not in their role',
 };
 
 /**
@@ -68,7 +74,7 @@ const PermissionTree = ({
         const moduleMatch = q && `${m.label} ${m.key}`.toLowerCase().includes(q);
         const perms = (m.permissions || []).filter((p) => {
           if (q && !moduleMatch) {
-            const hay = `${p.label} ${p.code} ${p.description || ''}`.toLowerCase();
+            const hay = `${p.label} ${p.description || ''}`.toLowerCase();
             if (!hay.includes(q)) return false;
           }
           if (rowFilter) {
@@ -89,21 +95,26 @@ const PermissionTree = ({
   }, [index, q, rowFilter, effective, isOverride, overrides, roleCodes]);
 
   /* ---------- toggle mode ---------- */
-  const toggleCode = (code, on) => {
+  const toggleCode = async (code, on) => {
     if (on) {
       const { next, added } = enableCode(index, value, code);
       const extra = added.filter((c) => c !== code);
-      if (extra.length) toast(`Also turned on ${listLabels(index, extra)} — required by “${labelOf(index, code)}”.`);
+      if (extra.length) toast(`${listLabels(index, extra)} also turned on, because “${labelOf(index, code)}” needs it.`);
       onChange(next);
       return;
     }
+    // Other switched-on options depend on this one: ask once, then turn them off together.
     const deps = activeDependents(index, code, value);
     if (deps.length) {
-      toast.error(`“${labelOf(index, code)}” is required by ${listLabels(index, deps)}. Turn those off first.`);
-      return;
+      const ok = await confirmDialog({
+        title: `Turn off “${labelOf(index, code)}”?`,
+        message: `${deps.length === 1 ? 'This option needs it' : `${deps.length} other options need it`}: ${listLabels(index, deps, 3)}. ${deps.length === 1 ? 'It' : 'They'} will be turned off too.`,
+        confirmText: 'Turn off',
+      });
+      if (!ok) return;
     }
     const next = new Set(value);
-    next.delete(code);
+    [code, ...deps].forEach((c) => next.delete(c));
     onChange(next);
   };
 
@@ -114,7 +125,7 @@ const PermissionTree = ({
       return;
     }
     const { next, kept } = removeCodes(index, value, codes);
-    if (kept.length) toast(`Kept ${listLabels(index, kept)} — other enabled permissions need them.`);
+    if (kept.length) toast(`${listLabels(index, kept)} stayed on, because options in other sections need ${kept.length === 1 ? 'it' : 'them'}.`);
     onChange(next);
   };
 
@@ -149,19 +160,16 @@ const PermissionTree = ({
           auto.push(r);
         }
       });
-      if (auto.length) toast(`Also granted ${listLabels(index, auto)} — required by “${labelOf(index, code)}”.`);
+      if (auto.length) toast(`${listLabels(index, auto)} also allowed, because “${labelOf(index, code)}” needs it.`);
     } else {
+      // Anything that needs this option can't stay on without it.
       const deps = activeDependents(index, code, effective);
-      if (deps.length && next === 'inherit') {
-        toast.error(`“${labelOf(index, code)}” is required by ${listLabels(index, deps)}. Revoke or reset those first.`);
-        return;
-      }
       if (deps.length) {
         deps.forEach((d) => {
           grant.delete(d);
           if (roleCodes.has(d)) revoke.add(d);
         });
-        toast(`Also revoked ${listLabels(index, deps)} — they depend on “${labelOf(index, code)}”.`);
+        toast(`${listLabels(index, deps)} also blocked, because ${deps.length === 1 ? 'it needs' : 'they need'} “${labelOf(index, code)}”.`);
       }
     }
     onChange({ grant, revoke });
@@ -192,7 +200,7 @@ const PermissionTree = ({
           />
         </div>
         <span className="rbac-muted" aria-live="polite">
-          {enabledCount} of {index.total} {isOverride ? 'effective' : 'enabled'}
+          {enabledCount} of {index.total} {isOverride ? 'allowed' : 'turned on'}
         </span>
         <div className="rbac-tree-actions">
           {!isOverride && !readOnly && showRolePresets && (
@@ -290,7 +298,6 @@ const PermissionTree = ({
                   const on = effective.has(p.code);
                   const labelId = `${uid}-${p.code}-l`;
                   const descId = `${uid}-${p.code}-d`;
-                  const deps = on ? activeDependents(index, p.code, effective) : [];
                   const changed = baseline ? baseline.has(p.code) !== value.has(p.code) : false;
                   const source = sourceOf(p.code);
                   const ovState = isOverride
@@ -334,35 +341,24 @@ const PermissionTree = ({
                           {changed && <span className="rbac-changed-pill">{value.has(p.code) ? 'Added' : 'Removed'}</span>}
                           {readOnly && !isOverride && <span className="sr-only">{on ? '(enabled)' : '(disabled)'}</span>}
                         </div>
-                        <div id={descId} className="rbac-perm-desc">
-                          {p.description}
-                          <code className="rbac-code">{p.code}</code>
-                        </div>
-                        {(p.requires?.length > 0 || deps.length > 0) && (
-                          <div className="rbac-perm-deps">
-                            {p.requires?.length > 0 && (
-                              <span>Requires {listLabels(index, p.requires)}</span>
-                            )}
-                            {deps.length > 0 && (
-                              <span className="rbac-required-by">Required by {listLabels(index, deps)}</span>
-                            )}
-                          </div>
+                        {p.description && p.description !== p.label && (
+                          <div id={descId} className="rbac-perm-desc">{p.description}</div>
                         )}
                         {isOverride && (
                           <div className="rbac-perm-source">
                             <span className={`rbac-source rbac-source--${source}`}>
-                              {on ? 'On' : 'Off'} · {SOURCE_TEXT[source]}
+                              {on ? 'Allowed' : 'Not allowed'} · {SOURCE_TEXT[source]}
                             </span>
                           </div>
                         )}
                       </div>
                       {isOverride && !readOnly && (
                         <fieldset className="rbac-segmented">
-                          <legend className="sr-only">Override for {p.label}</legend>
+                          <legend className="sr-only">Exception for {p.label}</legend>
                           {[
-                            ['inherit', `Default (${roleCodes.has(p.code) ? 'on' : 'off'})`],
-                            ['grant', 'Grant'],
-                            ['revoke', 'Revoke'],
+                            ['inherit', `Same as role (${roleCodes.has(p.code) ? 'yes' : 'no'})`],
+                            ['grant', 'Always allow'],
+                            ['revoke', 'Never allow'],
                           ].map(([key, text]) => (
                             <label key={key} className={`rbac-seg ${ovState === key ? 'is-selected' : ''} rbac-seg--${key}`}>
                               <input

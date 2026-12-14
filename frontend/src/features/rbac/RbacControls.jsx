@@ -58,13 +58,13 @@ export const DangerBadge = ({ compact = false }) => (
 
 export const SystemBadge = () => (
   <span className="rbac-badge rbac-badge--neutral" title="Built-in role: can be edited but not deleted">
-    <ShieldCheck size={12} aria-hidden="true" /> System
+    <ShieldCheck size={12} aria-hidden="true" /> Built-in
   </span>
 );
 
 export const LockedBadge = () => (
-  <span className="rbac-badge rbac-badge--locked" title="Locked: always has every permission">
-    <Lock size={12} aria-hidden="true" /> Locked
+  <span className="rbac-badge rbac-badge--locked" title="The Administrator role can always do everything">
+    <Lock size={12} aria-hidden="true" /> Can't be changed
   </span>
 );
 
@@ -80,7 +80,7 @@ export const Banner = ({ tone = 'info', icon: Icon, title, children, role }) => 
 );
 
 /** Radio-card picker for the lead data scope, with plain-language descriptions. */
-export const ScopePicker = ({ value, onChange, scopes, disabled = false, legend = 'Lead data scope' }) => {
+export const ScopePicker = ({ value, onChange, scopes, disabled = false, legend = 'Which leads can they see?' }) => {
   const name = useId();
   return (
     <fieldset className="rbac-scope" disabled={disabled}>
@@ -106,9 +106,9 @@ export const ScopePicker = ({ value, onChange, scopes, disabled = false, legend 
   );
 };
 
-/** Permission code chip, used in diffs and audit entries. */
-export const PermChip = ({ label, code, tone = 'neutral', danger = false }) => (
-  <span className={`rbac-chip rbac-chip--${tone} ${danger ? 'is-danger' : ''}`} title={code}>
+/** Permission chip (shows the plain-language label), used in diffs and audit entries. */
+export const PermChip = ({ label, tone = 'neutral', danger = false }) => (
+  <span className={`rbac-chip rbac-chip--${tone} ${danger ? 'is-danger' : ''}`}>
     {tone === 'added' && <span aria-hidden="true">+</span>}
     {tone === 'removed' && <span aria-hidden="true">−</span>}
     <span className="sr-only">{tone === 'added' ? 'Added: ' : tone === 'removed' ? 'Removed: ' : ''}</span>

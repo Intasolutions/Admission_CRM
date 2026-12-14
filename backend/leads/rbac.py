@@ -9,101 +9,103 @@ for the duration of one request (see ``reset_request_cache``).
 from django.db.models import Q
 
 # ── Catalog ──────────────────────────────────────────────────────────────────
-# (code, label, requires, danger)
+# Shown to admins on the Roles & Permissions page, so labels and descriptions are plain
+# language written from the point of view of the person who has the permission.
+# (code, label, description, requires, danger)
 CATALOG = [
-    {'key': 'dashboard', 'label': 'Dashboard', 'description': 'The home dashboard.', 'permissions': [
-        ('dashboard.view', 'View dashboard', [], False),
+    {'key': 'dashboard', 'label': 'Dashboard', 'description': 'The home screen with key numbers.', 'permissions': [
+        ('dashboard.view', 'See the dashboard', 'Open the home screen with lead counts, follow-ups and charts.', [], False),
     ]},
-    {'key': 'leads', 'label': 'Leads', 'description': 'Student enquiries and their data.', 'permissions': [
-        ('leads.view', 'View leads (within data scope)', [], False),
-        ('leads.create', 'Create leads', ['leads.view'], False),
-        ('leads.edit', 'Edit lead details', ['leads.view'], False),
-        ('leads.delete', 'Delete leads', ['leads.view'], True),
-        ('leads.assign', 'Assign / reassign leads (owner and campaign)', ['leads.view'], False),
-        ('leads.change_stage', 'Move leads between stages', ['leads.view'], False),
-        ('leads.skip_stage_rules', 'Bypass stage rules (sequential order + evidence upload)', ['leads.change_stage'], True),
-        ('leads.edit_deal_value', 'Edit deal value', ['leads.edit'], False),
-        ('leads.view_contact', 'See phone & email (otherwise masked)', ['leads.view'], False),
-        ('leads.view_closed', 'See & revive Lost / Next-intake / Domestic leads (replaces the "LST agent" flag)', ['leads.view'], False),
-        ('leads.bulk_actions', 'Bulk stage change / assign', ['leads.view'], False),
-        ('leads.import', 'Import leads (CSV / Google Sheets)', ['leads.create'], False),
-        ('leads.export', 'Export leads to CSV', ['leads.view'], True),
+    {'key': 'leads', 'label': 'Leads', 'description': 'Student enquiries and everything recorded about them.', 'permissions': [
+        ('leads.view', 'See leads', "Open the leads list and lead pages. Which leads they see is set by the role's lead access.", [], False),
+        ('leads.create', 'Add new leads', 'Create a lead by hand.', ['leads.view'], False),
+        ('leads.edit', 'Edit lead details', "Change a lead's name, course, place and other details.", ['leads.view'], False),
+        ('leads.delete', 'Delete leads', 'Permanently remove a lead and its history.', ['leads.view'], True),
+        ('leads.assign', 'Assign leads to people', 'Choose or change who handles a lead, and move a lead to another campaign.', ['leads.view'], False),
+        ('leads.change_stage', 'Move leads to another stage', "Update a lead's stage, for example from New to Contacted.", ['leads.view'], False),
+        ('leads.skip_stage_rules', 'Skip stage rules', 'Move a lead to any stage without following the stage order or uploading proof first.', ['leads.change_stage'], True),
+        ('leads.edit_deal_value', 'Change the fee amount', 'Edit the fee or deal amount recorded for a lead.', ['leads.edit'], False),
+        ('leads.view_contact', 'See phone numbers and emails', 'Without this, contact details are partly hidden (like ••••••1234) and calling or WhatsApp is not available.', ['leads.view'], False),
+        ('leads.view_closed', 'Work on lost and next-intake leads', 'See leads marked Lost, Next intake or Domestic, and bring them back into the pipeline.', ['leads.view'], False),
+        ('leads.bulk_actions', 'Update many leads at once', 'Select several leads and change their stage or owner together.', ['leads.view'], False),
+        ('leads.import', 'Import leads', 'Bring in leads from a spreadsheet or Google Sheets.', ['leads.create'], False),
+        ('leads.export', 'Download leads', 'Save the lead list as a spreadsheet file.', ['leads.view'], True),
     ]},
-    {'key': 'pipeline', 'label': 'Pipeline', 'description': 'The stage board.', 'permissions': [
-        ('pipeline.view', 'View pipeline board', ['leads.view'], False),
+    {'key': 'pipeline', 'label': 'Pipeline', 'description': 'The board that shows leads grouped by stage.', 'permissions': [
+        ('pipeline.view', 'See the pipeline board', 'Open the board view of leads grouped by stage.', ['leads.view'], False),
     ]},
-    {'key': 'activities', 'label': 'Activities & notes', 'description': 'Lead timeline entries.', 'permissions': [
-        ('activities.view', 'View activity timeline', ['leads.view'], False),
-        ('activities.create', 'Add notes / log activities', ['activities.view'], False),
-        ('activities.delete', 'Delete activities', ['activities.view'], True),
+    {'key': 'activities', 'label': 'Notes & history', 'description': 'Notes and the record of what happened with each lead.', 'permissions': [
+        ('activities.view', "See a lead's history", 'Read notes and past actions on a lead.', ['leads.view'], False),
+        ('activities.create', 'Add notes', 'Write notes and record what was done with a lead.', ['activities.view'], False),
+        ('activities.delete', 'Delete notes', "Remove entries from a lead's history.", ['activities.view'], True),
     ]},
-    {'key': 'reminders', 'label': 'Follow-ups', 'description': 'Scheduled follow-ups on leads.', 'permissions': [
-        ('reminders.view', 'View follow-ups', ['leads.view'], False),
-        ('reminders.manage', 'Create & edit follow-ups', ['reminders.view'], False),
-        ('reminders.delete', 'Delete follow-ups', ['reminders.view'], False),
+    {'key': 'reminders', 'label': 'Follow-ups', 'description': 'Reminders to contact a lead again.', 'permissions': [
+        ('reminders.view', 'See follow-ups', 'See scheduled follow-ups and reminders.', ['leads.view'], False),
+        ('reminders.manage', 'Schedule follow-ups', 'Create and change follow-up reminders.', ['reminders.view'], False),
+        ('reminders.delete', 'Delete follow-ups', 'Remove scheduled follow-ups.', ['reminders.view'], False),
     ]},
-    {'key': 'documents', 'label': 'Documents & evidence', 'description': 'Uploaded files and stage evidence.', 'permissions': [
-        ('documents.view', 'View & download documents', ['leads.view'], False),
-        ('documents.upload', 'Upload documents / evidence', ['documents.view'], False),
-        ('documents.delete', 'Delete documents', ['documents.view'], True),
+    {'key': 'documents', 'label': 'Documents', 'description': 'Files attached to leads, including proof for stage changes.', 'permissions': [
+        ('documents.view', 'See and download documents', 'Open files attached to a lead.', ['leads.view'], False),
+        ('documents.upload', 'Upload documents', 'Attach files such as certificates or call screenshots.', ['documents.view'], False),
+        ('documents.delete', 'Delete documents', 'Remove files attached to a lead.', ['documents.view'], True),
     ]},
-    {'key': 'calls', 'label': 'Call records', 'description': 'Logged calls and recordings.', 'permissions': [
-        ('calls.view', 'View call records', ['leads.view'], False),
-        ('calls.log', 'Log calls', ['calls.view'], False),
-        ('calls.delete', 'Delete / edit call records', ['calls.view'], True),
+    {'key': 'calls', 'label': 'Calls', 'description': 'Records of phone calls with leads.', 'permissions': [
+        ('calls.view', 'See call records', 'See logged calls and recordings.', ['leads.view'], False),
+        ('calls.log', 'Log calls', 'Record a call made to a lead.', ['calls.view'], False),
+        ('calls.delete', 'Edit or delete call records', 'Change or remove logged calls.', ['calls.view'], True),
     ]},
-    {'key': 'tasks', 'label': 'Team tasks', 'description': 'Internal tasks between team members.', 'permissions': [
-        ('tasks.view', 'View own tasks', [], False),
-        ('tasks.view_all', "View everyone's tasks", ['tasks.view'], False),
-        ('tasks.create', 'Create tasks', ['tasks.view'], False),
-        ('tasks.assign_others', 'Assign tasks to other users', ['tasks.create'], False),
-        ('tasks.edit', 'Edit tasks', ['tasks.view'], False),
-        ('tasks.delete', 'Delete tasks', ['tasks.view'], False),
-        ('tasks.daily_sync', 'Run daily sync / rollover', ['tasks.view_all'], False),
+    {'key': 'tasks', 'label': 'Team tasks', 'description': 'To-dos between team members.', 'permissions': [
+        ('tasks.view', 'See their own tasks', 'See tasks given to them or created by them.', [], False),
+        ('tasks.view_all', "See everyone's tasks", "See the whole team's tasks and workload.", ['tasks.view'], False),
+        ('tasks.create', 'Create tasks', 'Add new tasks.', ['tasks.view'], False),
+        ('tasks.assign_others', 'Give tasks to other people', 'Without this, they can only create tasks for themselves.', ['tasks.create'], False),
+        ('tasks.edit', 'Update tasks', 'Change the status, notes and due date of tasks.', ['tasks.view'], False),
+        ('tasks.delete', 'Delete tasks', 'Remove tasks.', ['tasks.view'], False),
+        ('tasks.daily_sync', 'Run the daily task sync', "Move the whole team's unfinished tasks to the next day.", ['tasks.view_all'], False),
     ]},
-    {'key': 'campaigns', 'label': 'Campaigns', 'description': 'Marketing campaigns and their team members.', 'permissions': [
-        ('campaigns.view', 'View campaigns', [], False),
-        ('campaigns.create', 'Create campaigns', ['campaigns.view'], False),
-        ('campaigns.edit', 'Edit campaigns & members', ['campaigns.view'], False),
-        ('campaigns.delete', 'Delete campaigns', ['campaigns.view'], True),
+    {'key': 'campaigns', 'label': 'Campaigns', 'description': 'Marketing campaigns and the people working on them.', 'permissions': [
+        ('campaigns.view', 'See campaigns', 'Open the campaigns page.', [], False),
+        ('campaigns.create', 'Create campaigns', 'Start a new campaign.', ['campaigns.view'], False),
+        ('campaigns.edit', 'Edit campaigns', 'Change campaign details, budget and team members.', ['campaigns.view'], False),
+        ('campaigns.delete', 'Delete campaigns', 'Remove a campaign.', ['campaigns.view'], True),
     ]},
-    {'key': 'reports', 'label': 'Reports & analytics', 'description': 'Reports, leaderboards and analytics.', 'permissions': [
-        ('reports.view', 'View reports & leaderboard', [], False),
-        ('reports.marketing', 'View marketing analytics', [], False),
-        ('reports.lost', 'View lost / next-intake report', ['leads.view_closed'], False),
+    {'key': 'reports', 'label': 'Reports', 'description': 'Reports, rankings and analytics.', 'permissions': [
+        ('reports.view', 'See reports', 'Open reports with stage, source and counsellor rankings.', [], False),
+        ('reports.marketing', 'See marketing analytics', 'Open the marketing dashboard (age, place and qualification of leads).', [], False),
+        ('reports.lost', 'See the lost & next-intake report', 'Open the report of lost and next-intake leads.', ['leads.view_closed'], False),
     ]},
-    {'key': 'audit', 'label': 'Audit', 'description': 'System audit trails.', 'permissions': [
-        ('audit.view', 'View audit & workflow logs', [], False),
+    {'key': 'audit', 'label': 'Change history', 'description': 'Records of who changed what.', 'permissions': [
+        ('audit.view', 'See change history', 'See who changed what on a lead, and what automations did.', [], False),
     ]},
-    {'key': 'users', 'label': 'Users', 'description': 'User accounts.', 'permissions': [
-        ('users.view', 'View user management', [], False),
-        ('users.create', 'Create users', ['users.view'], False),
-        ('users.edit', 'Edit users, reset passwords, activate/deactivate', ['users.view'], True),
-        ('users.delete', 'Delete users', ['users.view'], True),
+    {'key': 'users', 'label': 'Users', 'description': 'Staff accounts.', 'permissions': [
+        ('users.view', 'See the user list', 'Open the users page.', [], False),
+        ('users.create', 'Add users', 'Create accounts for new staff.', ['users.view'], False),
+        ('users.edit', 'Edit users', 'Change user details, reset passwords, and turn accounts on or off.', ['users.view'], True),
+        ('users.delete', 'Delete users', 'Remove staff accounts.', ['users.view'], True),
     ]},
-    {'key': 'roles', 'label': 'Roles & permissions', 'description': 'Who can do what.', 'permissions': [
-        ('roles.view', 'View roles & permissions', [], False),
-        ('roles.manage', 'Create / edit / delete roles, assign roles, set user overrides', ['roles.view'], True),
+    {'key': 'roles', 'label': 'Roles & access', 'description': 'Who can do what in the CRM.', 'permissions': [
+        ('roles.view', 'See roles and access', 'Open this page without being able to change anything.', [], False),
+        ('roles.manage', 'Manage roles and access', 'Create and change roles, give people roles, and set personal exceptions.', ['roles.view'], True),
     ]},
-    {'key': 'settings', 'label': 'Settings', 'description': 'System configuration.', 'permissions': [
-        ('settings.stages', 'Manage lead stages', [], False),
-        ('settings.custom_fields', 'Manage custom fields', [], False),
-        ('settings.workflows', 'Manage workflows', [], False),
-        ('settings.integrations', 'Manage integrations', [], True),
+    {'key': 'settings', 'label': 'Settings', 'description': 'How the CRM is set up.', 'permissions': [
+        ('settings.stages', 'Manage pipeline stages', 'Add, rename and reorder stages.', [], False),
+        ('settings.custom_fields', 'Manage custom fields', 'Add extra fields to lead records.', [], False),
+        ('settings.workflows', 'Manage automations', 'Set up automatic actions, such as assigning or notifying.', [], False),
+        ('settings.integrations', 'Manage integrations', 'Connect Google Sheets and other tools.', [], True),
     ]},
 ]
 
 SCOPES = [
     {'key': 'all', 'label': 'All leads', 'description': 'Every lead in the CRM.'},
-    {'key': 'team', 'label': 'Team leads', 'description': 'Leads assigned to them, leads in one of their campaigns, and leads they created that are still unassigned.'},
-    {'key': 'own', 'label': 'Own leads', 'description': 'Leads assigned to them and leads they created that are still unassigned.'},
-    {'key': 'none', 'label': 'No leads', 'description': 'No access to lead data.'},
+    {'key': 'team', 'label': "Their team's leads", 'description': 'Leads given to them, leads in campaigns they work on, and leads they added that nobody has taken yet.'},
+    {'key': 'own', 'label': 'Only their own leads', 'description': 'Leads given to them, and leads they added that nobody has taken yet.'},
+    {'key': 'none', 'label': 'No leads', 'description': 'They cannot see any leads.'},
 ]
 SCOPE_KEYS = [s['key'] for s in SCOPES]
 
 ALL_CODES = [p[0] for module in CATALOG for p in module['permissions']]
 CODE_ORDER = {code: i for i, code in enumerate(ALL_CODES)}
-REQUIRES = {p[0]: list(p[2]) for module in CATALOG for p in module['permissions']}
+REQUIRES = {p[0]: list(p[3]) for module in CATALOG for p in module['permissions']}
 
 # Stage kinds (LeadStage.kind)
 EXIT_KINDS = ('lost', 'next_intake', 'domestic')   # reason required; reps' exit moves always allowed
@@ -114,8 +116,9 @@ def catalog_payload():
     return {
         'modules': [{
             'key': m['key'], 'label': m['label'], 'description': m['description'],
-            'permissions': [{'code': code, 'label': label, 'description': label, 'danger': danger, 'requires': list(req)}
-                            for code, label, req, danger in m['permissions']],
+            'permissions': [{'code': code, 'label': label, 'description': description, 'danger': danger,
+                             'requires': list(req)}
+                            for code, label, description, req, danger in m['permissions']],
         } for m in CATALOG],
         'scopes': [dict(s) for s in SCOPES],
     }

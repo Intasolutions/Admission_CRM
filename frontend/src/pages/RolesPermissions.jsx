@@ -120,7 +120,7 @@ const RolesPermissions = () => {
       <div className="page-container">
         <div className="glass-card" style={{ padding: 32, maxWidth: 560 }}>
           <Banner tone="warning" icon={Lock} title="You don't have access to roles & permissions">
-            Ask an administrator for the “View roles &amp; permissions” permission.
+            Ask an administrator to give you “See roles and access”.
           </Banner>
           <Link to="/settings" className="btn-secondary" style={{ marginTop: 16, display: 'inline-flex' }}>
             <ArrowLeft size={16} aria-hidden="true" /> Back to settings

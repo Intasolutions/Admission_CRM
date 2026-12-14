@@ -11,9 +11,9 @@ export const ACTION_LABELS = {
   role_created: 'Role created',
   role_updated: 'Role updated',
   role_deleted: 'Role deleted',
-  role_cloned: 'Role cloned',
+  role_cloned: 'Role duplicated',
   role_assigned: 'Role assigned',
-  overrides_changed: 'Overrides changed',
+  overrides_changed: 'Personal exceptions changed',
   user_activated: 'User activated',
   user_deactivated: 'User deactivated',
 };

@@ -923,7 +923,7 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         data = serializer.validated_data
         if any(key in data for key in self.ROLE_FIELDS):
-            self._require('roles.manage', 'You do not have permission to set roles or permission overrides.')
+            self._require('roles.manage', 'You do not have permission to set roles or personal access exceptions.')
         if data.get('is_active') is False:
             self._require('users.edit', 'You do not have permission to deactivate users.')
         actor = self.request.user
@@ -957,11 +957,11 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
             for key, value in data.items())
 
         if role_change or overrides_change:
-            self._require('roles.manage', 'You do not have permission to change roles or permission overrides.')
+            self._require('roles.manage', 'You do not have permission to change roles or personal access exceptions.')
         if active_change or other_change:
             self._require('users.edit', 'You do not have permission to edit users.')
         if target == actor and (role_change or overrides_change or active_change):
-            raise ValidationError({'detail': 'You cannot change your own role, permission overrides or active status.'})
+            raise ValidationError({'detail': 'You cannot change your own role, access exceptions or active status.'})
 
         with transaction.atomic():
             user = serializer.save()

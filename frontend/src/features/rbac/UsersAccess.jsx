@@ -148,7 +148,7 @@ const UsersAccess = ({
 
       {(canManage || canEditUsers) && (
         <p className="rbac-muted rbac-note">
-          <Info size={14} aria-hidden="true" /> You can't change your own role, overrides or status — this prevents
+          <Info size={14} aria-hidden="true" /> You can't change your own role, exceptions or status — this prevents
           locking yourself out.
         </p>
       )}
@@ -176,8 +176,8 @@ const UsersAccess = ({
                 <tr>
                   <th scope="col">User</th>
                   <th scope="col">Role</th>
-                  <th scope="col" className="mobile-hide">Lead scope</th>
-                  <th scope="col">Overrides</th>
+                  <th scope="col" className="mobile-hide">Lead access</th>
+                  <th scope="col">Exceptions</th>
                   <th scope="col">Active</th>
                   <th scope="col">
                     <span className="sr-only">Actions</span>
@@ -239,7 +239,7 @@ const UsersAccess = ({
                         {grants + revokes === 0 ? (
                           <span className="rbac-muted">None</span>
                         ) : (
-                          <span className="rbac-override-count" aria-label={`${grants} granted, ${revokes} revoked`}>
+                          <span className="rbac-override-count" aria-label={`${grants} extra allowed, ${revokes} blocked`}>
                             {grants > 0 && <span className="rbac-text-success">+{grants}</span>}
                             {revokes > 0 && <span className="rbac-text-danger">−{revokes}</span>}
                           </span>

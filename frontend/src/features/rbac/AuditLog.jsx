@@ -41,7 +41,7 @@ const FIELD_NAMES = {
   name: 'Name',
   description: 'Description',
   color: 'Colour',
-  lead_scope: 'Lead scope',
+  lead_scope: 'Lead access',
   role: 'Role',
   is_active: 'Active',
 };

@@ -238,14 +238,14 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
       </div>
 
       {role?.is_locked && (
-        <Banner tone="info" icon={Lock} title="This role is locked">
+        <Banner tone="info" icon={Lock} title="This role can't be changed">
           The Administrator role always has every permission and access to all leads, so there is always someone who
-          can manage access. It can't be edited, renamed or deleted. Create or clone a role to customise access.
+          can manage access. It can't be edited, renamed or deleted. To make a custom version, duplicate it.
         </Banner>
       )}
       {!canManage && !role?.is_locked && (
         <Banner tone="info" icon={Info} title="View only">
-          You can see this role, but changing roles needs the “Manage roles &amp; permissions” permission.
+          You can see this role, but only people who can “Manage roles and access” can change it.
         </Banner>
       )}
       {saveError && !reviewOpen && (
@@ -315,14 +315,9 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
                 </label>
               </div>
             </fieldset>
-            {role && !isNew && (
-              <p className="rbac-muted" style={{ margin: 0 }}>
-                Key <code className="rbac-code">{role.key}</code>
-              </p>
-            )}
           </section>
 
-          <section className="glass-card rbac-panel" aria-label="Lead data scope">
+          <section className="glass-card rbac-panel" aria-label="Which leads can they see?">
             <ScopePicker
               value={form.lead_scope}
               onChange={(v) => setField('lead_scope', v)}

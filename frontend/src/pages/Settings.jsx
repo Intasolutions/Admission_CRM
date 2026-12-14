@@ -72,7 +72,7 @@ const CARDS = [
     perm: 'roles.view',
     icon: KeyRound,
     title: 'Roles & Permissions',
-    description: 'Define roles, what each can see and do, lead visibility and per-user overrides.',
+    description: 'Decide what each role can see and do, which leads they see, and exceptions for individual people.',
     to: '/settings/roles',
   },
   {

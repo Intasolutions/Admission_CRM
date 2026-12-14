@@ -102,7 +102,7 @@ const PermissionMatrix = ({ index, canManage, onChanged, onDirtyChange, refreshU
       .map((m) => ({
         module: m,
         perms: (m.permissions || []).filter(
-          (p) => !q || `${p.label} ${p.code} ${p.description || ''} ${m.label}`.toLowerCase().includes(q)
+          (p) => !q || `${p.label} ${p.description || ''} ${m.label}`.toLowerCase().includes(q)
         ),
       }))
       .filter((g) => g.perms.length);
@@ -127,7 +127,7 @@ const PermissionMatrix = ({ index, canManage, onChanged, onDirtyChange, refreshU
       title: `Save ${changes.length} change${changes.length === 1 ? '' : 's'}?`,
       message:
         `Roles affected: ${rolesTouched.join(', ')}. ` +
-        `${grants.length} permission${grants.length === 1 ? '' : 's'} granted, ${revokes.length} removed.` +
+        `${grants.length} turned on, ${revokes.length} turned off.` +
         (dangerGrants.length
           ? ` Includes ${dangerGrants.length} sensitive grant${dangerGrants.length === 1 ? '' : 's'}: ${dangerGrants
               .map((c) => `${labelOf(index, c.code)} → ${c.roleName}`)
@@ -210,12 +210,12 @@ const PermissionMatrix = ({ index, canManage, onChanged, onDirtyChange, refreshU
         </label>
       </div>
       {!canManage && (
-        <p className="rbac-muted">You have view-only access. Changing permissions needs “Manage roles &amp; permissions”.</p>
+        <p className="rbac-muted">You have view-only access. Only people who can “Manage roles and access” can change permissions.</p>
       )}
 
       <div className="rbac-matrix-wrap" tabIndex={0} role="region" aria-label="Permission matrix, scrollable">
         <table className="rbac-matrix">
-          <caption className="sr-only">Permissions (rows) granted to each role (columns)</caption>
+          <caption className="sr-only">What each role (columns) is allowed to do (rows)</caption>
           <thead>
             <tr>
               <th scope="col" className="rbac-matrix-corner">
@@ -252,7 +252,6 @@ const PermissionMatrix = ({ index, canManage, onChanged, onDirtyChange, refreshU
                       {p.label}
                       {p.danger && <AlertTriangle size={12} className="rbac-danger-icon" aria-label="sensitive" />}
                     </span>
-                    <code className="rbac-code">{p.code}</code>
                   </th>
                   {roles.map((r) => {
                     const on = effectiveHas(r.id, p.code);
@@ -263,7 +262,7 @@ const PermissionMatrix = ({ index, canManage, onChanged, onDirtyChange, refreshU
                         {locked ? (
                           <span className={`rbac-cell-static ${on ? 'is-on' : ''}`}>
                             {on && <Check size={14} strokeWidth={3} aria-hidden="true" />}
-                            <span className="sr-only">{on ? 'Granted' : 'Not granted'}</span>
+                            <span className="sr-only">{on ? 'Allowed' : 'Not allowed'}</span>
                           </span>
                         ) : (
                           <button
