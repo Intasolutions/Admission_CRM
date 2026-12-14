@@ -13,25 +13,34 @@ from rest_framework.test import APITestCase
 
 from .models import (
     Lead, LeadStage, Reminder, Activity, LeadAuditLog, LeadDocument, UserProfile,
-    Campaign, IntegrationSetting, CallRecord,
+    Campaign, IntegrationSetting, CallRecord, Role,
 )
 from .views import SheetImportView
 
 
-def make_user(username, role, lst=False, **extra):
+LST_GRANT = ['leads.view_closed', 'reports.lost']
+
+
+def make_user(username, role, lst=False, grant=(), revoke=(), **extra):
+    """A user with the given role key; ``lst`` = the old "LST agent" flag, now an override."""
     user = User.objects.create_user(username, f'{username}@example.com', 'pass12345', **extra)
-    UserProfile.objects.update_or_create(user=user, defaults={'role': role, 'is_lst_agent': lst})
-    return User.objects.select_related('profile').get(pk=user.pk)
+    grants = list(grant) + (LST_GRANT if lst else [])
+    from .rbac import normalize_overrides  # adds required codes, like the API does
+    UserProfile.objects.update_or_create(user=user, defaults={
+        'role': Role.objects.get(key=role),
+        'permission_overrides': normalize_overrides({'grant': grants, 'revoke': list(revoke)})})
+    return User.objects.select_related('profile__role').get(pk=user.pk)
 
 
 class CRMTestCase(APITestCase):
     @classmethod
     def setUpTestData(cls):
         names = ['New Lead', 'Contacted', 'Qualified', 'Follow-up', 'Closed Won', 'Closed Lost', 'Next Intake', 'Domestic']
+        kinds = {'Closed Won': 'won', 'Closed Lost': 'lost', 'Next Intake': 'next_intake', 'Domestic': 'domestic'}
         cls.st = {}
         for order, name in enumerate(names, start=1):
             cls.st[name] = LeadStage.objects.create(
-                name=name, order=order, is_final=order >= 5,
+                name=name, order=order, is_final=order >= 5, kind=kinds.get(name, 'open'),
                 probability=100 if name == 'Closed Won' else 50)
         cls.superuser = User.objects.create_superuser('root', 'root@example.com', 'pass12345')
         cls.admin = make_user('boss', 'admin')
@@ -64,20 +73,23 @@ class UserAndRoleTests(CRMTestCase):
 
     def test_new_users_get_profile_automatically(self):
         u = User.objects.create_user('plain', 'p@example.com', 'x')
-        self.assertEqual(u.profile.role, 'agent')
+        self.assertEqual(u.profile.role.key, 'agent')
 
     def test_admin_creates_user_with_role_and_lst_flag(self):
         r = self.as_user(self.admin).post('/api/users/', {
             'username': 'newrep', 'password': 'Passw0rd!x', 'email': 'n@example.com',
-            'role': 'sales', 'is_lst_agent': True}, format='json')
+            'role': 'sales', 'permission_overrides': {'grant': ['leads.view_closed']}}, format='json')
         self.assertEqual(r.status_code, 201, r.content)
         profile = User.objects.get(username='newrep').profile
-        self.assertEqual((profile.role, profile.is_lst_agent), ('sales', True))
+        self.assertEqual(profile.role.key, 'sales')
+        # required codes are added on save (leads.view_closed requires leads.view)
+        self.assertEqual(profile.permission_overrides, {'grant': ['leads.view', 'leads.view_closed'], 'revoke': []})
+        self.assertIn('leads.view_closed', r.json()['effective_permissions'])
 
     def test_lst_is_an_explicit_flag_not_a_username_match(self):
         walsten = make_user('walsten', 'sales')
-        self.assertFalse(self.as_user(walsten).get('/api/users/me/').json()['is_lst_agent'])
-        self.assertTrue(self.as_user(self.lst).get('/api/users/me/').json()['is_lst_agent'])
+        self.assertNotIn('leads.view_closed', self.as_user(walsten).get('/api/users/me/').json()['permissions'])
+        self.assertIn('leads.view_closed', self.as_user(self.lst).get('/api/users/me/').json()['permissions'])
 
     def test_non_admin_cannot_change_users(self):
         c = self.as_user(self.sales1)
@@ -86,7 +98,7 @@ class UserAndRoleTests(CRMTestCase):
         self.assertEqual(c.post('/api/users/', {'username': 'x', 'password': 'y'}, format='json').status_code, 403)
         self.assertEqual(c.delete(f'/api/users/{self.sales2.id}/').status_code, 403)
         self.sales1.profile.refresh_from_db()
-        self.assertEqual(self.sales1.profile.role, 'sales')
+        self.assertEqual(self.sales1.profile.role.key, 'sales')
         self.assertTrue(User.objects.get(pk=self.admin.pk).check_password('pass12345'))
 
     def test_everyone_can_list_users_for_pickers(self):
@@ -126,7 +138,9 @@ class AdminOnlySettingsTests(CRMTestCase):
         self.assertEqual(c.delete(f'/api/audit-logs/{log.id}/').status_code, 403)
         self.assertEqual({e['lead'] for e in c.get('/api/audit-logs/').json()}, {lead.id})
         self.assertEqual(c.post('/api/audit-logs/', {'lead': lead.id, 'action': 'x'}, format='json').status_code, 405)
-        self.assertEqual(self.as_user(self.admin).delete(f'/api/audit-logs/{log.id}/').status_code, 204)
+        # deleting audit entries is superuser-only (the admin role is not enough)
+        self.assertEqual(self.as_user(self.admin).delete(f'/api/audit-logs/{log.id}/').status_code, 403)
+        self.assertEqual(self.as_user(self.superuser).delete(f'/api/audit-logs/{log.id}/').status_code, 204)
 
     def test_bulk_import_is_admin_or_manager_only(self):
         payload = {'leads': [{'name': 'Imp', 'phone': '9111111111'}]}
@@ -148,7 +162,8 @@ class LeadVisibilityTests(CRMTestCase):
         lost = self.make_lead('Lost', '9000000004', stage='Closed Lost', assigned_to=self.sales1, lost_reason='Budget')
         self.assertEqual(self.ids(self.sales1), {mine.id})
         self.assertEqual(self.ids(self.sales2), {camp_lead.id})
-        self.assertEqual(self.ids(self.marketer), {demo.id})
+        # marketer: scope "all" (was: leads with demographics), still without closed leads
+        self.assertEqual(self.ids(self.marketer), {mine.id, camp_lead.id, demo.id})
         self.assertEqual(self.ids(self.admin), {mine.id, camp_lead.id, demo.id, lost.id})
 
     def test_rep_keeps_access_to_own_lead_until_assigned(self):
@@ -359,11 +374,21 @@ class RoleAllowListTests(CRMTestCase):
         self.lead = self.make_lead(assigned_to=self.sales1, age=20, place='Kochi')
         self.dev = make_user('dev', 'developer')
 
-    def test_unknown_role_has_no_lead_access(self):
-        c = self.as_user(self.dev)
+    def test_role_without_lead_permission_has_no_lead_access(self):
+        Role.objects.create(key='front-desk', name='Front desk', lead_scope='all', permissions=['tasks.view'])
+        c = self.as_user(make_user('desk', 'front-desk'))
         self.assertEqual(c.get('/api/leads/?no_pagination=true').status_code, 403)
         self.assertEqual(c.delete(f'/api/leads/{self.lead.id}/').status_code, 403)
         self.assertTrue(Lead.objects.filter(pk=self.lead.pk).exists())
+
+    def test_developer_is_read_only_with_masked_contact(self):
+        c = self.as_user(self.dev)
+        r = c.get(f'/api/leads/{self.lead.id}/')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()['contact_masked'])
+        self.assertEqual(c.patch(f'/api/leads/{self.lead.id}/', {'company': 'x'}, format='json').status_code, 403)
+        self.assertEqual(c.delete(f'/api/leads/{self.lead.id}/').status_code, 403)
+        self.assertEqual(c.get('/api/workflow-logs/').status_code, 200)
 
     def test_marketer_is_read_only(self):
         c = self.as_user(self.marketer)
@@ -420,11 +445,13 @@ class MassAssignmentTests(CRMTestCase):
 
     def test_user_list_hides_other_users_permissions_for_reps(self):
         rows = {u['id']: u for u in self.as_user(self.sales1).get('/api/users/').json()}
-        self.assertNotIn('permissions', rows[self.admin.id])
+        self.assertNotIn('effective_permissions', rows[self.admin.id])
+        self.assertNotIn('permission_overrides', rows[self.admin.id])
         self.assertNotIn('email', rows[self.admin.id])
         self.assertIn('username', rows[self.admin.id])
+        self.assertIn('effective_permissions', rows[self.sales1.id])  # self
         self.assertIn('permissions', self.as_user(self.sales1).get('/api/users/me/').json())
-        self.assertIn('permissions', {u['id']: u for u in self.as_user(self.admin).get('/api/users/').json()}[self.sales1.id])
+        self.assertIn('effective_permissions', {u['id']: u for u in self.as_user(self.admin).get('/api/users/').json()}[self.sales1.id])
 
     def test_export_csv_is_manager_only_and_escapes_formulas(self):
         self.make_lead('=HYPERLINK("http://x")')

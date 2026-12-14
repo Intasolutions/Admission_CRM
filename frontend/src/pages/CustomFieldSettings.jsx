@@ -3,6 +3,7 @@ import { Plus, Trash2, ArrowLeft, Type, Hash, Calendar, CheckSquare, List } from
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { apiErrorMessage } from '../api/errors';
 import { confirmDialog } from '../components/ui/confirm';
 
@@ -23,10 +24,13 @@ const CustomFieldSettings = () => {
   const [newField, setNewField] = useState({ name: '', label: '', field_type: 'text', options: '' });
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const { can } = useAuth();
+  const canManage = can('settings.custom_fields');
 
   useEffect(() => {
+    if (!canManage) { setLoading(false); return; }
     fetchFields();
-  }, []);
+  }, [canManage]);
 
   const fetchFields = async () => {
     try {
@@ -80,6 +84,17 @@ const CustomFieldSettings = () => {
       setDeletingId(null);
     }
   };
+
+  if (!canManage) {
+    return (
+      <div className="page-container">
+        <div className="glass-card" role="alert" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <h1 style={{ fontSize: '22px', marginBottom: '8px' }}>No access</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>You don't have permission to manage custom fields. Ask an administrator if you need it.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-container">

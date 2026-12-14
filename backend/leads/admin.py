@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from .models import (
     LeadStage, Campaign, Lead, CustomField, 
     LeadCustomFieldValue, Activity, Reminder, 
-    UserProfile, LeadDocument
+    UserProfile, LeadDocument, Role, RoleAuditLog
 )
 
 # --- Inlines ---
@@ -126,7 +126,45 @@ class CampaignAdmin(admin.ModelAdmin):
 class UserProfileAdmin(admin.ModelAdmin):
     list_display = ('user', 'role')
     list_filter = ('role',)
+    list_select_related = ('user', 'role')
     search_fields = ('user__username', 'user__email')
+
+
+@admin.register(Role)
+class RoleAdmin(admin.ModelAdmin):
+    """Prefer the in-app Roles & permissions screen: it validates codes, adds requirements,
+    enforces the guard rails and writes the audit log. This page does none of that."""
+    list_display = ('name', 'key', 'lead_scope', 'is_system', 'is_locked', 'user_total')
+    list_filter = ('is_system', 'is_locked', 'lead_scope')
+    search_fields = ('name', 'key')
+    readonly_fields = ('created_at', 'updated_at', 'created_by')
+
+    def get_queryset(self, request):
+        from django.db.models import Count
+        return super().get_queryset(request).annotate(_user_total=Count('profiles'))
+
+    def user_total(self, obj):
+        return obj._user_total
+    user_total.short_description = 'Users'
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and (obj.is_system or obj.is_locked):
+            return False
+        return super().has_delete_permission(request, obj)
+
+
+@admin.register(RoleAuditLog)
+class RoleAuditLogAdmin(admin.ModelAdmin):
+    list_display = ('created_at', 'actor', 'action', 'target_type', 'target_label')
+    list_filter = ('action', 'target_type')
+    search_fields = ('target_label', 'actor__username')
+    list_select_related = ('actor',)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
 class UserAdmin(BaseUserAdmin):
     inlines = (UserProfileInline,)
@@ -139,7 +177,7 @@ class UserAdmin(BaseUserAdmin):
     
     def get_role(self, obj):
         try:
-            return obj.profile.role.upper()
+            return obj.profile.role.name
         except:
             return "-"
     get_role.short_description = 'CRM Role'

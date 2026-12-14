@@ -1,6 +1,7 @@
 import React from 'react';
-import { Settings as SettingsIcon, Shield, Bell, Database, Globe, Plug, Zap, ChevronRight } from 'lucide-react';
+import { Settings as SettingsIcon, Users, KeyRound, Bell, Database, Globe, Plug, Zap, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 const cardStyle = {
   display: 'flex',
@@ -18,11 +19,11 @@ const CardBody = ({ icon: Icon, title, description, comingSoon }) => (
       height: '48px',
       flexShrink: 0,
       borderRadius: '12px',
-      background: 'rgba(30, 58, 138, 0.05)',
+      background: comingSoon ? 'var(--bg-tertiary, #f1f5f9)' : 'var(--accent-soft)',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'center',
-      color: comingSoon ? 'var(--text-secondary)' : 'var(--brand-blue)'
+      color: comingSoon ? 'var(--text-secondary)' : 'var(--accent-primary)'
     }}>
       <Icon size={24} aria-hidden="true" />
     </div>
@@ -58,58 +59,88 @@ const SettingsCard = ({ to, comingSoon, ...props }) => {
   );
 };
 
-const Settings = () => (
-  <div className="page-container">
-    <header style={{ marginBottom: '40px' }}>
-      <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>System Settings</h1>
-      <p style={{ color: 'var(--text-secondary)' }}>Configure your CRM preferences and manage modules.</p>
-    </header>
+// Each card is shown only when the user holds the permission for that page.
+const CARDS = [
+  {
+    perm: 'users.view',
+    icon: Users,
+    title: 'Users',
+    description: 'Add people, reset passwords, activate or deactivate accounts and assign roles.',
+    to: '/settings/users',
+  },
+  {
+    perm: 'roles.view',
+    icon: KeyRound,
+    title: 'Roles & Permissions',
+    description: 'Define roles, what each can see and do, lead visibility and per-user overrides.',
+    to: '/settings/roles',
+  },
+  {
+    perm: 'settings.custom_fields',
+    icon: Database,
+    title: 'Custom Fields',
+    description: 'Create and manage extra fields for leads.',
+    to: '/settings/custom-fields',
+  },
+  {
+    perm: 'settings.stages',
+    icon: Globe,
+    title: 'Lead Stages',
+    description: 'Configure the admission pipeline stages, order and colours.',
+    to: '/settings/stages',
+  },
+  {
+    perm: 'settings.workflows',
+    icon: Zap,
+    title: 'Automation',
+    description: 'Set up automatic stage transitions and follow-up task creation.',
+    to: '/settings/workflows',
+  },
+  {
+    perm: 'settings.integrations',
+    icon: Plug,
+    title: 'Integrations',
+    description: 'Import leads from Google Sheets. More integrations are planned.',
+    to: '/settings/integrations',
+  },
+];
 
-    <div className="integration-grid">
-      <SettingsCard
-        icon={Shield}
-        title="Users & Roles"
-        description="Add users, set their roles and lost-leads (LST) access."
-        to="/settings/users"
-      />
-      <SettingsCard
-        icon={Database}
-        title="Custom Fields"
-        description="Create and manage extra fields for leads."
-        to="/settings/custom-fields"
-      />
-      <SettingsCard
-        icon={Globe}
-        title="Lead Stages"
-        description="Configure the admission pipeline stages, order and colors."
-        to="/settings/stages"
-      />
-      <SettingsCard
-        icon={Zap}
-        title="Automation"
-        description="Set up automatic stage transitions and follow-up task creation."
-        to="/settings/workflows"
-      />
-      <SettingsCard
-        icon={Plug}
-        title="Integrations"
-        description="Import leads from Google Sheets. More integrations are planned."
-        to="/settings/integrations"
-      />
-      <SettingsCard
-        icon={Bell}
-        title="Notifications"
-        description="Email and push alerts for follow-ups and new leads."
-        comingSoon
-      />
-      <SettingsCard
-        icon={SettingsIcon}
-        title="General Configuration"
-        description="System-wide settings, branding, and default preferences."
-        comingSoon
-      />
+const Settings = () => {
+  const { can } = useAuth();
+  const visible = CARDS.filter((c) => can(c.perm));
+
+  return (
+    <div className="page-container">
+      <header style={{ marginBottom: '40px' }}>
+        <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>System Settings</h1>
+        <p style={{ color: 'var(--text-secondary)' }}>Configure your CRM preferences and manage modules.</p>
+      </header>
+
+      {visible.length === 0 && (
+        <p className="glass-card" style={{ color: 'var(--text-secondary)' }}>
+          You don&apos;t have access to any settings yet. Ask an administrator if you need it.
+        </p>
+      )}
+
+      <div className="integration-grid">
+        {visible.map(({ perm, ...card }) => (
+          <SettingsCard key={perm} {...card} />
+        ))}
+        <SettingsCard
+          icon={Bell}
+          title="Notifications"
+          description="Email and push alerts for follow-ups and new leads."
+          comingSoon
+        />
+        <SettingsCard
+          icon={SettingsIcon}
+          title="General Configuration"
+          description="System-wide settings, branding, and default preferences."
+          comingSoon
+        />
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export default Settings;

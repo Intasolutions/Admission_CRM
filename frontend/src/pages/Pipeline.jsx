@@ -20,7 +20,9 @@ const VH = supportsDvh ? 'dvh' : 'vh';
 const isCoarsePointer = () =>
   typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
 
-const SPECIAL_STAGE_KEYWORDS = ['lost', 'intake', 'domestic'];
+// Stage kinds (spec §7): exit kinds require a reason; closed kinds are Lost / Next intake.
+const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
+const CLOSED_KINDS = ['lost', 'next_intake'];
 
 
 const Pipeline = () => {
@@ -30,7 +32,10 @@ const Pipeline = () => {
   const [pagination, setPagination] = useState({ count: 0, current: 1 });
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [isTouch, setIsTouch] = useState(isCoarsePointer());
-  const { user } = useAuth();
+  const { can } = useAuth();
+  const canChangeStage = can('leads.change_stage');
+  const canSkipStageRules = can('leads.skip_stage_rules');
+  const canViewClosed = can('leads.view_closed');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [movingLeadId, setMovingLeadId] = useState(null);
 
@@ -41,8 +46,8 @@ const Pipeline = () => {
 
   const isMobile = viewportWidth < PHONE_MAX;
   const isCompactShell = viewportWidth <= SHELL_COMPACT;
-  const canDrag = !isMobile && !isTouch;
-  const showMoveControl = isMobile || isTouch;
+  const canDrag = !isMobile && !isTouch && canChangeStage;
+  const showMoveControl = (isMobile || isTouch) && canChangeStage;
 
   useEffect(() => {
     const handleResize = () => {
@@ -158,6 +163,27 @@ const Pipeline = () => {
     setDraggedOverStage(null);
   };
 
+  const stageOf = (lead) => stages.find(s => String(s.id) === String(lead.stage));
+  const kindOf = (lead) => lead.stage_kind ?? stageOf(lead)?.kind ?? 'open';
+
+  /**
+   * Client-side mirror of the server's stage rules (the server enforces them too).
+   * Returns a message when the move is not allowed, otherwise null.
+   */
+  const moveBlockedReason = (lead, targetStage) => {
+    // Leads in closed stages cannot be moved to Next intake unless the user may work closed leads
+    if (!canViewClosed && CLOSED_KINDS.includes(kindOf(lead)) && targetStage.kind === 'next_intake') {
+      return 'Leads in Lost or Next Intake stages cannot be moved to Next Intake.';
+    }
+    // Sequential order applies to open stages unless the user may bypass stage rules
+    const currentStageObj = stageOf(lead);
+    if (!canSkipStageRules && currentStageObj && !EXIT_KINDS.includes(targetStage.kind)
+        && targetStage.order !== currentStageObj.order + 1) {
+      return 'You can only move to the next sequential stage.';
+    }
+    return null;
+  };
+
   /**
    * Shared stage-move logic for drag & drop and the touch "Move to stage" control.
    * Applies the same business rules, asks for a mandatory reason on special stages,
@@ -169,25 +195,20 @@ const Pipeline = () => {
     if (!currentLead || !targetStage) return;
     if (String(currentLead.stage) === String(targetStage.id)) return;
 
-    const currentStageObj = stages.find(s => String(s.id) === String(currentLead.stage));
-    const currentNameLower = (currentStageObj?.name || '').toLowerCase();
-    const targetNameLower = (targetStage.name || '').toLowerCase();
-
-    // Disallow moving to Next Intake if already in Lost or Next Intake stage
-    if ((currentNameLower.includes('lost') || currentNameLower.includes('intake')) && targetNameLower.includes('intake')) {
-      toast.error('Leads in Lost or Next Intake stages cannot be moved to Next Intake.');
+    if (!canChangeStage) {
+      toast.error('You do not have permission to move leads between stages.');
       return;
     }
 
-    const isSalesOrAgent = user && ['sales', 'agent'].includes(user.role);
-    const isSpecial = SPECIAL_STAGE_KEYWORDS.some(k => targetNameLower.includes(k));
-    if (isSalesOrAgent && currentStageObj && !isSpecial && targetStage.order !== currentStageObj.order + 1) {
-      toast.error('You can only move to the next sequential stage.');
+    const blockedReason = moveBlockedReason(currentLead, targetStage);
+    if (blockedReason) {
+      toast.error(blockedReason);
       return;
     }
 
+    const isExit = EXIT_KINDS.includes(targetStage.kind);
     const payload = { stage: targetStage.id };
-    if (isSpecial) {
+    if (isExit) {
       const reason = await promptDialog({
         title: `Move to ${targetStage.name}`,
         message: `A reason is mandatory when moving "${currentLead.name || 'this lead'}" to this stage.`,
@@ -257,7 +278,9 @@ const Pipeline = () => {
         <div>
           <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>CRM Pipeline</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-            {isMobile
+            {!canChangeStage
+              ? (isMobile ? 'Stages listed top to bottom · view only' : 'Kanban Board View · view only')
+              : isMobile
               ? 'Stages listed top to bottom · use “Move to stage” on a card'
               : canDrag
                 ? 'Kanban Board View (Drag & Drop)'
@@ -276,7 +299,7 @@ const Pipeline = () => {
           <Link to="/leads" className="btn-secondary" style={{ flex: isMobile ? 1 : 'none', textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '13px' }}>
             <ListIcon size={16} /> Table
           </Link>
-          {user && (
+          {can('leads.create') && (
             <button
               onClick={() => setIsModalOpen(true)}
               className="btn-primary"
@@ -409,12 +432,12 @@ const Pipeline = () => {
                 ...(isMobile
                   ? { width: '100%' }
                   : { minWidth: '300px', maxWidth: '320px', flexBasis: '320px', height: '100%', flexShrink: 0, scrollSnapAlign: 'start' }),
-                background: isOver ? '#f5f3ff' : '#f8fafc',
+                background: isOver ? '#eff6ff' : '#f8fafc',
                 borderRadius: '16px',
                 display: 'flex',
                 flexDirection: 'column',
-                border: isOver ? '2px dashed #7c3aed' : '1px solid #e2e8f0',
-                boxShadow: isOver ? '0 8px 24px rgba(124, 58, 237, 0.08)' : 'var(--shadow-sm)',
+                border: isOver ? '2px dashed #2563eb' : '1px solid #e2e8f0',
+                boxShadow: isOver ? '0 8px 24px rgba(37, 99, 235, 0.08)' : 'var(--shadow-sm)',
                 overflow: 'hidden',
                 transition: 'background 0.2s ease, border-color 0.2s ease'
               }}
@@ -423,8 +446,8 @@ const Pipeline = () => {
               <div style={{ padding: '14px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: `4px solid ${stage.color || '#cbd5e1'}`, background: '#ffffff', borderBottom: '1px solid #e2e8f0' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <h2 style={{ fontWeight: '800', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.04em', color: isOver ? '#7c3aed' : '#0f172a', margin: 0 }}>{stage.name}</h2>
-                    <span style={{ fontSize: '11px', background: '#f5f3ff', color: '#6d28d9', padding: '1px 6px', borderRadius: '8px', fontWeight: '700' }}>
+                    <h2 style={{ fontWeight: '800', fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.04em', color: isOver ? '#2563eb' : '#0f172a', margin: 0 }}>{stage.name}</h2>
+                    <span style={{ fontSize: '11px', background: '#eff6ff', color: '#1d4ed8', padding: '1px 6px', borderRadius: '8px', fontWeight: '700' }}>
                       {stageLeads.length}
                     </span>
                   </div>
@@ -472,7 +495,7 @@ const Pipeline = () => {
                       <Link to={`/leads/${lead.id}`} style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', marginBottom: '8px' }}>
                           <span style={{ fontWeight: '700', fontSize: '14.5px', color: '#0f172a', overflowWrap: 'anywhere', minWidth: 0 }}>{lead.name}</span>
-                          <span style={{ fontSize: '13.5px', fontWeight: '800', color: '#6d28d9', flexShrink: 0 }}>₹{(parseFloat(lead.deal_value) || 0).toLocaleString('en-IN')}</span>
+                          <span style={{ fontSize: '13.5px', fontWeight: '800', color: '#1d4ed8', flexShrink: 0 }}>₹{(parseFloat(lead.deal_value) || 0).toLocaleString('en-IN')}</span>
                         </div>
                         {lead.company && (
                           <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '500', marginBottom: '10px', overflowWrap: 'anywhere' }}>
@@ -485,7 +508,7 @@ const Pipeline = () => {
                             width: '24px',
                             height: '24px',
                             borderRadius: '50%',
-                            background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)',
+                            background: 'linear-gradient(135deg, var(--blue-600) 0%, var(--green-700) 100%)',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -510,9 +533,15 @@ const Pipeline = () => {
                             disabled={movingLeadId === lead.id}
                             onChange={(e) => moveLead(lead.id, e.target.value)}
                           >
-                            {stages.map(s => (
-                              <option key={s.id} value={String(s.id)}>{s.name}</option>
-                            ))}
+                            {stages.map(s => {
+                              const isCurrent = String(s.id) === String(lead.stage);
+                              const blocked = !isCurrent && Boolean(moveBlockedReason(lead, s));
+                              return (
+                                <option key={s.id} value={String(s.id)} disabled={blocked}>
+                                  {s.name}{blocked ? ' (not allowed)' : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       )}

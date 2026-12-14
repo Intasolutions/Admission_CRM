@@ -12,6 +12,7 @@ import {
 import api from '../api/client';
 import GoogleSheetsModal from '../components/GoogleSheetsModal';
 import { confirmDialog } from '../components/ui/confirm';
+import { useAuth } from '../context/AuthContext';
 
 const IntegrationCard = ({ icon: Icon, title, description, connected, color, delay, comingSoon, onConnect, onDisconnect, onConfigure, loading }) => (
   <motion.div
@@ -235,6 +236,8 @@ const Integrations = () => {
   const [loading, setLoading] = React.useState(true);
   const [togglingProvider, setTogglingProvider] = React.useState(null);
   const [sheetsModalOpen, setSheetsModalOpen] = React.useState(false);
+  const { can } = useAuth();
+  const canManage = can('settings.integrations');
 
   const fetchIntegrations = async () => {
     try {
@@ -248,8 +251,9 @@ const Integrations = () => {
   };
 
   React.useEffect(() => {
+    if (!canManage) { setLoading(false); return; }
     fetchIntegrations();
-  }, []);
+  }, [canManage]);
 
   const handleDisconnect = async (app) => {
     const ok = await confirmDialog({
@@ -273,6 +277,17 @@ const Integrations = () => {
       setTogglingProvider(null);
     }
   };
+
+  if (!canManage) {
+    return (
+      <div className="page-container">
+        <div className="glass-card" role="alert" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <h1 style={{ fontSize: '22px', marginBottom: '8px' }}>No access</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>You don't have permission to manage integrations. Ask an administrator if you need it.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-container">

@@ -12,10 +12,18 @@ import LeadModal from '../components/LeadModal';
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
-// Reminders for leads in Lost / Next Intake stages are not actionable
-const filterActiveReminders = (list) => asList(list).filter(r => {
-  const stage = (r.lead_stage_name || '').toLowerCase();
-  return !stage.includes('lost') && !stage.includes('intake');
+// Stage kinds (see RBAC spec §7): open | won | lost | next_intake | domestic
+const CLOSED_KINDS = new Set(['lost', 'next_intake']);
+const EXIT_KINDS = new Set(['lost', 'next_intake', 'domestic']);
+
+// Prefer the lead payload's stage_kind; fall back to the stage's kind by id.
+const leadStageKind = (lead, stageKindById) =>
+  lead?.stage_kind || stageKindById.get(String(lead?.stage)) || 'open';
+
+// Reminders for leads in closed (Lost / Next intake) stages are not actionable
+const filterActiveReminders = (list, leadKindById) => asList(list).filter(r => {
+  const kind = r.lead_stage_kind || leadKindById.get(String(r.lead));
+  return !CLOSED_KINDS.has(kind);
 });
 
 const TREND_TONES = {
@@ -70,7 +78,8 @@ const StatCard = ({ icon: Icon, title, value, trend, trendTone = 'neutral', load
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, can, leadScope } = useAuth();
+  const canSeeAssignee = can('leads.assign') || leadScope === 'all';
   const [leads, setLeads] = useState([]);
   const [stages, setStages] = useState([]);
   const [users, setUsers] = useState([]);
@@ -80,15 +89,18 @@ const Dashboard = () => {
   const [statsLoading, setStatsLoading] = useState(true);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const stageKindById = useMemo(
+    () => new Map(stages.map(s => [String(s.id), s.kind || 'open'])),
+    [stages]
+  );
+
   const leadsNeedAttention = useMemo(() => {
     return leads.filter(l => {
       if (l.is_final) return false;
       if (!l.is_at_risk) return false;
-      const stageObj = stages.find(s => s.id === l.stage);
-      const stageName = (stageObj?.name || l.stage_name || '').toLowerCase();
-      return !['lost', 'intake', 'domestic'].some(s => stageName.includes(s));
+      return !EXIT_KINDS.has(leadStageKind(l, stageKindById));
     });
-  }, [leads, stages]);
+  }, [leads, stageKindById]);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 768);
@@ -117,6 +129,11 @@ const Dashboard = () => {
 
         const [leadsRes, followupsRes, stagesRes, usersRes, pipelineRes, briefingRes] = results;
 
+        const stagesData = stagesRes.status === 'fulfilled' ? asList(stagesRes.value.data) : [];
+        const kindById = new Map(stagesData.map(s => [String(s.id), s.kind || 'open']));
+        const leadsData = leadsRes.status === 'fulfilled' ? asList(leadsRes.value.data) : [];
+        const leadKindById = new Map(leadsData.map(l => [String(l.id), leadStageKind(l, kindById)]));
+
         if (pipelineRes.status === 'fulfilled') setPipelineStats(pipelineRes.value.data);
         if (briefingRes.status === 'fulfilled') {
           setBriefing(briefingRes.value.data);
@@ -125,13 +142,8 @@ const Dashboard = () => {
         }
 
         if (leadsRes.status === 'fulfilled') {
-          const leadsData = asList(leadsRes.value.data);
           const active = leadsData.filter(l => !l.is_final).length;
-          const isWon = (l) => {
-            const name = (l.stage_name || '').toLowerCase();
-            return (name.includes('won') || l.probability === 100) && !name.includes('lost') && !name.includes('intake');
-          };
-          const won = leadsData.filter(isWon).length;
+          const won = leadsData.filter(l => leadKindById.get(String(l.id)) === 'won').length;
           const pipelineValue = leadsData.reduce((sum, l) => sum + parseFloat(l.deal_value || 0), 0);
 
           setLeads(leadsData);
@@ -145,7 +157,7 @@ const Dashboard = () => {
         }
 
         if (followupsRes.status === 'fulfilled') {
-          const activeFollowups = filterActiveReminders(followupsRes.value.data);
+          const activeFollowups = filterActiveReminders(followupsRes.value.data, leadKindById);
           setReminders(activeFollowups);
           setStats(prev => ({
             ...prev,
@@ -154,7 +166,7 @@ const Dashboard = () => {
         }
 
         if (stagesRes.status === 'fulfilled') {
-          setStages([...asList(stagesRes.value.data)].sort((a, b) => a.order - b.order));
+          setStages([...stagesData].sort((a, b) => a.order - b.order));
         }
 
         if (usersRes.status === 'fulfilled') {
@@ -234,7 +246,7 @@ const Dashboard = () => {
     }));
   }, [pipelineStats]);
 
-  const COLORS = ['#7c3aed', '#a78bfa', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
+  const COLORS = ['#2563eb', '#10b981', '#60a5fa', '#34d399', '#1e3a8a', '#f59e0b', '#ef4444'];
 
   const calculateWidth = (val, total) => {
     if (!total || total === 0) return '0%';
@@ -253,7 +265,7 @@ const Dashboard = () => {
             Overview of your sales activities, pipeline value, and conversion performance.
           </p>
         </div>
-        {user?.permissions?.leads?.create && (
+        {can('leads.create') && (
           <button
             type="button"
             className="btn-primary"
@@ -298,12 +310,12 @@ const Dashboard = () => {
               width: '46px',
               height: '46px',
               borderRadius: '12px',
-              background: 'linear-gradient(135deg, #7c3aed 0%, #8b5cf6 100%)',
+              background: 'var(--brand-gradient)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               color: 'white',
-              boxShadow: '0 4px 12px rgba(124, 58, 237, 0.2)',
+              boxShadow: '0 4px 12px rgba(37, 99, 235, 0.2)',
               zIndex: 1,
               flexShrink: 0
             }}>
@@ -388,14 +400,14 @@ const Dashboard = () => {
                   <th style={{ padding: '12px 16px' }}>Lead Name</th>
                   <th style={{ padding: '12px 16px' }}>Current Stage</th>
                   <th style={{ padding: '12px 16px' }}>Contact Information</th>
-                  {(!user || ['admin', 'manager'].includes(user.role)) && <th style={{ padding: '12px 16px' }}>Assigned Rep</th>}
+                  {canSeeAssignee && <th style={{ padding: '12px 16px' }}>Assigned Rep</th>}
                   <th style={{ padding: '12px 16px', textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {leadsNeedAttention.slice(0, 5).map(l => {
                   const stageObj = stages.find(s => s.id === l.stage);
-                  const stageColor = stageObj?.color || '#7c3aed';
+                  const stageColor = stageObj?.color || '#2563eb';
                   return (
                     <tr
                       key={l.id}
@@ -428,7 +440,7 @@ const Dashboard = () => {
                         <div style={{ color: '#334155', fontWeight: '600' }}>{l.phone || 'No phone'}</div>
                         <div style={{ fontSize: '12px', color: 'var(--text-tertiary)', marginTop: '2px' }}>{l.email || 'No email'}</div>
                       </td>
-                      {(!user || ['admin', 'manager'].includes(user.role)) && (
+                      {canSeeAssignee && (
                         <td style={{ padding: '16px', color: 'var(--text-secondary)', fontWeight: '500' }}>
                           {l.assigned_to_name || <span style={{ color: 'var(--text-tertiary)', fontStyle: 'italic' }}>Unassigned</span>}
                         </td>
@@ -479,8 +491,8 @@ const Dashboard = () => {
               <AreaChart data={trendData}>
                 <defs>
                   <linearGradient id="colorLeads" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#7c3aed" stopOpacity={0.0} />
+                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.25} />
+                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
@@ -488,9 +500,9 @@ const Dashboard = () => {
                 <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#64748b' }} />
                 <Tooltip
                   contentStyle={{ borderRadius: '12px', border: '1px solid var(--border-color)', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.06)', padding: '12px', background: '#ffffff' }}
-                  itemStyle={{ fontWeight: 'bold', color: '#7c3aed' }}
+                  itemStyle={{ fontWeight: 'bold', color: '#2563eb' }}
                 />
-                <Area type="monotone" dataKey="leads" stroke="#7c3aed" strokeWidth={3} fillOpacity={1} fill="url(#colorLeads)" />
+                <Area type="monotone" dataKey="leads" stroke="#2563eb" strokeWidth={3} fillOpacity={1} fill="url(#colorLeads)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -576,13 +588,10 @@ const Dashboard = () => {
               <p style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center' }}>No team data found.</p>
             ) : (
               users
-                .filter(u => {
-                  if (user?.role === 'admin' || user?.role === 'manager') return true;
-                  return u.id === user?.id;
-                })
+                .filter(u => leadScope === 'all' || u.id === user?.id)
                 .slice(0, 5).map(u => {
                   const userLeads = leads.filter(l => l.assigned_to === u.id);
-                  const wonLeads = userLeads.filter(l => l.is_final && l.stage_name?.toLowerCase()?.includes('won')).length;
+                  const wonLeads = userLeads.filter(l => leadStageKind(l, stageKindById) === 'won').length;
                   const rate = userLeads.length > 0 ? Math.round((wonLeads / userLeads.length) * 100) : 0;
 
                   return (

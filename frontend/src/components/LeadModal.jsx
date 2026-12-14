@@ -18,6 +18,9 @@ const EMPTY_FORM = {
   custom_data: {}
 };
 
+// Exit stage kinds (spec §7) require a reason. Never inferred from stage names.
+const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
+
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const labelStyle = { display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' };
@@ -51,7 +54,14 @@ const LeadModal = ({
   campaigns: campaignsProp,
   customFields: customFieldsProp,
 }) => {
-  const { user } = useAuth();
+  const { can } = useAuth();
+  const canAssign = can('leads.assign');
+  const canDealValue = can('leads.edit_deal_value');
+  const canChangeCampaign = can('leads.assign');
+  // On edit, the stage can only be changed with leads.change_stage; on create the initial stage is part of leads.create
+  const canPickStage = !editLead || can('leads.change_stage');
+  // Viewer without leads.view_contact: phone / email arrive masked and must never be sent back
+  const contactMasked = Boolean(editLead?.contact_masked);
   const [fetchedStages, setFetchedStages] = useState([]);
   const [fetchedUsers, setFetchedUsers] = useState([]);
   const [fetchedCampaigns, setFetchedCampaigns] = useState([]);
@@ -77,7 +87,7 @@ const LeadModal = ({
     let cancelled = false;
     const jobs = [];
     if (!hasStagesProp) jobs.push(api.get('stages/').then(r => !cancelled && setFetchedStages(asList(r.data))));
-    if (!hasUsersProp) jobs.push(api.get('users/').then(r => !cancelled && setFetchedUsers(asList(r.data))));
+    if (!hasUsersProp && canAssign) jobs.push(api.get('users/').then(r => !cancelled && setFetchedUsers(asList(r.data))));
     if (!hasCampaignsProp) jobs.push(api.get('campaigns/').then(r => !cancelled && setFetchedCampaigns(asList(r.data))));
     if (!hasCustomFieldsProp) jobs.push(api.get('custom-fields/').then(r => !cancelled && setFetchedCustomFields(asList(r.data))));
     Promise.allSettled(jobs).then(results => {
@@ -86,7 +96,7 @@ const LeadModal = ({
       }
     });
     return () => { cancelled = true; };
-  }, [isOpen, hasStagesProp, hasUsersProp, hasCampaignsProp, hasCustomFieldsProp]);
+  }, [isOpen, hasStagesProp, hasUsersProp, hasCampaignsProp, hasCustomFieldsProp, canAssign]);
 
   // (Re)initialise the form each time the dialog opens or a different lead is edited.
   // Keyed on the lead id, not the object, so a parent re-render does not wipe the user's edits.
@@ -127,7 +137,7 @@ const LeadModal = ({
 
   // Debounced duplicate-phone check
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen || contactMasked) return undefined;
     const rawPhone = formData.phone?.trim();
     if (!rawPhone || rawPhone.length < 5) {
       setPhoneDuplicateError(null);
@@ -157,7 +167,7 @@ const LeadModal = ({
     }, 350);
 
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [isOpen, formData.phone, editLeadId]);
+  }, [isOpen, formData.phone, editLeadId, contactMasked]);
 
   const handleClose = () => {
     if (saving) return;
@@ -180,9 +190,16 @@ const LeadModal = ({
         assigned_to: formData.assigned_to === "" ? null : formData.assigned_to,
         campaign: formData.campaign === "" ? null : formData.campaign
       };
+      // Only send what this user may change; never send masked contact values back
+      if (contactMasked) { delete submissionData.phone; delete submissionData.email; }
+      if (!canAssign) delete submissionData.assigned_to;
+      if (!canDealValue) delete submissionData.deal_value;
+      if (!canChangeCampaign) delete submissionData.campaign;
+      if (!canPickStage) delete submissionData.stage;
+      if (!isExitStage) delete submissionData.lost_reason;
 
       if (editLead) {
-        await api.put(`leads/${editLead.id}/`, submissionData);
+        await api.patch(`leads/${editLead.id}/`, submissionData);
         toast.success('Lead updated successfully!');
       } else {
         await api.post('leads/', submissionData);
@@ -198,8 +215,7 @@ const LeadModal = ({
   };
 
   const selectedStage = stages.find(s => String(s.id) === String(formData.stage));
-  const selectedStageName = (selectedStage?.name || '').toLowerCase().replace(/\s+/g, ' ');
-  const isLostStage = selectedStage && (selectedStageName.includes('lost') || selectedStageName.includes('intake') || selectedStageName.includes('domestic'));
+  const isExitStage = Boolean(selectedStage && EXIT_KINDS.includes(selectedStage.kind));
 
   const setField = (key, value) => setFormData(prev => ({ ...prev, [key]: value }));
   const setCustom = (fieldId, value) => setFormData(prev => ({ ...prev, custom_data: { ...prev.custom_data, [fieldId]: value } }));
@@ -249,6 +265,9 @@ const LeadModal = ({
               className="glass-input"
               value={formData.email}
               onChange={e => setField('email', e.target.value)}
+              readOnly={contactMasked}
+              aria-readonly={contactMasked || undefined}
+              title={contactMasked ? 'Contact details are hidden for your role' : undefined}
             />
           </div>
           <div>
@@ -264,6 +283,9 @@ const LeadModal = ({
               className="glass-input"
               value={formData.phone}
               onChange={e => setField('phone', e.target.value)}
+              readOnly={contactMasked}
+              aria-readonly={contactMasked || undefined}
+              title={contactMasked ? 'Contact details are hidden for your role' : undefined}
               placeholder="e.g. 9876543210"
               aria-invalid={phoneDuplicateError ? true : undefined}
               aria-describedby={phoneDuplicateError ? 'lead-phone-error' : undefined}
@@ -276,6 +298,12 @@ const LeadModal = ({
             )}
           </div>
         </div>
+
+        {contactMasked && (
+          <p role="note" style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '-8px 0 16px' }}>
+            Phone and email are hidden for your role and will not be changed.
+          </p>
+        )}
 
         <div style={{ marginBottom: '16px' }}>
           <label htmlFor="lead-course" style={labelStyle}>Course</label>
@@ -304,6 +332,8 @@ const LeadModal = ({
               className="glass-input"
               value={formData.stage}
               onChange={e => setField('stage', e.target.value)}
+              disabled={!canPickStage}
+              title={!canPickStage ? 'You do not have permission to change the stage' : undefined}
             >
               {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
@@ -315,9 +345,14 @@ const LeadModal = ({
               className="glass-input"
               value={formData.assigned_to}
               onChange={e => setField('assigned_to', e.target.value)}
+              disabled={!canAssign}
+              title={!canAssign ? 'You do not have permission to assign leads' : undefined}
             >
               <option value="">-- Unassigned --</option>
               {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+              {!canAssign && editLead?.assigned_to && !users.some(u => String(u.id) === String(editLead.assigned_to)) && (
+                <option value={editLead.assigned_to}>{editLead.assigned_to_name || 'Current owner'}</option>
+              )}
             </select>
           </div>
           <div>
@@ -329,6 +364,8 @@ const LeadModal = ({
               className="glass-input"
               value={formData.deal_value}
               onChange={e => setField('deal_value', e.target.value)}
+              disabled={!canDealValue}
+              title={!canDealValue ? 'You do not have permission to edit the deal value' : undefined}
             />
           </div>
           <div>
@@ -338,8 +375,8 @@ const LeadModal = ({
               className="glass-input"
               value={formData.campaign}
               onChange={e => setField('campaign', e.target.value)}
-              disabled={user?.role !== 'admin'}
-              title={user?.role !== 'admin' ? 'Only administrators can change the campaign' : undefined}
+              disabled={!canChangeCampaign}
+              title={!canChangeCampaign ? 'You do not have permission to change the campaign' : undefined}
             >
               <option value="">-- No Campaign --</option>
               {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -347,7 +384,7 @@ const LeadModal = ({
           </div>
         </div>
 
-        {isLostStage && (
+        {isExitStage && (
           <div style={{ marginBottom: '16px' }}>
             <label htmlFor="lead-lost-reason" style={labelStyle}>Status Reason <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
             <textarea

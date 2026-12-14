@@ -5,8 +5,41 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
 import { confirmDialog } from '../components/ui/confirm';
+import { useAuth } from '../context/AuthContext';
 
-const DEFAULT_STAGE = { name: '', color: '#7c3aed', is_final: false, probability: 50 };
+// Stage types (spec §7). All stage rules come from the type, never from the stage name.
+const STAGE_KINDS = [
+    { value: 'open', label: 'Open', help: 'Normal working stage. Reps move leads through open stages in order.', color: '#475569', bg: '#f1f5f9' },
+    { value: 'won', label: 'Won / Enrolled', help: 'The lead enrolled. Counts as a conversion in reports.', color: '#166534', bg: '#dcfce7' },
+    { value: 'lost', label: 'Lost', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#991b1b', bg: '#fee2e2' },
+    { value: 'next_intake', label: 'Next intake', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#92400e', bg: '#fef3c7' },
+    { value: 'domestic', label: 'Domestic', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Stays visible to everyone who can see the lead.', color: '#1e40af', bg: '#dbeafe' },
+];
+const kindInfo = (kind) => STAGE_KINDS.find(k => k.value === kind) || STAGE_KINDS[0];
+
+const KindBadge = ({ kind }) => {
+    const info = kindInfo(kind);
+    return (
+        <span title={info.help} style={{ fontSize: '11px', color: info.color, background: info.bg, padding: '2px 8px', borderRadius: '10px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
+            {info.label}
+        </span>
+    );
+};
+
+// "Stage type" select with a one-line explanation of the chosen type
+const StageKindField = ({ id, value, onChange }) => (
+    <div>
+        <label htmlFor={id} style={labelStyle}>Stage type</label>
+        <select id={id} className="glass-input" value={value || 'open'} onChange={e => onChange(e.target.value)} aria-describedby={`${id}-help`}>
+            {STAGE_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
+        </select>
+        <p id={`${id}-help`} style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.4 }}>
+            {kindInfo(value).help}
+        </p>
+    </div>
+);
+
+const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open' };
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
@@ -29,6 +62,8 @@ const labelStyle = { display: 'block', fontSize: 'var(--font-xs)', fontWeight: '
 
 const LeadStageSettings = () => {
     const navigate = useNavigate();
+    const { can } = useAuth();
+    const canManageStages = can('settings.stages');
     const [stages, setStages] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -99,7 +134,8 @@ const LeadStageSettings = () => {
             name: stage.name,
             color: stage.color || DEFAULT_STAGE.color,
             is_final: stage.is_final,
-            probability: stage.probability
+            probability: stage.probability,
+            kind: stage.kind || 'open'
         });
     };
 
@@ -138,9 +174,9 @@ const LeadStageSettings = () => {
             <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
                 <div>
                     <h1 style={{ fontSize: isMobile ? 'var(--font-2xl)' : 'var(--font-3xl)', marginBottom: '4px' }}>Pipeline Stages</h1>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Define your admission workflow stages.</p>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Define your admission workflow stages. Each stage's type decides its rules.</p>
                 </div>
-                {!isAdding && (
+                {canManageStages && !isAdding && (
                     <button type="button" className="btn-primary" onClick={() => setIsAdding(true)}>
                         <Plus size={20} aria-hidden="true" /> Add Stage
                     </button>
@@ -148,7 +184,7 @@ const LeadStageSettings = () => {
             </header>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {isAdding && (
+                {canManageStages && isAdding && (
                     <motion.section
                         initial={{ opacity: 0, scale: 0.98 }}
                         animate={{ opacity: 1, scale: 1 }}
@@ -196,6 +232,8 @@ const LeadStageSettings = () => {
                                 </div>
                             </div>
 
+                            <StageKindField id="new-stage-kind" value={newStage.kind} onChange={kind => setNewStage({ ...newStage, kind })} />
+
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--accent-soft)', padding: '12px', borderRadius: '8px' }}>
                                 <input
                                     type="checkbox"
@@ -233,7 +271,7 @@ const LeadStageSettings = () => {
                     <ol style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         {stages.map((stage) => (
                             <li key={stage.id}>
-                                {editingStage === stage.id ? (
+                                {canManageStages && editingStage === stage.id ? (
                                     <motion.section
                                         initial={{ opacity: 0, y: -10 }}
                                         animate={{ opacity: 1, y: 0 }}
@@ -292,6 +330,8 @@ const LeadStageSettings = () => {
                                                 </div>
                                             </div>
 
+                                            <StageKindField id={`edit-kind-${stage.id}`} value={editFormData.kind} onChange={kind => setEditFormData({ ...editFormData, kind })} />
+
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                                 <input
                                                     type="checkbox"
@@ -315,6 +355,7 @@ const LeadStageSettings = () => {
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: '700', fontSize: '16px' }}>{stage.name}</span>
+                                                    <KindBadge kind={stage.kind} />
                                                     {stage.is_final && <span style={{ fontSize: '11px', color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '10px', fontWeight: '800' }}>FINAL</span>}
                                                 </div>
                                                 <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>Order: {stage.order}</div>
@@ -326,6 +367,7 @@ const LeadStageSettings = () => {
                                                 <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--accent-primary)' }}>{stage.probability}%</div>
                                                 <div style={{ fontSize: '11px', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Probability</div>
                                             </div>
+                                            {canManageStages && (
                                             <div style={{ display: 'flex', gap: '8px', marginLeft: '16px' }}>
                                                 <button
                                                     type="button"
@@ -349,6 +391,7 @@ const LeadStageSettings = () => {
                                                     <Trash2 size={18} aria-hidden="true" />
                                                 </button>
                                             </div>
+                                            )}
                                         </div>
                                     </div>
                                 )}

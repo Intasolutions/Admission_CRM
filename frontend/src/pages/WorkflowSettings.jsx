@@ -4,6 +4,7 @@ import api from '../api/client';
 import { toast } from 'react-hot-toast';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
+import { useAuth } from '../context/AuthContext';
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
@@ -29,14 +30,20 @@ const WorkflowSettings = () => {
   const [busyId, setBusyId] = useState(null); // workflow currently being toggled/deleted
 
   const [formData, setFormData] = useState(emptyForm);
+  const { can } = useAuth();
+  const canManage = can('settings.workflows');
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 1024);
     window.addEventListener('resize', handleResize);
-    fetchWorkflows();
-    fetchStages();
+    if (canManage) {
+      fetchWorkflows();
+      fetchStages();
+    } else {
+      setLoading(false);
+    }
     return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  }, [canManage]);
 
   const fetchWorkflows = async () => {
     try {
@@ -267,6 +274,17 @@ const WorkflowSettings = () => {
     </div>
   );
 
+  if (!canManage) {
+    return (
+      <div className="page-container">
+        <div className="glass-card" role="alert" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <h1 style={{ fontSize: '22px', marginBottom: '8px' }}>No access</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>You don't have permission to manage workflows. Ask an administrator if you need it.</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-container">
       <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
@@ -353,7 +371,7 @@ const WorkflowSettings = () => {
             )}
           </div>
 
-          <fieldset style={{ marginBottom: '24px', padding: '16px', background: 'var(--accent-soft)', borderRadius: '12px', border: '1px solid #ddd6fe' }}>
+          <fieldset style={{ marginBottom: '24px', padding: '16px', background: 'var(--accent-soft)', borderRadius: '12px', border: '1px solid #bfdbfe' }}>
             <legend className="sr-only">Automated action</legend>
             <label htmlFor="wf-action" style={{ ...labelStyle, marginBottom: '12px' }}>Automated action</label>
             <select

@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import Papa from 'papaparse';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 const STORAGE_KEYS = ['import_csv_data', 'import_csv_headers', 'import_mapping'];
 const clearImportSession = () => STORAGE_KEYS.forEach(k => sessionStorage.removeItem(k));
@@ -23,6 +24,8 @@ const STEPS = [
 
 const ImportLeads = () => {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const canImport = can('leads.import');
   const [currentStep, setCurrentStep] = useState(0);
   const [file, setFile] = useState(null);
   const [headers, setHeaders] = useState([]);
@@ -63,6 +66,7 @@ const ImportLeads = () => {
   const [selectedCampaign, setSelectedCampaign] = useState('');
 
   useEffect(() => {
+    if (!canImport) return;
     // Fetch custom fields and campaigns
     // Load independently so one failing endpoint does not hide the other
     Promise.allSettled([
@@ -81,7 +85,7 @@ const ImportLeads = () => {
         toast.error('Could not load campaigns.');
       }
     });
-  }, []);
+  }, [canImport]);
 
   const handleFileChange = (e) => {
     const f = e.target.files[0];
@@ -228,6 +232,17 @@ const ImportLeads = () => {
     a.click();
     document.body.removeChild(a);
   };
+
+  if (!canImport) {
+    return (
+      <div className="page-container">
+        <div className="glass-card" role="alert" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <h1 style={{ fontSize: '22px', marginBottom: '8px' }}>No access</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>You don't have permission to import leads. Ask an administrator if you need it.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-container" style={{ maxWidth: '1000px', margin: '0 auto' }}>

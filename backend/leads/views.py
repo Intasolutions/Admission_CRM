@@ -27,11 +27,10 @@ from .models import (
     LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask,
 )
 from .models_integrations import IntegrationSetting
-from .permissions import (
-    get_role, is_admin_or_manager, is_sales_or_agent, is_lst_agent,
-    lead_work_scope_q, can_work_on_lead, stage_name_q, stage_has_word,
-    EXIT_STAGE_WORDS, CLOSED_STAGE_WORDS, MANAGER_ROLES, SALES_ROLES,
-    IsAdminRole, IsAdminOrManager, IsAdminOrReadOnly, LeadAccess, ManagerCanModify,
+from . import rbac
+from .permissions import AUTHENTICATED, AnyOf, HasPerm
+from .rbac import (
+    CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, lead_scope, lead_scope_q,
 )
 from .serializers import (
     LeadSerializer, LeadStageSerializer, ActivitySerializer,
@@ -162,35 +161,45 @@ class LeadPagination(PageNumberPagination):
         return super().get_page_size(request)
 
 
-class LeadViewSet(viewsets.ModelViewSet):
+class RBACViewMixin:
+    """Every CRM endpoint is guarded by HasPerm + a perm_map ({action: requirement})."""
+    permission_classes = [HasPerm]
+    perm_map = {}
+
+
+class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     serializer_class = LeadSerializer
-    permission_classes = [LeadAccess]
     pagination_class = LeadPagination
+    perm_map = {
+        'list': 'leads.view',
+        'retrieve': 'leads.view',
+        'create': 'leads.create',
+        'update': AnyOf('leads.edit', 'leads.change_stage'),
+        'partial_update': AnyOf('leads.edit', 'leads.change_stage'),
+        'destroy': 'leads.delete',
+        'bulk_update': 'leads.bulk_actions',
+        'bulk_delete': 'leads.delete',
+        'marketer_analytics': 'reports.marketing',
+        'check_phone': AnyOf('leads.create', 'leads.edit'),
+        'bulk_import': 'leads.import',
+        'pipeline_stats': AnyOf('dashboard.view', 'pipeline.view', 'reports.view'),
+        'audit_logs': 'leads.view',
+        'export_csv': 'leads.export',
+    }
 
     # ── Querysets ─────────────────────────────────────────────────────────────
     def scoped_queryset(self):
-        """Leads the current user may see, by role. Unknown roles see nothing."""
+        """Leads the current user may see: their role's data scope; Lost / Next-intake /
+        Domestic leads only with leads.view_closed."""
         user = self.request.user
-        role = get_role(user)
-        if role in MANAGER_ROLES:
-            return Lead.objects.all()
-        if role in SALES_ROLES:
-            queryset = Lead.objects.filter(lead_work_scope_q(user))
-            if not is_lst_agent(user):
-                # Hide lost, next intake and domestic leads from regular sales/agent users
-                queryset = queryset.exclude(stage_name_q(EXIT_STAGE_WORDS))
-            return queryset
-        if role == 'marketer':
-            return Lead.objects.filter(
-                Q(age__isnull=False) |
-                (Q(place__isnull=False) & ~Q(place='')) |
-                (Q(qualification__isnull=False) & ~Q(qualification=''))
-            )
-        return Lead.objects.none()
+        queryset = Lead.objects.filter(lead_scope_q(user))
+        if not has_perm(user, 'leads.view_closed'):
+            queryset = queryset.exclude(stage__kind__in=EXIT_KINDS)
+        return queryset
 
     def apply_filters(self, queryset):
         """Plain field filters from the query string (no annotations needed)."""
-        request, user = self.request, self.request.user
+        request = self.request
         params = request.query_params
 
         campaign_id = int_param(request, 'campaign')
@@ -201,9 +210,9 @@ class LeadViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(stage_id=stage_id)
         if params.get('assigned_to') == 'unassigned':
             queryset = queryset.filter(assigned_to__isnull=True)
-        elif is_admin_or_manager(user):
+        else:
             assigned_to_id = int_param(request, 'assigned_to')
-            if assigned_to_id is not None:
+            if assigned_to_id is not None:  # results stay within the user's scope
                 queryset = queryset.filter(assigned_to_id=assigned_to_id)
         created_by_id = int_param(request, 'created_by')
         if created_by_id is not None:
@@ -213,12 +222,11 @@ class LeadViewSet(viewsets.ModelViewSet):
 
         search_query = params.get('search')
         if search_query:
-            queryset = queryset.filter(
-                Q(name__icontains=search_query) |
-                Q(email__icontains=search_query) |
-                Q(company__icontains=search_query) |
-                Q(phone__icontains=search_query)
-            )
+            search_q = Q(name__icontains=search_query) | Q(company__icontains=search_query)
+            # Contact details are only searchable by users who may see them (not masked)
+            if has_perm(request.user, 'leads.view_contact'):
+                search_q |= Q(email__icontains=search_query) | Q(phone__icontains=search_query)
+            queryset = queryset.filter(search_q)
 
         filter_age = params.get('age')
         if filter_age:
@@ -244,16 +252,14 @@ class LeadViewSet(viewsets.ModelViewSet):
         # Lost / Next Intake / Domestic stages). `only_final` kept as an alias.
         archived = params.get('archived') or params.get('only_final')
         if archived == 'true':
-            exit_q = stage_name_q(EXIT_STAGE_WORDS)
-            won_q = (Q(stage__name__icontains='won') | Q(stage__probability=100)) & ~exit_q
-            queryset = queryset.filter(Q(stage__is_final=True) | exit_q).exclude(won_q)
+            queryset = queryset.filter(Q(stage__is_final=True) | Q(stage__kind__in=EXIT_KINDS)).exclude(stage__kind='won')
         return queryset
 
     def get_queryset(self):
         params = self.request.query_params
         queryset = self.apply_filters(self.scoped_queryset())
         queryset = queryset.select_related(
-            'stage', 'campaign', 'assigned_to__profile', 'last_contacted_by', 'created_by',
+            'stage', 'campaign', 'assigned_to__profile__role', 'last_contacted_by', 'created_by',
         ).prefetch_related('custom_values__field', 'call_records__user')
 
         # Follow-up state as correlated EXISTS subqueries: no joins, so no duplicated rows
@@ -272,10 +278,10 @@ class LeadViewSet(viewsets.ModelViewSet):
             is_scheduled=Exists(scheduled_reminders),
             pending_reminder_flag=Exists(any_future_reminder),
         ).annotate(
-            # At risk: no active future reminder, excluding lost and next intake stages
+            # At risk: no active future reminder, excluding Lost / Next-intake leads
             is_at_risk=Case(
                 When(
-                    ~Q(stage__name__icontains='lost') & ~Q(stage__name__icontains='intake') & Q(has_future_reminder=False),
+                    ~Q(stage__kind__in=CLOSED_KINDS) & Q(has_future_reminder=False),
                     then=Value(True)),
                 default=Value(False),
                 output_field=BooleanField(),
@@ -314,8 +320,8 @@ class LeadViewSet(viewsets.ModelViewSet):
     # ── Writes ────────────────────────────────────────────────────────────────
     def perform_create(self, serializer):
         user = self.request.user
-        # If sales/agent creates a lead, force it to be unassigned so it goes to admin
-        if is_sales_or_agent(user):
+        # Without leads.assign a new lead stays unassigned and goes to an admin for assignment
+        if not has_perm(user, 'leads.assign'):
             lead = serializer.save(assigned_to=None, created_by=user)
         else:
             lead = serializer.save(created_by=user)
@@ -327,31 +333,31 @@ class LeadViewSet(viewsets.ModelViewSet):
         old_stage = old_instance.stage
 
         user = self.request.user
-        user_is_admin_or_manager = is_admin_or_manager(user)
+        skip_rules = has_perm(user, 'leads.skip_stage_rules')
+        works_closed = has_perm(user, 'leads.view_closed')
 
-        # Campaign protection - only admins/managers can change campaign
+        # Moving a lead to another campaign changes who works on it, so it needs leads.assign
+        # (managers have it, reps don't) on top of leads.edit.
         if 'campaign' in serializer.validated_data:
             new_campaign = serializer.validated_data.get('campaign')
-            if old_instance.campaign != new_campaign and not user_is_admin_or_manager:
-                raise PermissionDenied("Only Administrators can change the campaign of a lead.")
-
-        # Sequential stage enforcement for sales/agent users
-        user_is_sales_or_agent = is_sales_or_agent(user)
-        user_is_lst_agent = user_is_sales_or_agent and is_lst_agent(user)
+            if old_instance.campaign_id != getattr(new_campaign, 'pk', None) and not (
+                    has_perm(user, 'leads.edit') and has_perm(user, 'leads.assign')):
+                raise PermissionDenied("You do not have permission to change the campaign of a lead.")
 
         new_stage_value = serializer.validated_data.get('stage', old_stage)
         new_stage_obj = new_stage_value if hasattr(new_stage_value, 'id') else old_stage
+        stage_changes = bool(new_stage_obj and old_stage and new_stage_obj != old_stage)
 
-        if old_stage and new_stage_obj and old_stage != new_stage_obj:
-            old_name_lower = old_stage.name.lower()
-            new_name_lower = new_stage_obj.name.lower()
-            # Disallow moving between Lost and Next Intake unless handled by LST agent or admin/manager
-            if ('lost' in old_name_lower or 'intake' in old_name_lower) and 'intake' in new_name_lower and not (user_is_admin_or_manager or user_is_lst_agent):
-                raise ValidationError("Leads in 'Lost' or 'Next Intake' stages cannot be moved to 'Next Intake'.")
+        if 'stage' in serializer.validated_data and new_stage_obj != old_stage and not has_perm(user, 'leads.change_stage'):
+            raise PermissionDenied("You do not have permission to move leads between stages.")
 
-        if user_is_sales_or_agent and not user_is_lst_agent and new_stage_obj and old_stage and new_stage_obj != old_stage:
-            # Special exit stages are always allowed
-            if not stage_has_word(new_stage_obj, EXIT_STAGE_WORDS):
+        if stage_changes and old_stage.kind in CLOSED_KINDS and new_stage_obj.kind == 'next_intake' and not (skip_rules or works_closed):
+            raise ValidationError("Leads in 'Lost' or 'Next Intake' stages cannot be moved to 'Next Intake'.")
+
+        # Sequential order (bypassed by leads.skip_stage_rules and by closed-lead workers)
+        if stage_changes and not (skip_rules or works_closed):
+            # Exit stages (Lost / Next intake / Domestic) are always allowed
+            if new_stage_obj.kind not in EXIT_KINDS:
                 # Only allow moving to the immediate next stage (order + 1)
                 if new_stage_obj.order != old_stage.order + 1:
                     raise ValidationError(
@@ -360,7 +366,7 @@ class LeadViewSet(viewsets.ModelViewSet):
                         f"Next allowed stage is Order {old_stage.order + 1}."
                     )
         # Mandatory call/screenshot upload for every stage change
-        if not user_is_admin_or_manager and new_stage_obj and old_stage and new_stage_obj != old_stage:
+        if stage_changes and not skip_rules:
             if not has_stage_evidence(old_instance):
                 raise ValidationError(
                     f"Mandatory: You must upload a call record or screenshot/document in the current stage '{old_stage.name}' before moving to '{new_stage_obj.name}'."
@@ -372,8 +378,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         new_stage = new_instance.stage
 
         if old_stage != new_stage:
-            # When moving to Lost or Intake, automatically delete all pending reminders for this lead
-            if stage_has_word(new_stage, CLOSED_STAGE_WORDS):
+            # When moving to Lost or Next intake, automatically delete all pending reminders for this lead
+            if new_stage is not None and new_stage.kind in CLOSED_KINDS:
                 Reminder.objects.filter(lead=new_instance, status='pending').delete()
 
             Activity.objects.create(
@@ -394,8 +400,10 @@ class LeadViewSet(viewsets.ModelViewSet):
         payload = {key: request.data[key] for key in ('stage', 'assigned_to', 'lost_reason') if key in request.data}
         if not payload:
             raise ValidationError({'detail': 'Nothing to update: send stage, assigned_to and/or lost_reason.'})
-        if 'assigned_to' in payload and not is_admin_or_manager(request.user):
-            raise PermissionDenied('Only administrators and managers can reassign leads.')
+        if 'assigned_to' in payload and not has_perm(request.user, 'leads.assign'):
+            raise PermissionDenied('You do not have permission to assign leads.')
+        if 'stage' in payload and not has_perm(request.user, 'leads.change_stage'):
+            raise PermissionDenied('You do not have permission to move leads between stages.')
 
         leads = {lead.id: lead for lead in self.scoped_queryset().filter(id__in=ids).select_related('stage', 'campaign', 'assigned_to')}
         updated, errors = 0, []
@@ -416,13 +424,14 @@ class LeadViewSet(viewsets.ModelViewSet):
                 errors.append({'id': lead_id, 'error': error_text(exc.detail)})
         return Response({'updated': updated, 'errors': errors})
 
-    @action(detail=False, methods=['post'], permission_classes=[IsAdminOrManager])
+    @action(detail=False, methods=['post'])
     def bulk_delete(self, request):
         if not isinstance(request.data, dict):
             raise ValidationError({'detail': 'Send a JSON object.'})
         ids = id_list(request.data.get('ids'))
         with transaction.atomic():
-            queryset = Lead.objects.filter(id__in=ids)
+            # Only leads the user can see (their data scope); ids outside it are ignored
+            queryset = Lead.objects.filter(id__in=self.scoped_queryset().filter(id__in=ids).values('id'))
             deleted = queryset.count()
             queryset.delete()
         return Response({'deleted': deleted})
@@ -492,7 +501,7 @@ class LeadViewSet(viewsets.ModelViewSet):
             'lead': {'id': None, 'name': 'a lead you do not have access to', 'assigned_to': None, 'stage': None},
         })
 
-    @action(detail=False, methods=['post'], permission_classes=[IsAdminOrManager])
+    @action(detail=False, methods=['post'])
     def bulk_import(self, request):
         results = {'created': 0, 'updated': 0, 'skipped': 0, 'error_count': 0, 'errors': []}
         leads_data = request.data.get('leads', []) if isinstance(request.data, dict) else None
@@ -671,12 +680,7 @@ class LeadViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def pipeline_stats(self, request):
-        user = request.user
-        if is_admin_or_manager(user):
-            base_leads = Lead.objects.all()
-        else:
-            base_leads = Lead.objects.filter(lead_work_scope_q(user))
-        base_leads = filter_created_between(base_leads, request)
+        base_leads = filter_created_between(Lead.objects.filter(lead_scope_q(request.user)), request)
 
         per_stage = {
             row['stage']: row
@@ -699,9 +703,7 @@ class LeadViewSet(viewsets.ModelViewSet):
 
         sources = list(base_leads.values('lead_source').annotate(count=Count('id'), value=Sum('deal_value')).order_by('lead_source'))
 
-        won_leads = base_leads.filter(
-            Q(stage__name__icontains='won') | Q(stage__probability=100)
-        ).exclude(Q(stage__name__icontains='lost') | Q(stage__name__icontains='intake'))
+        won_leads = base_leads.filter(stage__kind='won')
         total_leads_count = base_leads.count()
         won_count = won_leads.count()
         win_rate = round((won_count / total_leads_count * 100), 1) if total_leads_count > 0 else 0
@@ -720,26 +722,40 @@ class LeadViewSet(viewsets.ModelViewSet):
         logs = lead.audit_logs.select_related('user')
         return Response(LeadAuditLogSerializer(logs, many=True).data)
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAdminOrManager])
+    @action(detail=False, methods=['get'])
     def export_csv(self, request):
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="leads_export.csv"'
         writer = csv.writer(response)
         writer.writerow(['Name', 'Email', 'Phone', 'Company', 'Source', 'Stage', 'Deal Value', 'Created At'])
+        from .serializers import mask_email, mask_phone
+        show_contact = has_perm(request.user, 'leads.view_contact')
         leads = self.apply_filters(self.scoped_queryset()).select_related('stage').order_by('-created_at')
         for lead in leads.iterator(chunk_size=2000):
+            email = lead.email if show_contact else mask_email(lead.email)
+            phone = lead.phone if show_contact else mask_phone(lead.phone)
             writer.writerow([csv_safe(v) for v in (
-                lead.name, lead.email, lead.phone, lead.company, lead.lead_source,
+                lead.name, email, phone, lead.company, lead.lead_source,
                 lead.stage.name if lead.stage else 'N/A', lead.deal_value,
                 timezone.localtime(lead.created_at).strftime('%Y-%m-%d %H:%M:%S'),
             )])
         return response
 
 
-class LeadStageViewSet(viewsets.ModelViewSet):
+SETTINGS_WRITE = ('create', 'update', 'partial_update', 'destroy')
+
+
+def read_open_write(code, read=AUTHENTICATED):
+    perm_map = {'list': read, 'retrieve': read}
+    perm_map.update({action: code for action in SETTINGS_WRITE})
+    return perm_map
+
+
+class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
+    # Everyone reads stages (forms, boards); managing them needs settings.stages
     queryset = LeadStage.objects.all()
     serializer_class = LeadStageSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    perm_map = read_open_write('settings.stages')
 
 
 class LeadChildViewSetMixin:
@@ -747,11 +763,7 @@ class LeadChildViewSetMixin:
     order_field = '-id'
 
     def scoped(self, model):
-        user = self.request.user
-        if is_admin_or_manager(user):
-            queryset = model.objects.all()
-        else:
-            queryset = model.objects.filter(lead_work_scope_q(user, 'lead__'))
+        queryset = model.objects.filter(lead_scope_q(self.request.user, 'lead__'))
         lead_id = int_param(self.request, 'lead')
         if lead_id is not None:
             queryset = queryset.filter(lead_id=lead_id)
@@ -763,9 +775,13 @@ class LeadChildViewSetMixin:
         return super().paginate_queryset(queryset)
 
 
-class ActivityViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
+class ActivityViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSet):
     serializer_class = ActivitySerializer
-    permission_classes = [permissions.IsAuthenticated]
+    perm_map = {
+        'list': 'activities.view', 'retrieve': 'activities.view',
+        'create': 'activities.create', 'update': 'activities.create', 'partial_update': 'activities.create',
+        'destroy': 'activities.delete',
+    }
 
     def get_queryset(self):
         return self.scoped(Activity).select_related('user').order_by('-timestamp')
@@ -789,17 +805,21 @@ class ActivityViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         summarize_lead_activities(activity.lead)
 
 
-class ReminderViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
+class ReminderViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSet):
     serializer_class = ReminderSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    perm_map = {
+        'list': 'reminders.view', 'retrieve': 'reminders.view',
+        'create': 'reminders.manage', 'update': 'reminders.manage', 'partial_update': 'reminders.manage',
+        'destroy': 'reminders.delete',
+    }
 
     def get_queryset(self):
         user = self.request.user
         queryset = self.scoped(Reminder).select_related('lead__stage')
         if self.request.query_params.get('lead') in (None, ''):
-            # Exclude reminders for leads in Lost or Intake stages from general views UNLESS handled by LST agent or admin/manager
-            if not (is_admin_or_manager(user) or is_lst_agent(user)):
-                queryset = queryset.exclude(stage_name_q(CLOSED_STAGE_WORDS, 'lead__'))
+            # Follow-ups of Lost / Next-intake leads only for users who work closed leads
+            if not has_perm(user, 'leads.view_closed'):
+                queryset = queryset.exclude(lead__stage__kind__in=CLOSED_KINDS)
         if self.request.query_params.get('pending_only') == 'true':
             queryset = queryset.exclude(status='completed')
         return queryset.order_by('scheduled_at')
@@ -808,20 +828,19 @@ class ReminderViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         user = self.request.user
         lead = serializer.validated_data.get('lead')
 
-        user_is_admin_or_manager = is_admin_or_manager(user)
-        user_is_lst_agent = is_lst_agent(user)
+        works_closed = has_perm(user, 'leads.view_closed')
+        skip_rules = has_perm(user, 'leads.skip_stage_rules')
 
-        # Block scheduling follow-up / next date for Lost and Next Intake stages EXCEPT for Admin/Manager and LST agent
-        if lead and stage_has_word(lead.stage, CLOSED_STAGE_WORDS):
-            if not (user_is_admin_or_manager or user_is_lst_agent):
-                raise ValidationError("Next date / follow-up cannot be added to leads in Lost or Next Intake stages.")
+        # Follow-ups on Lost / Next-intake leads only for users who work closed leads
+        if lead and lead.stage and lead.stage.kind in CLOSED_KINDS and not works_closed:
+            raise ValidationError("Next date / follow-up cannot be added to leads in Lost or Next Intake stages.")
 
-        if not user_is_admin_or_manager:
-            if not can_work_on_lead(user, lead):
-                raise PermissionDenied("You do not have access to this lead.")
+        if not can_work_on_lead(user, lead):
+            raise PermissionDenied("You do not have access to this lead.")
 
-            # Mandatory check: Must upload doc/call before scheduling any follow-up date (exempt LST agent)
-            if not user_is_lst_agent and not has_stage_evidence(lead):
+        if not (skip_rules or works_closed):
+            # Mandatory check: Must upload doc/call before scheduling any follow-up date
+            if not has_stage_evidence(lead):
                 raise ValidationError(
                     f"Mandatory: You must upload a call record or screenshot/document for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before scheduling a follow-up date."
                 )
@@ -832,19 +851,18 @@ class ReminderViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         user = self.request.user
         lead = serializer.instance.lead  # `lead` is read-only on update
 
-        user_is_admin_or_manager = is_admin_or_manager(user)
-        user_is_lst_agent = is_lst_agent(user)
+        works_closed = has_perm(user, 'leads.view_closed')
+        skip_rules = has_perm(user, 'leads.skip_stage_rules')
 
-        if lead and stage_has_word(lead.stage, CLOSED_STAGE_WORDS):
-            if not (user_is_admin_or_manager or user_is_lst_agent):
-                raise ValidationError("Next date / follow-up cannot be scheduled or modified for leads in Lost or Next Intake stages.")
+        if lead and lead.stage and lead.stage.kind in CLOSED_KINDS and not works_closed:
+            raise ValidationError("Next date / follow-up cannot be scheduled or modified for leads in Lost or Next Intake stages.")
 
-        # Disallow setting status to 'completed' directly
+        # Completing a follow-up directly is part of the stage rules
         new_status = serializer.validated_data.get('status')
-        if new_status == 'completed' and not user_is_admin_or_manager:
+        if new_status == 'completed' and not skip_rules:
             raise ValidationError("Marking tasks as completed directly is disabled. Leads are progressed by uploading records and advancing stages.")
 
-        if not user_is_admin_or_manager and not user_is_lst_agent and not has_stage_evidence(lead):
+        if not skip_rules and not works_closed and not has_stage_evidence(lead):
             raise ValidationError(
                 f"Mandatory: You must upload a call record or screenshot/document for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before modifying a follow-up date."
             )
@@ -852,44 +870,157 @@ class ReminderViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         serializer.save()
 
 
-class UserViewSet(viewsets.ModelViewSet):
-    # Everyone can list users (assignee pickers, leaderboards); only admins can change them.
-    # Non-managers do not receive other users' e-mail or permission settings (see UserSerializer).
-    queryset = User.objects.select_related('profile').order_by('id')
+class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
+    """Everyone signed in can list users (assignee pickers, leaderboards) but only sees e-mail,
+    overrides and effective permissions with users.view (or for themself). Writing role /
+    role_id / permission_overrides needs roles.manage; other fields need users.create / users.edit."""
+    queryset = User.objects.select_related('profile__role').order_by('id')
     serializer_class = UserSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    # The basic list (assignee pickers, campaign members, leaderboards)
+    LIST_USERS = AnyOf('users.view', 'leads.assign', 'tasks.assign_others', 'tasks.view_all',
+                       'campaigns.create', 'campaigns.edit', 'reports.view')
+    perm_map = {
+        'list': LIST_USERS, 'retrieve': AUTHENTICATED, 'me': AUTHENTICATED,
+        'create': 'users.create',
+        'update': AnyOf('users.edit', 'roles.manage'), 'partial_update': AnyOf('users.edit', 'roles.manage'),
+        'destroy': 'users.delete',
+        'effective_permissions': AUTHENTICATED,  # self or users.view, checked below
+    }
+    ROLE_FIELDS = ('_role', 'permission_overrides')
 
-    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def retrieve(self, request, *args, **kwargs):
+        target = self.get_object()
+        if target != request.user and not self.LIST_USERS.check(request.user):
+            raise PermissionDenied('You do not have permission to view other users.')
+        return Response(self.get_serializer(target).data)
+
+    @action(detail=False, methods=['get'])
     def me(self, request):
-        return Response(self.get_serializer(request.user).data)
+        data = self.get_serializer(request.user).data
+        data['permissions'] = rbac.effective_permissions(request.user)
+        return Response(data)
+
+    @action(detail=True, methods=['get'])
+    def effective_permissions(self, request, pk=None):
+        target = self.get_object()
+        if target != request.user and not has_perm(request.user, 'users.view'):
+            raise PermissionDenied('You do not have permission to view this.')
+        breakdown = rbac.resolve(target, include_inactive=True)
+        role = breakdown['role']
+        return Response({
+            'role': {'id': role.id, 'key': role.key, 'name': role.name} if role else None,
+            'lead_scope': breakdown['lead_scope'],
+            'permissions': breakdown['permissions'],
+            'from_role': breakdown['from_role'],
+            'granted': breakdown['granted'],
+            'revoked': breakdown['revoked'],
+        })
+
+    def _require(self, code, message):
+        if not has_perm(self.request.user, code):
+            raise PermissionDenied(message)
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        if any(key in data for key in self.ROLE_FIELDS):
+            self._require('roles.manage', 'You do not have permission to set roles or permission overrides.')
+        if data.get('is_active') is False:
+            self._require('users.edit', 'You do not have permission to deactivate users.')
+        actor = self.request.user
+        with transaction.atomic():
+            user = serializer.save()
+            profile = user.profile
+            if '_role' in data:
+                rbac.log_rbac(actor, 'role_assigned', 'user', user, user.username,
+                              {'fields': {'role': [None, profile.role.key]}})
+            if 'permission_overrides' in data:
+                overrides = profile.permission_overrides
+                rbac.log_rbac(actor, 'overrides_changed', 'user', user, user.username, {
+                    'added': overrides['grant'], 'removed': overrides['revoke'],
+                    'fields': {'grant': [[], overrides['grant']], 'revoke': [[], overrides['revoke']]}})
+
+    def perform_update(self, serializer):
+        actor, target = self.request.user, serializer.instance
+        data = serializer.validated_data
+        profile = target.profile
+        old_role = profile.role
+        old_overrides = {'grant': list((profile.permission_overrides or {}).get('grant') or []),
+                         'revoke': list((profile.permission_overrides or {}).get('revoke') or [])}
+
+        old_effective = rbac.resolve(target, profile=profile, include_inactive=True)['permissions']
+        role_change = '_role' in data and data['_role'].pk != old_role.pk
+        overrides_change = 'permission_overrides' in data and data['permission_overrides'] != old_overrides
+        active_change = 'is_active' in data and data['is_active'] != target.is_active
+        other_change = any(
+            key not in ('_role', 'permission_overrides', 'is_active') and (
+                key == 'password' or getattr(target, key, None) != value)
+            for key, value in data.items())
+
+        if role_change or overrides_change:
+            self._require('roles.manage', 'You do not have permission to change roles or permission overrides.')
+        if active_change or other_change:
+            self._require('users.edit', 'You do not have permission to edit users.')
+        if target == actor and (role_change or overrides_change or active_change):
+            raise ValidationError({'detail': 'You cannot change your own role, permission overrides or active status.'})
+
+        with transaction.atomic():
+            user = serializer.save()
+            if role_change:
+                rbac.log_rbac(actor, 'role_assigned', 'user', user, user.username,
+                              {'fields': {'role': [old_role.key, data['_role'].key]}})
+            if overrides_change:
+                new = data['permission_overrides']
+                new_effective = rbac.resolve(user, include_inactive=True)['permissions']
+                rbac.log_rbac(actor, 'overrides_changed', 'user', user, user.username, {
+                    # added / removed = change in the user's effective permissions
+                    **rbac.diff_codes(old_effective, new_effective),
+                    'fields': {'grant': [old_overrides['grant'], new['grant']],
+                               'revoke': [old_overrides['revoke'], new['revoke']]},
+                })
+            if active_change:
+                rbac.log_rbac(actor, 'user_activated' if user.is_active else 'user_deactivated',
+                              'user', user, user.username, {'fields': {'is_active': [not user.is_active, user.is_active]}})
+            if role_change or overrides_change or active_change:
+                rbac.assert_role_manager_remains()
 
     def perform_destroy(self, instance):
         if instance == self.request.user:
             raise ValidationError("You cannot delete your own account.")
-        super().perform_destroy(instance)
+        with transaction.atomic():
+            super().perform_destroy(instance)
+            rbac.assert_role_manager_remains()
 
 
-class CustomFieldViewSet(viewsets.ModelViewSet):
+class CustomFieldViewSet(RBACViewMixin, viewsets.ModelViewSet):
     queryset = CustomField.objects.all()
     serializer_class = CustomFieldSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    perm_map = read_open_write('settings.custom_fields')
 
 
-class CampaignViewSet(viewsets.ModelViewSet):
+class CampaignViewSet(RBACViewMixin, viewsets.ModelViewSet):
     serializer_class = CampaignSerializer
-    permission_classes = [IsAdminOrReadOnly]
+    # Lead forms and filters list campaigns, so leads.view also allows reading them
+    perm_map = {
+        'list': AnyOf('campaigns.view', 'leads.view'), 'retrieve': AnyOf('campaigns.view', 'leads.view'),
+        'create': 'campaigns.create', 'update': 'campaigns.edit', 'partial_update': 'campaigns.edit',
+        'destroy': 'campaigns.delete',
+    }
 
     def get_queryset(self):
         # Everyone can see campaigns (filters, lead forms); only admins manage them
         return (Campaign.objects.annotate(lead_total=Count('leads'))
-                .prefetch_related('assigned_users__profile').order_by('id'))
+                .prefetch_related('assigned_users__profile__role').order_by('id'))
 
 
-class LeadDocumentViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
-    """Evidence uploads. Reps can add documents to their leads; changing or deleting them is
-    for admins/managers only. Files are downloaded through short-lived signed links."""
+class LeadDocumentViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSet):
+    """Evidence uploads. Changing or deleting them needs documents.delete. Files are
+    downloaded through short-lived signed links (issued only to users who can list them)."""
     serializer_class = LeadDocumentSerializer
-    permission_classes = [permissions.IsAuthenticated, ManagerCanModify]
+    perm_map = {
+        'list': 'documents.view', 'retrieve': 'documents.view',
+        'create': 'documents.upload',
+        'update': 'documents.delete', 'partial_update': 'documents.delete', 'destroy': 'documents.delete',
+    }
 
     def get_queryset(self):
         return self.scoped(LeadDocument).select_related('user').order_by('-uploaded_at')
@@ -922,11 +1053,14 @@ class LeadDocumentViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         return response
 
 
-class IntegrationViewSet(viewsets.ModelViewSet):
-    # Integration config holds secrets (e.g. the Sheets import token): admins only
+ALL_ACTIONS = ('list', 'retrieve', 'create', 'update', 'partial_update', 'destroy')
+
+
+class IntegrationViewSet(RBACViewMixin, viewsets.ModelViewSet):
+    # Integration config holds secrets (e.g. the Sheets import token)
     queryset = IntegrationSetting.objects.all()
     serializer_class = IntegrationSettingSerializer
-    permission_classes = [IsAdminRole]
+    perm_map = {**{a: 'settings.integrations' for a in ALL_ACTIONS}, 'toggle': 'settings.integrations'}
     lookup_field = 'provider'
 
     @action(detail=True, methods=['post'])
@@ -946,15 +1080,15 @@ class IntegrationViewSet(viewsets.ModelViewSet):
         return Response({'status': 'success', 'connected': integration.is_connected})
 
 
-class WorkflowViewSet(viewsets.ModelViewSet):
+class WorkflowViewSet(RBACViewMixin, viewsets.ModelViewSet):
     queryset = Workflow.objects.all()
     serializer_class = WorkflowSerializer
-    permission_classes = [IsAdminRole]
+    perm_map = {a: 'settings.workflows' for a in ALL_ACTIONS}
 
 
-class WorkflowLogViewSet(viewsets.ReadOnlyModelViewSet):
+class WorkflowLogViewSet(RBACViewMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = WorkflowLogSerializer
-    permission_classes = [IsAdminOrManager]
+    perm_map = {'list': 'audit.view', 'retrieve': 'audit.view'}
 
     def get_queryset(self):
         queryset = WorkflowLog.objects.select_related('workflow', 'lead')
@@ -964,14 +1098,18 @@ class WorkflowLogViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset.order_by('-timestamp')
 
 
-class CallRecordViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
+class CallRecordViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSet):
     serializer_class = CallRecordSerializer
-    permission_classes = [permissions.IsAuthenticated, ManagerCanModify]
+    perm_map = {
+        'list': 'calls.view', 'retrieve': 'calls.view', 'create': 'calls.log',
+        'update': 'calls.delete', 'partial_update': 'calls.delete', 'destroy': 'calls.delete',
+    }
 
     def get_queryset(self):
         user = self.request.user
         queryset = self.scoped(CallRecord).select_related('user')
-        if self.request.query_params.get('lead') in (None, '') and not is_admin_or_manager(user):
+        # Outside a lead page, users without the "all leads" scope see only their own calls
+        if self.request.query_params.get('lead') in (None, '') and lead_scope(user) != 'all':
             queryset = queryset.filter(user=user)
         return queryset.order_by('-timestamp')
 
@@ -982,15 +1120,19 @@ class CallRecordViewSet(LeadChildViewSetMixin, viewsets.ModelViewSet):
         serializer.save(user=user)
 
 
-class InternalTaskViewSet(viewsets.ModelViewSet):
+class InternalTaskViewSet(RBACViewMixin, viewsets.ModelViewSet):
     serializer_class = InternalTaskSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    perm_map = {
+        'list': 'tasks.view', 'retrieve': 'tasks.view', 'create': 'tasks.create',
+        'update': 'tasks.edit', 'partial_update': 'tasks.edit', 'destroy': 'tasks.delete',
+        'daily_briefing': 'tasks.view', 'auto_rollover': 'tasks.view',
+    }
 
     def get_queryset(self):
         user = self.request.user
 
-        # Admins and Managers see everything, others only see their assigned tasks
-        if is_admin_or_manager(user):
+        # tasks.view_all: everyone's tasks; otherwise only tasks assigned to the user
+        if has_perm(user, 'tasks.view_all'):
             queryset = InternalTask.objects.all()
         else:
             queryset = InternalTask.objects.filter(assigned_to=user)
@@ -1009,8 +1151,19 @@ class InternalTaskViewSet(viewsets.ModelViewSet):
 
         return queryset.order_by('-due_date')
 
+    def _check_assignee(self, serializer):
+        assignee = serializer.validated_data.get('assigned_to')
+        if assignee is not None and assignee != self.request.user and not has_perm(self.request.user, 'tasks.assign_others'):
+            raise PermissionDenied('You can only assign tasks to yourself.')
+
     def perform_create(self, serializer):
+        self._check_assignee(serializer)
         serializer.save(created_by=self.request.user)
+
+    def perform_update(self, serializer):
+        if 'assigned_to' in serializer.validated_data and serializer.validated_data['assigned_to'] != serializer.instance.assigned_to:
+            self._check_assignee(serializer)
+        serializer.save()
 
     @action(detail=False, methods=['get'])
     def daily_briefing(self, request):
@@ -1065,23 +1218,23 @@ class InternalTaskViewSet(viewsets.ModelViewSet):
         """Rolls unfinished tasks due before today (local time) over to the end of today:
         the user's own tasks, or everyone's for admins/managers."""
         queryset = InternalTask.objects.all()
-        if not is_admin_or_manager(request.user):
+        if not has_perm(request.user, 'tasks.daily_sync'):
             queryset = queryset.filter(assigned_to=request.user)
         count = rollover_tasks(queryset)
         return Response({'status': 'success', 'rolled_over': count})
 
 
-class LeadAuditLogViewSet(LeadChildViewSetMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+class LeadAuditLogViewSet(RBACViewMixin, LeadChildViewSetMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
                           mixins.DestroyModelMixin, viewsets.GenericViewSet):
-    """Audit trail is written by the system only. Admins/managers can read it all, others only
-    for leads they work on; only admins can delete entries."""
+    """Lead audit trail, written by the system only and readable for the leads in the user's
+    scope. Deleting entries is for superusers only (no catalog permission covers it)."""
     serializer_class = LeadAuditLogSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    perm_map = {'list': 'leads.view', 'retrieve': 'leads.view', 'destroy': AUTHENTICATED}
 
-    def get_permissions(self):
-        if self.action == 'destroy':
-            return [IsAdminRole()]
-        return super().get_permissions()
+    def perform_destroy(self, instance):
+        if not self.request.user.is_superuser:
+            raise PermissionDenied('Only superusers can delete audit entries.')
+        instance.delete()
 
     def get_queryset(self):
         return self.scoped(LeadAuditLog).select_related('user')

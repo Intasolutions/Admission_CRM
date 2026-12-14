@@ -7,6 +7,7 @@ from .views import (
     LeadAuditLogViewSet, SheetImportView
 )
 from rest_framework.routers import DefaultRouter
+from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSet
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
@@ -23,10 +24,14 @@ router.register(r'workflow-logs', WorkflowLogViewSet, basename='workflow-log')
 router.register(r'call-records', CallRecordViewSet, basename='call-record')
 router.register(r'internal-tasks', InternalTaskViewSet, basename='internal-task')
 router.register(r'audit-logs', LeadAuditLogViewSet, basename='audit-log')
+router.register(r'roles', RoleViewSet, basename='role')
+router.register(r'rbac/audit', RoleAuditLogViewSet, basename='rbac-audit')
 
 # Explicit paths must come BEFORE the router: otherwise `leads/<pk>/` swallows
 # `leads/sheet_import/` (pk='sheet_import') and the webhook is unreachable.
 urlpatterns = [
     path('leads/sheet_import/', SheetImportView.as_view(), name='sheet-import'),
+    path('rbac/catalog/', CatalogView.as_view(), name='rbac-catalog'),
+    path('rbac/matrix/', MatrixView.as_view(), name='rbac-matrix'),
 ] + router.urls
 

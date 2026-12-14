@@ -39,6 +39,11 @@ const StatusBadge = ({ isAtRisk, lastContacted, isFinal }) => {
 };
 
 
+// Stage kinds (spec §7). Exit kinds require a reason; closed kinds are hidden from users
+// without leads.view_closed. Never infer these from stage names.
+const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
+const CLOSED_KINDS = ['lost', 'next_intake'];
+
 const reportBulkResult = (res, verb) => {
   const updated = res?.data?.updated ?? res?.data?.deleted ?? 0;
   const errors = Array.isArray(res?.data?.errors) ? res.data.errors : [];
@@ -51,10 +56,13 @@ const reportBulkResult = (res, verb) => {
 };
 
 const Leads = () => {
-  const { user } = useAuth();
-  // Mirrors the API: marketers (and other non-sales roles) can only read leads.
-  const canManage = ['admin', 'manager'].includes(user?.role);
-  const canWork = canManage || ['sales', 'agent'].includes(user?.role);
+  const { can, canAny, leadScope } = useAuth();
+  const canBulkStage = can('leads.bulk_actions') && can('leads.change_stage');
+  const canBulkAssign = can('leads.bulk_actions') && can('leads.assign');
+  const canDelete = can('leads.delete');
+  const canSelect = canBulkStage || canBulkAssign || canDelete;
+  // The user list feeds the assignee pickers and the assigned-to / created-by filters
+  const canListUsers = canAny(['leads.assign', 'users.view']);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [leads, setLeads] = useState([]);
@@ -79,11 +87,12 @@ const Leads = () => {
   const [showFilters, setShowFilters] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
   const [isBulkSaving, setIsBulkSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const fetchControllerRef = useRef(null);
 
   // --- Theme Constants ---
   const colors = {
-    primary: '#7c3aed', // Violet
+    primary: '#2563eb', // Brand blue
     atRisk: '#f59e0b',  // Amber
     success: '#10b981', // Emerald
     textMain: '#0f172a',
@@ -113,7 +122,8 @@ const Leads = () => {
         url += `&page=${page}&page_size=${currentSize}`;
       }
 
-      if (user?.role === 'sales' || user?.role === 'agent') {
+      // Users limited to their own / team leads get the follow-up priority ordering
+      if (leadScope === 'own' || leadScope === 'team') {
         url += `&user_priority_view=true`;
       }
 
@@ -187,10 +197,10 @@ const Leads = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Users list is admin-only; re-run when the authenticated role becomes known/changes
+  // Only users who can assign or manage users need the user list
   useEffect(() => {
-    if (user?.role === 'admin') fetchUsers();
-  }, [user?.role, fetchUsers]);
+    if (canListUsers) fetchUsers();
+  }, [canListUsers, fetchUsers]);
 
   // Close row action menus on outside click or Escape
   useEffect(() => {
@@ -299,12 +309,12 @@ const Leads = () => {
     if (!targetStageId) return;
 
     const targetStage = stages.find(s => String(s.id) === String(targetStageId));
-    const targetNameLower = (targetStage?.name || '').toLowerCase();
+    const leadKind = (l) => l.stage_kind ?? stages.find(s => s.id === l.stage)?.kind ?? 'open';
 
-    const isLstAgent = user?.is_lst_agent || user?.role === 'admin' || user?.role === 'manager';
-    // Disallow moving leads in Lost or Next Intake to Next Intake unless LST agent or admin
-    if (!isLstAgent && targetNameLower.includes('intake')) {
-      const invalidLead = leads.find(l => selectedLeads.includes(l.id) && ((l.stage_name || '').toLowerCase().includes('lost') || (l.stage_name || '').toLowerCase().includes('intake')));
+    // Leads in closed stages (Lost / Next intake) cannot be moved to Next intake
+    // unless the user may work closed leads.
+    if (!can('leads.view_closed') && targetStage?.kind === 'next_intake') {
+      const invalidLead = leads.find(l => selectedLeads.includes(l.id) && CLOSED_KINDS.includes(leadKind(l)));
       if (invalidLead) {
         toast.error("Leads in Lost or Next Intake stages cannot be moved to Next Intake.");
         return;
@@ -312,7 +322,7 @@ const Leads = () => {
     }
 
     let lostReason = null;
-    if (targetStage && (targetNameLower.includes('lost') || targetNameLower.includes('intake') || targetNameLower.includes('domestic'))) {
+    if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
       const reason = await promptDialog({
         title: `Move to ${targetStage.name}`,
         message: 'A reason is mandatory for this stage.',
@@ -364,6 +374,27 @@ const Leads = () => {
     }
   };
 
+  // CSV export of the leads the user may see (server applies scope and contact masking)
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const res = await api.get('leads/export_csv/', { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `leads_export_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      toast.error(err?.response?.status === 403 ? 'You do not have permission to export leads.' : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const closeBulkModal = () => {
     if (isBulkSaving) return;
     setIsBulkStageModalOpen(false);
@@ -409,15 +440,17 @@ const Leads = () => {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', minWidth: 0 }}>
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '36px', minHeight: '36px', margin: '-8px 0 -8px -8px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${lead.name || 'lead'}`}
-                  checked={selectedLeads.includes(lead.id)}
-                  onChange={() => toggleSelectOne(lead.id)}
-                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
-                />
-              </label>
+              {canSelect && (
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '36px', minHeight: '36px', margin: '-8px 0 -8px -8px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${lead.name || 'lead'}`}
+                    checked={selectedLeads.includes(lead.id)}
+                    onChange={() => toggleSelectOne(lead.id)}
+                    style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                  />
+                </label>
+              )}
               <Link to={`/leads/${lead.id}`} style={{ fontWeight: '700', color: colors.textMain, overflowWrap: 'anywhere' }}>{lead.name}</Link>
             </div>
             <div style={{ fontWeight: '800', color: colors.primary, fontSize: '12px', flexShrink: 0 }}>{lead.lead_score}%</div>
@@ -439,21 +472,26 @@ const Leads = () => {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '4px' }}>
             <h1 style={{ fontSize: '28px', fontWeight: '800', color: colors.textMain, letterSpacing: '-0.02em' }}>Leads Pipeline</h1>
-            {(user?.role === 'sales' || user?.role === 'agent') && (
-              <span style={{ background: '#f5f3ff', color: '#7c3aed', border: '1px solid #ddd6fe', padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                <Users size={14} /> My Assigned Leads Only
+            {(leadScope === 'own' || leadScope === 'team') && (
+              <span style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Users size={14} aria-hidden="true" /> {leadScope === 'own' ? 'My Leads Only' : 'My & Campaign Leads'}
               </span>
             )}
           </div>
           <p style={{ color: colors.textSub, fontSize: '15px' }}>{pagination.count} active prospects in your funnel</p>
         </div>
         <div style={{ display: 'flex', gap: '12px', width: isMobile ? '100%' : 'auto' }}>
-          {user?.role === 'admin' && !isMobile && (
+          {can('leads.export') && !isMobile && (
+            <button onClick={handleExport} disabled={exporting} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'white' }}>
+              <Download size={18} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export'}
+            </button>
+          )}
+          {can('leads.import') && !isMobile && (
             <button onClick={() => navigate('/leads/import')} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'white' }}>
               <Upload size={18} /> Import
             </button>
           )}
-          {canWork && (
+          {can('leads.create') && (
             <button onClick={() => setIsModalOpen(true)} className="btn-primary" style={{ flex: isMobile ? 1 : 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
               <Plus size={20} /> Create Lead
             </button>
@@ -482,7 +520,7 @@ const Leads = () => {
           </div>
           <button
             className="btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '48px', width: isMobile ? '100%' : 'auto', justifyContent: 'center', borderRadius: '12px', background: (showFilters || dateRange.startDate || dateRange.endDate) ? '#f5f3ff' : 'white', borderColor: (dateRange.startDate || dateRange.endDate) ? '#ddd6fe' : '#e2e8f0', color: (dateRange.startDate || dateRange.endDate) ? '#7c3aed' : colors.textMain }}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '48px', width: isMobile ? '100%' : 'auto', justifyContent: 'center', borderRadius: '12px', background: (showFilters || dateRange.startDate || dateRange.endDate) ? '#eff6ff' : 'white', borderColor: (dateRange.startDate || dateRange.endDate) ? '#bfdbfe' : '#e2e8f0', color: (dateRange.startDate || dateRange.endDate) ? '#2563eb' : colors.textMain }}
             onClick={() => setShowFilters(!showFilters)}
             aria-expanded={showFilters}
           >
@@ -510,7 +548,7 @@ const Leads = () => {
                   </select>
                 </div>
 
-                {user?.role === 'admin' && (
+                {canListUsers && leadScope !== 'own' && (
                   <div style={{ minWidth: '200px', flex: 1 }}>
                     <label style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>ASSIGNED TO</label>
                     <select
@@ -530,7 +568,7 @@ const Leads = () => {
                   </div>
                 )}
 
-                {user?.role === 'admin' && (
+                {canListUsers && leadScope !== 'own' && (
                   <div style={{ minWidth: '200px', flex: 1 }}>
                     <label style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>CREATED BY</label>
                     <select
@@ -586,7 +624,7 @@ const Leads = () => {
                     onChange={e => setDateRange(prev => ({ ...prev, endDate: e.target.value }))}
                   />
                 </div>
-                {user?.role === 'admin' && (
+                {leadScope === 'all' && (
                   <div role="group" aria-label="Follow-up filters" style={{ minWidth: 0, flex: '1 1 100%', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '10px' }}>
                     {[
                       { key: 'at_risk', icon: AlertCircle, on: 'Showing At-Risk Only', off: 'Show Not Contacted', bg: '#fee2e2', border: '#ef4444', text: '#dc2626' },
@@ -608,7 +646,7 @@ const Leads = () => {
                               if (e.target.checked) newParams.set(chip.key, 'true'); else newParams.delete(chip.key);
                               navigate(`/leads?${newParams.toString()}`);
                             }}
-                            onFocus={e => { e.currentTarget.parentElement.style.outline = '2px solid #7c3aed'; e.currentTarget.parentElement.style.outlineOffset = '2px'; }}
+                            onFocus={e => { e.currentTarget.parentElement.style.outline = '2px solid #2563eb'; e.currentTarget.parentElement.style.outlineOffset = '2px'; }}
                             onBlur={e => { e.currentTarget.parentElement.style.outline = 'none'; }}
                             style={visuallyHidden}
                           />
@@ -640,9 +678,11 @@ const Leads = () => {
             <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}>
-                  <th style={{ padding: '16px', width: '40px' }}>
-                    <input type="checkbox" aria-label="Select all leads on this page" checked={selectedLeads.length === leads.length && leads.length > 0} onChange={toggleSelectAll} />
-                  </th>
+                  {canSelect && (
+                    <th style={{ padding: '16px', width: '40px' }}>
+                      <input type="checkbox" aria-label="Select all leads on this page" checked={selectedLeads.length === leads.length && leads.length > 0} onChange={toggleSelectAll} />
+                    </th>
+                  )}
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Lead Details</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Health</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Contact</th>
@@ -674,22 +714,24 @@ const Leads = () => {
                       cursor: 'pointer'
                     }}
                   >
-                    <td style={{ padding: '16px' }}>
-                      <input type="checkbox" aria-label={`Select ${lead.name || 'lead'}`} checked={selectedLeads.includes(lead.id)} onChange={() => toggleSelectOne(lead.id)} />
-                    </td>
+                    {canSelect && (
+                      <td style={{ padding: '16px' }}>
+                        <input type="checkbox" aria-label={`Select ${lead.name || 'lead'}`} checked={selectedLeads.includes(lead.id)} onChange={() => toggleSelectOne(lead.id)} />
+                      </td>
+                    )}
                     <td style={{ padding: '16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                         <div style={{
                           width: '38px', height: '38px', borderRadius: '10px',
-                          background: 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)',
+                          background: 'linear-gradient(135deg, var(--blue-600) 0%, var(--green-700) 100%)',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                           color: 'white', fontWeight: '800', fontSize: '13px',
-                          boxShadow: '0 2px 8px rgba(124, 58, 237, 0.15)'
+                          boxShadow: '0 2px 8px rgba(37, 99, 235, 0.15)'
                         }}>
                           {lead.name?.[0]?.toUpperCase() || 'L'}
                         </div>
                         <div>
-                          <Link to={`/leads/${lead.id}`} style={{ fontWeight: '700', color: '#0f172a', fontSize: '14.5px', textDecoration: 'none' }} onMouseEnter={e => e.currentTarget.style.color = '#7c3aed'} onMouseLeave={e => e.currentTarget.style.color = '#0f172a'}>{lead.name}</Link>
+                          <Link to={`/leads/${lead.id}`} style={{ fontWeight: '700', color: '#0f172a', fontSize: '14.5px', textDecoration: 'none' }} onMouseEnter={e => e.currentTarget.style.color = '#2563eb'} onMouseLeave={e => e.currentTarget.style.color = '#0f172a'}>{lead.name}</Link>
                           <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '500' }}>{lead.company || 'No Course'}</div>
                         </div>
                       </div>
@@ -740,7 +782,7 @@ const Leads = () => {
                           <button role="menuitem" onClick={() => { setActiveDropdown(null); navigate(`/leads/${lead.id}`); }} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <ChevronRight size={14} /> View Details
                           </button>
-                          {canManage && (
+                          {canDelete && (
                             <button role="menuitem" onClick={() => handleDeleteLead(lead)} style={{ width: '100%', textAlign: 'left', padding: '10px', background: 'none', border: 'none', fontSize: '13px', fontWeight: '600', color: '#dc2626', display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <Trash2 size={14} /> Delete
                             </button>
@@ -777,7 +819,7 @@ const Leads = () => {
                   <span style={{
                     fontSize: '12px',
                     color: colors.primary,
-                    background: 'rgba(124, 58, 237, 0.08)',
+                    background: 'rgba(37, 99, 235, 0.08)',
                     padding: '3px 10px',
                     borderRadius: '12px',
                     fontWeight: '700'
@@ -862,7 +904,7 @@ const Leads = () => {
 
       {/* Floating Bulk Action Bar */}
       <AnimatePresence>
-        {selectedLeads.length > 0 && (
+        {canSelect && selectedLeads.length > 0 && (
           <motion.div
             role="region"
             aria-label="Bulk actions"
@@ -877,13 +919,13 @@ const Leads = () => {
           >
             <div style={{ color: 'white', fontWeight: '700', fontSize: '14px', whiteSpace: 'nowrap' }} aria-live="polite">{selectedLeads.length} Selected</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
-              {user?.role === 'admin' && (
+              {canBulkAssign && (
                 <button onClick={() => setIsBulkAssignModalOpen(true)} disabled={isBulkSaving} className="btn-secondary" style={{ minHeight: '40px', fontSize: '13px', background: 'white', padding: '8px 14px' }}>Assign User</button>
               )}
-              {canWork && (
+              {canBulkStage && (
                 <button onClick={() => setIsBulkStageModalOpen(true)} disabled={isBulkSaving} className="btn-secondary" style={{ minHeight: '40px', fontSize: '13px', background: 'white', padding: '8px 14px' }}>Update Stage</button>
               )}
-              {canManage && (
+              {canDelete && (
                 <button onClick={handleBulkDelete} disabled={isBulkSaving} style={{ minHeight: '40px', padding: '8px 14px', fontSize: '13px', fontWeight: '600', background: '#dc2626', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer' }}>Delete</button>
               )}
             </div>
@@ -929,14 +971,11 @@ const Leads = () => {
           onChange={e => isBulkStageModalOpen ? setTargetStageId(e.target.value) : setTargetUserId(e.target.value)}
         >
           <option value="">Choose target...</option>
-          {(isBulkStageModalOpen ? stages : users).map(item => {
-            const isItemLst = item.is_lst_agent;
-            return (
-              <option key={item.id} value={item.id}>
-                {item.name || `${item.username}${isItemLst ? ' ⭐ (Lost Leads Agent)' : ''}`}
-              </option>
-            );
-          })}
+          {(isBulkStageModalOpen ? stages : users).map(item => (
+            <option key={item.id} value={item.id}>
+              {isBulkStageModalOpen ? item.name : `${item.username}${item.role_name ? ` (${item.role_name})` : ''}`}
+            </option>
+          ))}
         </select>
       </Dialog>
     </div>

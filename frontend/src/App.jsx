@@ -1,9 +1,10 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Routes, Route, NavLink, Navigate, Outlet, useLocation, useNavigate, matchPath, Link } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation, useNavigate, matchPath, Link } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import {
-  LayoutDashboard, Users, Settings as SettingsIcon, LogOut, SquareKanban,
-  Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert
+  LayoutDashboard, Users, LogOut, SquareKanban,
+  Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
@@ -27,6 +28,7 @@ const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
+const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
 
 const APP_NAME = 'Admission CRM';
 
@@ -40,7 +42,9 @@ const ROUTE_TITLES = [
   ['/campaigns', 'Campaigns'],
   ['/reports', 'Reports'],
   ['/tasks', 'Team Tasks'],
-  ['/archive', 'Archive & Reports'],
+  ['/archive', 'Lost & Next Intake'],
+  ['/marketing', 'Marketing Analytics'],
+  ['/settings/roles', 'Roles & Permissions'],
   ['/settings/stages', 'Pipeline Stages'],
   ['/settings/users', 'User Management'],
   ['/settings/custom-fields', 'Custom Fields'],
@@ -49,15 +53,6 @@ const ROUTE_TITLES = [
   ['/settings', 'Settings'],
   ['/', 'Dashboard'],
 ];
-
-const ROLE_LABELS = {
-  admin: 'Admin',
-  manager: 'Manager',
-  marketer: 'Marketer',
-  agent: 'Agent',
-  sales: 'Sales Rep',
-  developer: 'Developer',
-};
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
@@ -94,56 +89,147 @@ const AccessDenied = () => (
   <MessagePage icon={ShieldAlert} title="Access denied" message="You do not have permission to view this page." />
 );
 
-// Same checks the sidebar uses to decide which links to show.
-const canViewModule = (user, module) => user?.permissions?.[module]?.view !== false;
+// Permission codes that open the Settings hub (spec §8).
+const SETTINGS_HUB_PERMS = [
+  'settings.stages', 'settings.custom_fields', 'settings.workflows', 'settings.integrations',
+  'users.view', 'roles.view',
+];
 
-const RequireRole = ({ roles }) => {
-  const { user } = useAuth();
-  return roles.includes(user?.role) ? <Outlet /> : <AccessDenied />;
+// Route guard: `perm` must be granted (or any of `anyOf`). Same checks the sidebar uses.
+const RequirePerm = ({ perm, anyOf }) => {
+  const { can, canAny } = useAuth();
+  const allowed = anyOf ? canAny(anyOf) : can(perm);
+  return allowed ? <Outlet /> : <AccessDenied />;
 };
 
-const RequireModule = ({ module }) => {
-  const { user } = useAuth();
-  return canViewModule(user, module) ? <Outlet /> : <AccessDenied />;
+// First page the user may open, in the spec's order: Dashboard → Leads → Tasks.
+const landingPath = (can) => {
+  if (can('dashboard.view')) return '/';
+  if (can('leads.view')) return '/leads';
+  if (can('tasks.view')) return '/tasks';
+  return null;
 };
 
-const SidebarLink = ({ to, icon: Icon, label, end = false }) => {
-  const [isHovered, setIsHovered] = useState(false);
+// Sidebar navigation, grouped by what people do day to day:
+//   daily work first, then the lead workflow, then marketing/analytics, then settings.
+// `perm` is the permission needed to see the item (same check as the route guard).
+// `match` decides when the item is highlighted (defaults to the path and its sub-pages).
+const NAV_GROUPS = [
+  {
+    id: 'home',
+    items: [
+      { to: '/', icon: LayoutDashboard, label: 'Dashboard', perm: 'dashboard.view', match: (p) => p === '/' },
+      { to: '/tasks', icon: ListChecks, label: 'Tasks', perm: 'tasks.view' },
+    ],
+  },
+  {
+    id: 'leads',
+    label: 'Admissions',
+    items: [
+      // Lead detail pages (/leads/123) belong to "All Leads"; the import page has its own item.
+      { to: '/leads', icon: Users, label: 'All Leads', perm: 'leads.view', match: (p) => p === '/leads' || /^\/leads\/\d+/.test(p) },
+      { to: '/pipeline', icon: SquareKanban, label: 'Pipeline', perm: 'pipeline.view' },
+      { to: '/archive', icon: Archive, label: 'Lost & Next Intake', perm: 'reports.lost' },
+      { to: '/leads/import', icon: Upload, label: 'Import Leads', perm: 'leads.import' },
+    ],
+  },
+  {
+    id: 'growth',
+    label: 'Marketing & Reports',
+    items: [
+      { to: '/reports', icon: ChartColumn, label: 'Reports', perm: 'reports.view' },
+      { to: '/campaigns', icon: Megaphone, label: 'Campaigns', perm: 'campaigns.view' },
+      { to: '/marketing', icon: PieChart, label: 'Marketing Analytics', perm: 'reports.marketing' },
+    ],
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    collapsedByDefault: true,
+    items: [
+      { to: '/settings/users', icon: UserCog, label: 'Users', perm: 'users.view' },
+      { to: '/settings/roles', icon: KeyRound, label: 'Roles & Permissions', perm: 'roles.view' },
+      { to: '/settings/stages', icon: Layers, label: 'Pipeline Stages', perm: 'settings.stages' },
+      { to: '/settings/custom-fields', icon: SlidersHorizontal, label: 'Custom Fields', perm: 'settings.custom_fields' },
+      { to: '/settings/workflows', icon: Workflow, label: 'Workflows', perm: 'settings.workflows' },
+      { to: '/settings/integrations', icon: Plug, label: 'Integrations', perm: 'settings.integrations' },
+    ],
+  },
+];
 
+const NAV_COLLAPSE_KEY = 'crm.nav.collapsed';
+
+const isItemActive = (item, pathname) =>
+  item.match ? item.match(pathname) : pathname === item.to || pathname.startsWith(`${item.to}/`);
+
+const readCollapsed = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NAV_COLLAPSE_KEY));
+    if (saved && typeof saved === 'object') return saved;
+  } catch { /* ignore bad storage */ }
+  return Object.fromEntries(NAV_GROUPS.filter((g) => g.collapsedByDefault).map((g) => [g.id, true]));
+};
+
+const SidebarLink = ({ item, active }) => {
+  const Icon = item.icon;
   return (
-    <NavLink
-      to={to}
-      end={end}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      style={({ isActive }) => ({
-        display: 'flex',
-        alignItems: 'center',
-        gap: '10px',
-        padding: '8px 12px',
-        borderRadius: '6px',
-        background: isActive ? '#ffffff' : isHovered ? '#edf2f7' : 'transparent',
-        color: isActive ? '#0f172a' : '#475569',
-        border: isActive ? '1px solid #e2e8f0' : '1px solid transparent',
-        boxShadow: isActive ? '0 1px 2px 0 rgba(15, 23, 42, 0.05)' : 'none',
-        marginBottom: '4px',
-        transition: 'background 0.1s ease',
-        fontWeight: isActive ? '600' : '500',
-        fontSize: '13.5px',
-        textDecoration: 'none',
-      })}
-    >
-      {({ isActive }) => (
-        <>
-          <Icon size={17} color={isActive ? '#0f172a' : '#475569'} aria-hidden="true" />
-          <span style={{ flex: 1 }}>{label}</span>
-        </>
-      )}
-    </NavLink>
+    <Link to={item.to} className={`nav-link${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
+      <Icon size={18} className="nav-link__icon" aria-hidden="true" />
+      <span className="nav-link__label">{item.label}</span>
+    </Link>
   );
 };
 
-const sectionLabelStyle = { fontSize: '11px', fontWeight: '500', color: '#475569', padding: '16px 12px 6px 12px' };
+const SidebarNav = ({ onNavigate }) => {
+  const { can } = useAuth();
+  const { pathname } = useLocation();
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+
+  const toggleGroup = (id) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try { localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify(next)); } catch { /* storage full or blocked */ }
+      return next;
+    });
+  };
+
+  return (
+    <nav aria-label="Primary" style={{ flex: 1, padding: '8px 0' }} onClick={onNavigate}>
+      {NAV_GROUPS.map((group) => {
+        const items = group.items.filter((item) => can(item.perm));
+        if (items.length === 0) return null;
+        const hasActive = items.some((item) => isItemActive(item, pathname));
+        // A group that holds the current page always stays open.
+        const open = !group.label || hasActive || !collapsed[group.id];
+        const listId = `nav-group-${group.id}`;
+        return (
+          <div key={group.id} className="nav-group">
+            {group.label && (
+              <button
+                type="button"
+                className="nav-group__toggle"
+                aria-expanded={open}
+                aria-controls={listId}
+                onClick={(e) => { e.stopPropagation(); if (!hasActive) toggleGroup(group.id); }}
+                title={hasActive ? 'Contains the current page' : undefined}
+              >
+                <span>{group.label}</span>
+                <ChevronDown size={14} className="nav-group__chevron" aria-hidden="true" />
+              </button>
+            )}
+            {open && (
+              <div id={listId}>
+                {items.map((item) => (
+                  <SidebarLink key={item.to} item={item} active={isItemActive(item, pathname)} />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </nav>
+  );
+};
 
 const formatReminderDate = (iso) => {
   const d = new Date(iso);
@@ -297,8 +383,8 @@ const HeaderSearch = () => {
         }}
         onFocus={e => {
           e.currentTarget.style.background = '#ffffff';
-          e.currentTarget.style.borderColor = '#7c3aed';
-          e.currentTarget.style.boxShadow = '0 0 0 3px rgba(124, 58, 237, 0.15)';
+          e.currentTarget.style.borderColor = '#2563eb';
+          e.currentTarget.style.boxShadow = '0 0 0 3px rgba(37, 99, 235, 0.15)';
         }}
         onBlur={e => {
           e.currentTarget.style.background = '#f1f5f9';
@@ -360,7 +446,7 @@ const AppShell = ({ user, logout }) => {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isMobileMenuOpen]);
 
-  const isAdmin = user.role === 'admin';
+  const { can } = useAuth();
 
   return (
     <div className="app-container">
@@ -415,105 +501,36 @@ const AppShell = ({ user, logout }) => {
         aria-label="Main navigation"
         className={`sidebar${isMobileMenuOpen ? ' open mobile-open' : ''}`}
         style={{
-          flex: '0 0 260px',
-          borderRight: '1px solid #e2e8f0',
-          padding: '24px 16px',
+          flex: '0 0 256px',
+          padding: '20px 14px 16px',
           flexDirection: 'column',
-          background: '#f8fafc',
+          background: 'var(--sidebar-bg)',
           overflowY: 'auto'
         }}
       >
-        <div className="mobile-hide" style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '24px', padding: '0 8px' }}>
-          <img src="/img/logo.webp" alt={APP_NAME} width="65" height="56" />
-          <span style={{ fontSize: '9px', fontWeight: '700', color: '#475569', border: '1px solid #e2e8f0', padding: '1px 5px', borderRadius: '4px', textTransform: 'uppercase', display: 'inline-block', background: '#ffffff' }}>Enterprise</span>
+        <div className="sidebar-brand mobile-hide">
+          <img src="/img/logo.webp" alt="" width="48" height="48" className="sidebar-brand__logo" />
+          <div style={{ minWidth: 0 }}>
+            <div className="sidebar-brand__name">{APP_NAME}</div>
+            <div className="sidebar-brand__tag">Enterprise</div>
+          </div>
         </div>
 
-        <nav style={{ flex: 1, padding: '12px 0' }} onClick={closeMenu}>
-          <div style={{ ...sectionLabelStyle, paddingTop: '12px' }}>Workspace</div>
-          <SidebarLink to="/" end icon={LayoutDashboard} label="Dashboard" />
-          {canViewModule(user, 'leads') && <SidebarLink to="/leads" icon={Users} label="Leads" />}
-          {canViewModule(user, 'pipeline') && <SidebarLink to="/pipeline" icon={SquareKanban} label="Pipeline" />}
-          {isAdmin && <SidebarLink to="/campaigns" icon={Megaphone} label="Campaigns" />}
+        <SidebarNav onNavigate={closeMenu} />
 
-          <div style={sectionLabelStyle}>Analytics</div>
-          {canViewModule(user, 'reports') && <SidebarLink to="/reports" icon={ChartColumn} label="Reports" />}
-
-          <div style={sectionLabelStyle}>Operations</div>
-          <SidebarLink to="/tasks" icon={ListChecks} label="Team Tasks" />
-          <SidebarLink to="/archive" icon={Archive} label="Archive & Reports" />
-
-          {isAdmin && (
-            <>
-              <div style={sectionLabelStyle}>Administrative</div>
-              <SidebarLink to="/settings" icon={SettingsIcon} label="Settings" />
-            </>
-          )}
-        </nav>
-
-        <div style={{
-          paddingTop: '16px',
-          borderTop: '1px solid #e2e8f0',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          paddingLeft: '8px',
-          gap: '8px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
-            <div aria-hidden="true" style={{
-              width: '32px',
-              height: '32px',
-              background: '#ffffff',
-              border: '1px solid #cbd5e1',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontWeight: '800',
-              color: '#0f172a',
-              fontSize: '12px',
-              flexShrink: 0
-            }}>
-              {user.username?.[0]?.toUpperCase() || 'U'}
-            </div>
-            <div style={{ minWidth: 0 }}>
-              <p style={{ fontSize: '13px', fontWeight: '700', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: 1.2 }}>{user.username}</p>
-              <p style={{ fontSize: '10px', color: '#475569', textTransform: 'uppercase', fontWeight: '700', letterSpacing: '0.02em', marginTop: '1px' }}>
-                {ROLE_LABELS[user.role] || 'User'}
-              </p>
-            </div>
+        <div className="sidebar-user">
+          <div className="sidebar-user__avatar" aria-hidden="true">
+            {user.username?.[0]?.toUpperCase() || 'U'}
           </div>
-          <button
-            type="button"
-            onClick={logout}
-            aria-label="Log out"
-            title="Log out"
-            style={{
-              width: '30px',
-              height: '30px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#475569',
-              background: '#ffffff',
-              border: '1px solid #e2e8f0',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-              flexShrink: 0
-            }}
-            onMouseEnter={e => {
-              e.currentTarget.style.background = '#fef2f2';
-              e.currentTarget.style.color = '#dc2626';
-              e.currentTarget.style.borderColor = '#fee2e2';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.background = '#ffffff';
-              e.currentTarget.style.color = '#475569';
-              e.currentTarget.style.borderColor = '#e2e8f0';
-            }}
-          >
-            <LogOut size={14} aria-hidden="true" />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <p className="sidebar-user__name">{user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username}</p>
+            <p className="sidebar-user__role">
+              <span aria-hidden="true" style={{ width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0, background: user.role_color || 'var(--sidebar-indicator)' }} />
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.role_name || 'User'}</span>
+            </p>
+          </div>
+          <button type="button" onClick={logout} aria-label="Log out" title="Log out" className="sidebar-logout">
+            <LogOut size={16} aria-hidden="true" />
           </button>
         </div>
       </aside>
@@ -532,13 +549,13 @@ const AppShell = ({ user, logout }) => {
           zIndex: 20
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flex: 1, maxWidth: '320px' }}>
-            <HeaderSearch />
+            {can('leads.view') && <HeaderSearch />}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <span style={{ color: '#475569', fontSize: '13px', fontWeight: '500' }}>{today}</span>
             <div aria-hidden="true" style={{ width: '1px', height: '20px', background: '#e2e8f0' }} />
-            <ReminderBell reminders={reminders} overdueCount={overdueCount} onOpen={refreshReminders} />
+            {can('reminders.view') && <ReminderBell reminders={reminders} overdueCount={overdueCount} onOpen={refreshReminders} />}
           </div>
         </header>
 
@@ -559,9 +576,22 @@ const ProtectedLayout = () => {
   return <AppShell user={user} logout={logout} />;
 };
 
+// Index route: the dashboard when permitted (users who only have marketing analytics get that
+// dashboard), otherwise redirect to the first page the user may open.
 const RootDashboard = () => {
-  const { user } = useAuth();
-  return user?.role === 'marketer' ? <MarketerDashboard /> : <Dashboard />;
+  const { can } = useAuth();
+  if (can('dashboard.view')) {
+    return !can('reports.view') && can('reports.marketing') ? <MarketerDashboard /> : <Dashboard />;
+  }
+  const target = landingPath(can);
+  if (target && target !== '/') return <Navigate to={target} replace />;
+  return (
+    <MessagePage
+      icon={ShieldAlert}
+      title="No pages available"
+      message="Your role does not give you access to any page yet. Ask an administrator to update your permissions."
+    />
+  );
 };
 
 function App() {
@@ -575,28 +605,51 @@ function App() {
         <Route element={<ProtectedLayout />}>
           <Route index element={<RootDashboard />} />
 
-          <Route element={<RequireModule module="leads" />}>
+          <Route element={<RequirePerm perm="leads.view" />}>
             <Route path="leads" element={<Leads />} />
-            <Route path="leads/import" element={<ImportLeads />} />
             <Route path="leads/:id" element={<LeadDetails />} />
           </Route>
-          <Route element={<RequireModule module="pipeline" />}>
+          <Route element={<RequirePerm perm="leads.import" />}>
+            <Route path="leads/import" element={<ImportLeads />} />
+          </Route>
+          <Route element={<RequirePerm perm="pipeline.view" />}>
             <Route path="pipeline" element={<Pipeline />} />
           </Route>
-          <Route element={<RequireModule module="reports" />}>
+          <Route element={<RequirePerm perm="reports.view" />}>
             <Route path="reports" element={<Reports />} />
           </Route>
-
-          <Route path="tasks" element={<InternalTasks />} />
-          <Route path="archive" element={<LostTaskReport />} />
-
-          <Route element={<RequireRole roles={['admin']} />}>
+          <Route element={<RequirePerm perm="reports.marketing" />}>
+            <Route path="marketing" element={<MarketerDashboard />} />
+          </Route>
+          <Route element={<RequirePerm perm="tasks.view" />}>
+            <Route path="tasks" element={<InternalTasks />} />
+          </Route>
+          <Route element={<RequirePerm perm="reports.lost" />}>
+            <Route path="archive" element={<LostTaskReport />} />
+          </Route>
+          <Route element={<RequirePerm perm="campaigns.view" />}>
             <Route path="campaigns" element={<Campaigns />} />
+          </Route>
+
+          <Route element={<RequirePerm anyOf={SETTINGS_HUB_PERMS} />}>
             <Route path="settings" element={<Settings />} />
+          </Route>
+          <Route element={<RequirePerm perm="settings.stages" />}>
             <Route path="settings/stages" element={<LeadStageSettings />} />
+          </Route>
+          <Route element={<RequirePerm perm="users.view" />}>
             <Route path="settings/users" element={<UserManagement />} />
+          </Route>
+          <Route element={<RequirePerm perm="roles.view" />}>
+            <Route path="settings/roles" element={<RolesPermissions />} />
+          </Route>
+          <Route element={<RequirePerm perm="settings.custom_fields" />}>
             <Route path="settings/custom-fields" element={<CustomFieldSettings />} />
+          </Route>
+          <Route element={<RequirePerm perm="settings.workflows" />}>
             <Route path="settings/workflows" element={<WorkflowSettings />} />
+          </Route>
+          <Route element={<RequirePerm perm="settings.integrations" />}>
             <Route path="settings/integrations" element={<Integrations />} />
           </Route>
 

@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Shield, Key, Globe, Info, Save, Loader2, Link } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 // Generic config form for third-party providers. NOTE: the backend does not use any of these
 // providers yet (only Google Sheets, which has its own GoogleSheetsModal), so the Integrations
@@ -11,6 +12,7 @@ import api from '../api/client';
 const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
     const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState({});
+    const { can } = useAuth();
 
     const fields = {
         gmail: [
@@ -74,7 +76,7 @@ const IntegrationModal = ({ isOpen, onClose, provider, onRefresh }) => {
         }
     };
 
-    if (!isOpen || !provider) return null;
+    if (!isOpen || !provider || !can('settings.integrations')) return null;
 
     const currentFields = fields[provider.id] || [];
 

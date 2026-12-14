@@ -10,7 +10,7 @@ import {
 } from 'recharts';
 import api from '../api/client';
 
-const COLORS = ['#7c3aed', '#10b981', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#6366f1'];
+const COLORS = ['#2563eb', '#10b981', '#60a5fa', '#34d399', '#1e3a8a', '#047857', '#f59e0b'];
 
 const MarketerDashboard = () => {
   const navigate = useNavigate();
@@ -70,7 +70,7 @@ const MarketerDashboard = () => {
 
   if (loading && !analytics) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', gap: '12px', fontSize: '18px', color: '#7c3aed' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', gap: '12px', fontSize: '18px', color: '#2563eb' }}>
         <div className="loading-spinner"></div>Loading Marketer Dashboard...
       </div>
     );
@@ -92,7 +92,7 @@ const MarketerDashboard = () => {
           {/* Age Distribution Chart */}
           <div className="glass-card" style={{ padding: '24px', background: 'white', borderRadius: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
             <h3 style={{ fontSize: '16px', fontWeight: '700', marginBottom: '20px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Calendar size={18} color="#7c3aed" /> Age Demographics
+              <Calendar size={18} color="#2563eb" /> Age Demographics
             </h3>
             <div style={{ width: '100%', height: '260px' }}>
               <ResponsiveContainer>
@@ -175,7 +175,7 @@ const MarketerDashboard = () => {
           </div>
           <button
             className="btn-secondary"
-            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '48px', borderRadius: '12px', background: (showFilters || filterAge || filterPlace || filterQualification) ? '#f5f3ff' : 'white', borderColor: (filterAge || filterPlace || filterQualification) ? '#ddd6fe' : '#e2e8f0', color: (filterAge || filterPlace || filterQualification) ? '#7c3aed' : '#0f172a' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px', height: '48px', borderRadius: '12px', background: (showFilters || filterAge || filterPlace || filterQualification) ? '#eff6ff' : 'white', borderColor: (filterAge || filterPlace || filterQualification) ? '#bfdbfe' : '#e2e8f0', color: (filterAge || filterPlace || filterQualification) ? '#2563eb' : '#0f172a' }}
             onClick={() => setShowFilters(!showFilters)}
           >
             <Filter size={18} /> Filters {showFilters && <X size={14} />}

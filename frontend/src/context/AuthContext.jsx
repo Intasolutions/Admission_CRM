@@ -27,7 +27,7 @@ const FullPageLoader = () => (
         height: '32px',
         borderRadius: '50%',
         border: '3px solid #e2e8f0',
-        borderTopColor: '#7c3aed',
+        borderTopColor: '#2563eb',
         animation: 'auth-spin 0.8s linear infinite',
       }}
     />
@@ -97,7 +97,21 @@ export const AuthProvider = ({ children }) => {
     };
   }, [fetchUser]);
 
-  const value = useMemo(() => ({ user, login, logout, loading }), [user, login, logout, loading]);
+  // Effective permission codes come from users/me/ (role permissions + per-user overrides).
+  // Superusers receive every code from the backend, so no special case is needed here.
+  const permissionSet = useMemo(
+    () => new Set(Array.isArray(user?.permissions) ? user.permissions : []),
+    [user]
+  );
+  const can = useCallback((code) => permissionSet.has(code), [permissionSet]);
+  const canAny = useCallback((codes) => codes.some((c) => permissionSet.has(c)), [permissionSet]);
+  const canAll = useCallback((codes) => codes.every((c) => permissionSet.has(c)), [permissionSet]);
+  const leadScope = user?.lead_scope || 'none';
+
+  const value = useMemo(
+    () => ({ user, login, logout, loading, refreshUser: fetchUser, can, canAny, canAll, leadScope }),
+    [user, login, logout, loading, fetchUser, can, canAny, canAll, leadScope]
+  );
 
   return (
     <AuthContext.Provider value={value}>

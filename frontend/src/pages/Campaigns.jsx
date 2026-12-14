@@ -50,7 +50,13 @@ const labelStyle = { display: 'block', marginBottom: '8px', fontSize: '13px', fo
 
 
 const Campaigns = () => {
-  const { user } = useAuth();
+  const { can, canAny } = useAuth();
+  const canCreate = can('campaigns.create');
+  const canEdit = can('campaigns.edit');
+  const canDelete = can('campaigns.delete');
+  // Budget is marketing/financial data: shown to campaign editors and marketing analysts
+  const canSeeBudget = canEdit || can('reports.marketing');
+  const needsUserList = canAny(['campaigns.create', 'campaigns.edit']);
   const navigate = useNavigate();
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
@@ -71,13 +77,16 @@ const Campaigns = () => {
 
   useEffect(() => {
     fetchData();
+    // fetchData reads only needsUserList, which is stable once the session has loaded
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchData = async () => {
     try {
       const [campRes, userRes] = await Promise.all([
         api.get('campaigns/'),
-        api.get('users/')
+        // The member picker is only needed by users who can create/edit campaigns
+        needsUserList ? api.get('users/') : Promise.resolve({ data: [] })
       ]);
       setCampaigns(Array.isArray(campRes.data) ? campRes.data : (campRes.data?.results || []));
       setUsers(Array.isArray(userRes.data) ? userRes.data : (userRes.data?.results || []));
@@ -172,7 +181,7 @@ const Campaigns = () => {
           <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', marginBottom: '8px' }}>Marketing Campaigns</h1>
           <p style={{ color: 'var(--text-secondary)' }}>Organize leads and assign teams to specific outreach initiatives.</p>
         </div>
-        {(user?.role === 'admin' || user?.permissions?.campaigns?.create) && (
+        {canCreate && (
           <button
             className="btn-primary"
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px' }}
@@ -192,8 +201,8 @@ const Campaigns = () => {
         {[
           { label: 'Active Campaigns', value: campaigns.filter(c => c.status === 'active').length, icon: Megaphone, color: '#3b82f6' },
           { label: 'Total Leads Associated', value: campaigns.reduce((acc, c) => acc + (c.lead_count || 0), 0), icon: Target, color: '#047857' },
-          { label: 'Total Budgeted', value: `₹${campaigns.reduce((acc, c) => acc + (parseFloat(c.budget) || 0), 0).toLocaleString('en-IN')}`, icon: DollarSign, color: '#f59e0b' }
-        ].map((stat, i) => (
+          canSeeBudget && { label: 'Total Budgeted', value: `₹${campaigns.reduce((acc, c) => acc + (parseFloat(c.budget) || 0), 0).toLocaleString('en-IN')}`, icon: DollarSign, color: '#f59e0b' }
+        ].filter(Boolean).map((stat, i) => (
           <div key={i} className="glass-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -230,10 +239,10 @@ const Campaigns = () => {
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)', minHeight: '40px' }}>{camp.description || 'No description provided.'}</p>
               </div>
               <div style={{ display: 'flex', gap: '4px', flexShrink: 0, margin: '-10px -10px 0 0' }}>
-                {(user?.role === 'admin' || user?.permissions?.campaigns?.edit) && (
+                {canEdit && (
                   <button onClick={() => handleEdit(camp)} aria-label={`Edit ${camp.name}`} title="Edit campaign" style={{ ...iconButtonStyle, color: 'var(--text-secondary)' }}><Edit2 size={18} /></button>
                 )}
-                {(user?.role === 'admin' || user?.permissions?.campaigns?.delete) && (
+                {canDelete && (
                   <button onClick={() => handleDelete(camp)} aria-label={`Delete ${camp.name}`} title="Delete campaign" style={{ ...iconButtonStyle, color: '#dc2626' }}><Trash2 size={18} /></button>
                 )}
               </div>
@@ -252,7 +261,7 @@ const Campaigns = () => {
                   <span style={{ fontWeight: '700', borderBottom: '1px dashed var(--brand-blue)' }}>{camp.lead_count || 0}</span>
                 </div>
               </button>
-              {user?.role !== 'agent' && (
+              {canSeeBudget && (
                 <div style={{ flex: 1 }}>
                   <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>Budget Alloc.</p>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

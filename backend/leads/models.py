@@ -17,7 +17,16 @@ class LeadStage(models.Model):
     order = models.PositiveIntegerField(default=0)
     is_final = models.BooleanField(default=False)  # Mark as Won/Lost
     probability = models.PositiveIntegerField(default=50) # Probability of closing in this stage (0-100)
-    
+    # What the stage means to the business rules (never inferred from the name)
+    KIND_CHOICES = [
+        ('open', 'Open'),
+        ('won', 'Won / Enrolled'),
+        ('lost', 'Lost'),
+        ('next_intake', 'Next intake'),
+        ('domestic', 'Domestic'),
+    ]
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, default='open')
+
     class Meta:
         ordering = ['order']
 
@@ -195,21 +204,63 @@ class Reminder(models.Model):
         indexes = [models.Index(fields=['status', 'scheduled_at'], name='reminder_status_sched_idx')]
 
 
-class UserProfile(models.Model):
-    ROLE_CHOICES = [
-        ('admin', 'Admin'),
-        ('manager', 'Manager'),
-        ('agent', 'Agent'),
-        ('sales', 'Sales'),
-        ('developer', 'Developer'),
-        ('marketer', 'Marketer'),
+class Role(models.Model):
+    """A bundle of permission codes (see leads/rbac.py) plus a lead data scope."""
+    SCOPE_CHOICES = [
+        ('all', 'All leads'),
+        ('team', 'Team leads'),
+        ('own', 'Own leads'),
+        ('none', 'No leads'),
     ]
+    key = models.SlugField(max_length=64, unique=True)
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True, default='')
+    color = models.CharField(max_length=7, default='#64748b')
+    is_system = models.BooleanField(default=False)  # seeded: cannot be deleted
+    is_locked = models.BooleanField(default=False)  # admin: always everything, cannot be edited
+    lead_scope = models.CharField(max_length=10, choices=SCOPE_CHOICES, default='own')
+    permissions = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_roles')
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return self.name
+
+
+class RoleAuditLog(models.Model):
+    ACTION_CHOICES = [
+        ('role_created', 'Role created'),
+        ('role_updated', 'Role updated'),
+        ('role_deleted', 'Role deleted'),
+        ('role_cloned', 'Role cloned'),
+        ('role_assigned', 'Role assigned'),
+        ('overrides_changed', 'Overrides changed'),
+        ('user_activated', 'User activated'),
+        ('user_deactivated', 'User deactivated'),
+    ]
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='rbac_actions')
+    action = models.CharField(max_length=30, choices=ACTION_CHOICES)
+    target_type = models.CharField(max_length=10, choices=[('role', 'Role'), ('user', 'User')])
+    target_id = models.BigIntegerField(null=True, blank=True)
+    target_label = models.CharField(max_length=255, blank=True, default='')
+    changes = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['target_type', 'target_id'], name='rbac_audit_target_idx')]
+
+
+class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
-    role = models.CharField(max_length=50, choices=ROLE_CHOICES, default='agent')
-    permissions = models.JSONField(default=dict, blank=True)
-    # Lost-leads (LST) agent: may see, follow up and revive Lost / Next Intake leads.
-    is_lst_agent = models.BooleanField(default=False)
-    
+    role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name='profiles')
+    # Per-user exceptions on top of the role: {"grant": [codes], "revoke": [codes]}
+    permission_overrides = models.JSONField(default=dict, blank=True)
+
     def __str__(self):
         return f"{self.user.username}'s Profile"
 

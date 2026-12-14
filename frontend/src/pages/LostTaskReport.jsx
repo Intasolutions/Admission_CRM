@@ -17,9 +17,16 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import { useAuth } from '../context/AuthContext';
+
+// Users who may work closed (Lost / Next intake) leads, based on their effective permissions
+const canWorkClosed = (u) => Array.isArray(u?.effective_permissions) && u.effective_permissions.includes('leads.view_closed');
 
 const LostTaskReport = () => {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  // Bulk re-assignment of closed leads needs bulk actions + assign rights
+  const canBulkAssign = can('leads.bulk_actions') && can('leads.assign');
   const [activeTab, setActiveTab] = useState('leads');
   const [lostLeads, setLostLeads] = useState([]);
   const [completedTasks, setCompletedTasks] = useState([]);
@@ -36,11 +43,12 @@ const LostTaskReport = () => {
       if (activeTab === 'leads') {
         const [leadsRes, usersRes] = await Promise.all([
           api.get('leads/?archived=true&no_pagination=true'),
-          api.get('users/')
+          // The assignee list is only needed (and only allowed) for users who can bulk-assign
+          canBulkAssign ? api.get('users/') : Promise.resolve({ data: [] })
         ]);
         const data = Array.isArray(leadsRes.data) ? leadsRes.data : (leadsRes.data?.results || []);
         setLostLeads(data);
-        setUsers(usersRes.data || []);
+        setUsers(Array.isArray(usersRes.data) ? usersRes.data : (usersRes.data?.results || []));
         const totalValue = data.reduce((sum, l) => sum + parseFloat(l.deal_value || 0), 0);
         setStats(prev => ({ ...prev, lostValue: totalValue }));
       } else {
@@ -111,7 +119,7 @@ const LostTaskReport = () => {
     <div>
       {/* Bulk Action Bar (outside the horizontally scrolling table so it stays visible) */}
       <AnimatePresence>
-        {selectedLeads.length > 0 && (
+        {canBulkAssign && selectedLeads.length > 0 && (
           <motion.div 
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -152,10 +160,10 @@ const LostTaskReport = () => {
               >
                 <option value="">Select Assignee...</option>
                 {users.map(u => {
-                  const isLst = u.is_lst_agent;
+                  const isLst = canWorkClosed(u);
                   return (
                     <option key={u.id} value={u.id}>
-                      {u.username}{isLst ? ' ⭐ (Lost Leads Agent)' : ''}
+                      {u.username}{isLst ? ' ⭐ (works closed leads)' : ''}
                     </option>
                   );
                 })}
@@ -208,15 +216,17 @@ const LostTaskReport = () => {
       <table className="data-table" style={{ minWidth: '880px' }}>
         <thead>
           <tr>
-            <th style={{ width: '40px' }}>
-              <input 
-                type="checkbox"
-                aria-label="Select all archived leads"
-                checked={lostLeads.length > 0 && selectedLeads.length === lostLeads.length}
-                onChange={toggleSelectAll}
-                style={{ cursor: 'pointer' }}
-              />
-            </th>
+            {canBulkAssign && (
+              <th style={{ width: '40px' }}>
+                <input 
+                  type="checkbox"
+                  aria-label="Select all archived leads"
+                  checked={lostLeads.length > 0 && selectedLeads.length === lostLeads.length}
+                  onChange={toggleSelectAll}
+                  style={{ cursor: 'pointer' }}
+                />
+              </th>
+            )}
             <th>Lead Name</th>
             <th>Contact</th>
             <th>Company</th>
@@ -228,20 +238,24 @@ const LostTaskReport = () => {
         </thead>
         <tbody>
           {lostLeads.length === 0 ? (
-            <tr><td colSpan="8" style={{ textAlign: 'center', padding: '40px' }}>No archived leads found.</td></tr>
+            <tr><td colSpan={canBulkAssign ? 8 : 7} style={{ textAlign: 'center', padding: '40px' }}>No archived leads found.</td></tr>
           ) : lostLeads.map(lead => {
             const isSelected = selectedLeads.includes(lead.id);
+            const assignee = users.find(u => u.id === lead.assigned_to);
+            const assigneeWorksClosed = canWorkClosed(assignee);
             return (
               <tr key={lead.id} style={{ background: isSelected ? 'rgba(59, 130, 246, 0.05)' : 'transparent' }}>
-                <td>
-                  <input 
-                    type="checkbox"
-                    aria-label={`Select ${lead.name || 'lead'}`}
-                    checked={isSelected}
-                    onChange={() => toggleSelectOne(lead.id)}
-                    style={{ cursor: 'pointer' }}
-                  />
-                </td>
+                {canBulkAssign && (
+                  <td>
+                    <input 
+                      type="checkbox"
+                      aria-label={`Select ${lead.name || 'lead'}`}
+                      checked={isSelected}
+                      onChange={() => toggleSelectOne(lead.id)}
+                      style={{ cursor: 'pointer' }}
+                    />
+                  </td>
+                )}
                 <td>
                   <button
                     type="button"
@@ -255,23 +269,24 @@ const LostTaskReport = () => {
                   </button>
                 </td>
                 <td style={{ fontSize: '13px' }}>
-                  <div style={{ overflowWrap: 'anywhere' }}>{lead.email}</div>
-                  <div style={{ opacity: 0.7 }}>{lead.phone}</div>
+                  {/* Masked values (contact_masked) are shown as-is; no contact actions here */}
+                  <div style={{ overflowWrap: 'anywhere' }} title={lead.contact_masked ? 'Contact details hidden' : undefined}>{lead.email || '—'}</div>
+                  <div style={{ opacity: 0.7 }}>{lead.phone || '—'}</div>
                 </td>
                 <td>{lead.company || '-'}</td>
                 <td>
                   {lead.assigned_to_name ? (
                     <span style={{ 
                       padding: '3px 8px', 
-                      background: lead.assigned_to_is_lst ? '#eff6ff' : '#f1f5f9',
-                      color: lead.assigned_to_is_lst ? '#1d4ed8' : '#334155',
-                      border: lead.assigned_to_is_lst ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
+                      background: assigneeWorksClosed ? '#eff6ff' : '#f1f5f9',
+                      color: assigneeWorksClosed ? '#1d4ed8' : '#334155',
+                      border: assigneeWorksClosed ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
                       borderRadius: '6px', 
                       fontSize: '11px', 
                       fontWeight: '700' 
                     }}>
                       {lead.assigned_to_name}
-                      {lead.assigned_to_is_lst && ' ⭐'}
+                      {assigneeWorksClosed && ' ⭐'}
                     </span>
                   ) : (
                     <span style={{ fontSize: '11px', color: '#94a3b8', fontStyle: 'italic' }}>Unassigned</span>

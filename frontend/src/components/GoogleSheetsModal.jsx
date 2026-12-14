@@ -7,6 +7,7 @@ import {
   Shield, AlertCircle, CheckCircle2
 } from 'lucide-react';
 import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
 
 // Public URL of the API that Google Apps Script will call. Set VITE_PUBLIC_API_URL
 // (e.g. https://crm.example.com/api/) when the API lives on another host; otherwise it is
@@ -49,6 +50,8 @@ const errorText = (err, fallback) => {
 };
 
 const GoogleSheetsModal = ({ isOpen, onClose, onRefresh }) => {
+  const { can } = useAuth();
+  const canManage = can('settings.integrations');
   const [step, setStep] = React.useState(1); // 1=Setup, 2=Script, 3=Done
   const [token, setToken] = React.useState('');
   const [stages, setStages] = React.useState([]);
@@ -259,7 +262,8 @@ function importNewRowToCRM(e) {
 // 6. Save
 // ──────────────────────────────────────────────────────────────`;
 
-  if (!isOpen) return null;
+  // Configuring the Sheets integration requires settings.integrations
+  if (!isOpen || !canManage) return null;
 
   return (
     <div

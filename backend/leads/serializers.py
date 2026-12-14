@@ -1,3 +1,5 @@
+import re
+
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -8,10 +10,11 @@ from rest_framework import serializers
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue,
     Activity, Reminder, Campaign, LeadDocument, LeadAuditLog,
-    Workflow, WorkflowLog, CallRecord, InternalTask,
+    Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile,
 )
 from .models_integrations import IntegrationSetting
-from .permissions import is_admin_or_manager, is_lst_agent, can_work_on_lead
+from . import rbac
+from .rbac import has_perm, can_work_on_lead, EXIT_KINDS, CLOSED_KINDS
 from .utils_documents import (
     ALLOWED_EXTENSIONS, BLOCKED_CONTENT_TYPES, document_url, extension_of, max_upload_bytes,
 )
@@ -40,31 +43,87 @@ class IntegrationSettingSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
+def profile_of(user):
+    """The user's CRM profile (created with the default role if it is missing)."""
+    try:
+        return user.profile
+    except UserProfile.DoesNotExist:
+        role = Role.objects.filter(key='admin' if user.is_superuser else 'agent').first()
+        profile, _ = UserProfile.objects.get_or_create(user=user, defaults={'role': role})
+        return profile
+
+
 class UserSerializer(serializers.ModelSerializer):
+    """Users. Everyone can read the basic fields (assignee pickers); e-mail, overrides and
+    effective permissions only for the user themself or viewers with users.view. Writing
+    role / role_id / permission_overrides needs roles.manage (checked in the view)."""
     password = serializers.CharField(write_only=True, required=False)
-    role = serializers.CharField(source='profile.role', required=False)
-    permissions = serializers.JSONField(source='profile.permissions', required=False)
-    is_lst_agent = serializers.BooleanField(source='profile.is_lst_agent', required=False)
+    role = serializers.CharField(write_only=True, required=False)
+    role_id = serializers.IntegerField(write_only=True, required=False)
+    permission_overrides = serializers.JSONField(write_only=True, required=False)
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'password', 'role', 'permissions', 'is_lst_agent']
+        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'password', 'is_active',
+                  'role', 'role_id', 'permission_overrides']
 
     def to_representation(self, instance):
-        data = super().to_representation(instance)
-        # A superuser is always an admin, even without a CRM profile
-        if instance.is_superuser:
-            data['role'] = 'admin'
-        if data.get('is_lst_agent') is None:
-            data['is_lst_agent'] = False
-        # Other users' contact details and permission settings are for admins/managers only
         viewer = request_user(self)
-        if viewer is not None and viewer.pk != instance.pk and not is_admin_or_manager(viewer):
-            data.pop('permissions', None)
-            data.pop('email', None)
+        is_self = viewer is not None and viewer.pk == instance.pk and instance.is_active
+        profile = profile_of(instance)
+        if is_self:
+            # The viewer's own data: the same (fresh, per-request) resolution that guards the API
+            breakdown = rbac.breakdown(viewer)
+            role = breakdown['role']
+        else:
+            breakdown = None
+            role = profile.role if profile else None
+        data = {
+            'id': instance.id,
+            'username': instance.username,
+            'first_name': instance.first_name,
+            'last_name': instance.last_name,
+            'is_active': instance.is_active,
+            'role': 'admin' if instance.is_superuser and role is None else (role.key if role else None),
+            'role_id': role.id if role else None,
+            'role_name': role.name if role else None,
+            'role_color': role.color if role else None,
+        }
+        if viewer is None or viewer.pk == instance.pk or has_perm(viewer, 'users.view'):
+            if breakdown is None:
+                breakdown = rbac.resolve(instance, profile=profile, include_inactive=True)
+            overrides = breakdown['profile'].permission_overrides if breakdown.get('profile') else (
+                profile.permission_overrides if profile else {})
+            data.update({
+                'email': instance.email,
+                'is_superuser': instance.is_superuser,
+                'permission_overrides': normalize_stored_overrides(overrides),
+                'effective_permissions': breakdown['permissions'],
+                'lead_scope': breakdown['lead_scope'],
+            })
         return data
 
     def validate(self, attrs):
+        role_key, role_id = attrs.pop('role', None), attrs.pop('role_id', None)
+        if role_key is not None or role_id is not None:
+            role = None
+            if role_id is not None:
+                role = Role.objects.filter(pk=role_id).first()
+                if role is None:
+                    raise serializers.ValidationError({'role_id': 'Unknown role.'})
+            if role_key is not None:
+                by_key = Role.objects.filter(key=role_key).first()
+                if by_key is None:
+                    raise serializers.ValidationError({'role': f"Unknown role '{role_key}'."})
+                if role is not None and role.pk != by_key.pk:
+                    raise serializers.ValidationError({'role': 'role and role_id point to different roles.'})
+                role = by_key
+            attrs['_role'] = role
+        if 'permission_overrides' in attrs:
+            try:
+                attrs['permission_overrides'] = rbac.normalize_overrides(attrs['permission_overrides'])
+            except rbac.UnknownPermission as exc:
+                raise serializers.ValidationError({'permission_overrides': str(exc)})
         password = attrs.get('password')
         if password:
             candidate = self.instance or User(
@@ -76,33 +135,90 @@ class UserSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'password': list(exc.messages)})
         return attrs
 
+    @staticmethod
+    def _apply_profile(user, role, overrides):
+        profile = profile_of(user)
+        if role is not None:
+            profile.role = role
+        if overrides is not None:
+            profile.permission_overrides = overrides
+        profile.save()
+        user.profile = profile
+        rbac.reset_request_cache(user)
+
     def create(self, validated_data):
-        profile_data = validated_data.pop('profile', {})
+        role = validated_data.pop('_role', None)
+        overrides = validated_data.pop('permission_overrides', None)
         password = validated_data.pop('password', None)
         user = super().create(validated_data)
         if password:
             user.set_password(password)
             user.save()
-
-        from .models import UserProfile
-        # A profile already exists (created by the post_save signal); apply the submitted role etc.
-        profile, _ = UserProfile.objects.update_or_create(user=user, defaults=profile_data)
-        user.profile = profile  # refresh the cached profile so the response shows the saved role
+        self._apply_profile(user, role, overrides)
         return user
 
     def update(self, instance, validated_data):
-        profile_data = validated_data.pop('profile', {})
+        role = validated_data.pop('_role', None)
+        overrides = validated_data.pop('permission_overrides', None)
         password = validated_data.pop('password', None)
         user = super().update(instance, validated_data)
-
         if password:
             user.set_password(password)
             user.save()
-
-        from .models import UserProfile
-        profile, _ = UserProfile.objects.update_or_create(user=user, defaults=profile_data)
-        user.profile = profile
+        self._apply_profile(user, role, overrides)
         return user
+
+
+def normalize_stored_overrides(value):
+    value = value if isinstance(value, dict) else {}
+    return {'grant': list(value.get('grant') or []), 'revoke': list(value.get('revoke') or [])}
+
+
+HEX_COLOR = re.compile(r'^#[0-9a-fA-F]{6}$')
+
+
+class RoleSerializer(serializers.ModelSerializer):
+    key = serializers.SlugField(max_length=64, required=False)
+    permissions = serializers.JSONField(required=False)
+    user_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Role
+        fields = ['id', 'key', 'name', 'description', 'color', 'is_system', 'is_locked', 'lead_scope',
+                  'permissions', 'user_count', 'created_at', 'updated_at']
+        read_only_fields = ['is_system', 'is_locked', 'created_at', 'updated_at']
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if isinstance(self.instance, models.Model):
+            fields['key'].read_only = True  # the key never changes after creation
+        return fields
+
+    def get_user_count(self, obj):
+        annotated = getattr(obj, 'user_total', None)
+        return annotated if annotated is not None else obj.profiles.count()
+
+    def validate_permissions(self, value):
+        try:
+            return rbac.with_requirements(rbac.validate_codes(value or []))
+        except rbac.UnknownPermission as exc:
+            raise serializers.ValidationError(str(exc))
+
+    def validate_color(self, value):
+        if not HEX_COLOR.match(value or ''):
+            raise serializers.ValidationError('Use a hex colour like #2563eb.')
+        return value
+
+    def validate_key(self, value):
+        if Role.objects.filter(key=value).exists():
+            raise serializers.ValidationError('A role with this key already exists.')
+        return value
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['permissions'] = list(rbac.ALL_CODES) if instance.is_locked else rbac.sort_codes(
+            c for c in (instance.permissions or []) if c in rbac.REQUIRES)
+        return data
 
 
 class LeadStageSerializer(serializers.ModelSerializer):
@@ -156,11 +272,31 @@ class CallRecordSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
         read_only_fields = ['user']
 
 
+MASK_CHAR = '•'
+
+
+def mask_phone(value):
+    if not value:
+        return value
+    digits = ''.join(ch for ch in str(value) if ch.isdigit())
+    return MASK_CHAR * 6 + digits[-4:]
+
+
+def mask_email(value):
+    if not value or '@' not in str(value):
+        return MASK_CHAR * 3 if value else value
+    local, domain = str(value).split('@', 1)
+    return f"{local[:1]}{MASK_CHAR * 3}@{domain}"
+
+
 class LeadSerializer(serializers.ModelSerializer):
-    # Only admins/managers may set these; for everyone else they are read-only (silently ignored)
-    MANAGER_ONLY_FIELDS = ('assigned_to', 'external_id', 'last_contacted_at', 'last_contacted_by')
+    # Need leads.assign; without it these are read-only (silently ignored)
+    ASSIGN_FIELDS = ('assigned_to', 'external_id', 'last_contacted_at', 'last_contacted_by')
+    # Writable with leads.change_stage even without leads.edit
+    STAGE_FIELDS = ('stage', 'lost_reason')
 
     stage_name = serializers.ReadOnlyField(source='stage.name')
+    stage_kind = serializers.ReadOnlyField(source='stage.kind', default=None)
     campaign_name = serializers.ReadOnlyField(source='campaign.name')
     is_final = serializers.ReadOnlyField(source='stage.is_final')
     assigned_to_name = serializers.ReadOnlyField(source='assigned_to.username')
@@ -182,7 +318,7 @@ class LeadSerializer(serializers.ModelSerializer):
         model = Lead
         fields = [
             'id', 'name', 'email', 'phone', 'company', 'lead_source', 'campaign', 'campaign_name',
-            'assigned_to', 'assigned_to_name', 'assigned_to_is_lst', 'stage', 'stage_name', 'is_final',
+            'assigned_to', 'assigned_to_name', 'assigned_to_is_lst', 'stage', 'stage_name', 'stage_kind', 'is_final',
             'probability', 'lost_reason', 'deal_value', 'forecasted_value', 'lead_score',
             'ai_status_summary', 'last_contacted_at', 'last_contacted_by', 'last_contacted_by_name',
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
@@ -196,13 +332,60 @@ class LeadSerializer(serializers.ModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        if not is_admin_or_manager(request_user(self)):
-            for name in self.MANAGER_ONLY_FIELDS:
+        user = request_user(self)
+        if user is None:
+            return fields  # internal use (e.g. bulk import builds its own context)
+        is_update = isinstance(self.instance, models.Model)
+        if not has_perm(user, 'leads.assign'):
+            for name in self.ASSIGN_FIELDS:
                 fields[name].read_only = True
+        if not has_perm(user, 'leads.edit_deal_value'):
+            fields['deal_value'].read_only = True
+        if is_update:
+            if not has_perm(user, 'leads.edit'):
+                for name, field in fields.items():
+                    if name not in self.STAGE_FIELDS:
+                        field.read_only = True
+            if not has_perm(user, 'leads.change_stage'):
+                fields['stage'].read_only = True
+                if not has_perm(user, 'leads.edit'):
+                    fields['lost_reason'].read_only = True
+            if not has_perm(user, 'leads.view_contact'):
+                # They only ever saw masked values: never write those back
+                fields['phone'].read_only = True
+                fields['email'].read_only = True
         return fields
 
+    def to_internal_value(self, data):
+        # A masked value sent back (e.g. a whole lead object re-submitted) is not a new value
+        if hasattr(data, 'copy'):
+            data = data.copy()
+            for key in ('phone', 'email'):
+                value = data.get(key)
+                if isinstance(value, str) and MASK_CHAR in value:
+                    data.pop(key, None)
+        return super().to_internal_value(data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = request_user(self)
+        masked = viewer is not None and not has_perm(viewer, 'leads.view_contact')
+        if masked:
+            data['phone'] = mask_phone(data.get('phone'))
+            data['email'] = mask_email(data.get('email'))
+        data['contact_masked'] = masked
+        return data
+
     def get_assigned_to_is_lst(self, obj):
-        return is_lst_agent(obj.assigned_to) if obj.assigned_to_id else False
+        """Whether the assignee may work closed leads (leads.view_closed). Cached per response."""
+        if not obj.assigned_to_id:
+            return False
+        cache = self.context.setdefault('_view_closed_cache', {})
+        if obj.assigned_to_id not in cache:
+            assignee = obj.assigned_to
+            profile = getattr(assignee, 'profile', None)  # select_related by the lead list
+            cache[obj.assigned_to_id] = 'leads.view_closed' in rbac.resolve(assignee, profile=profile)['permissions']
+        return cache[obj.assigned_to_id]
 
     def get_has_pending_reminder(self, obj):
         annotated = getattr(obj, 'pending_reminder_flag', None)
@@ -270,7 +453,7 @@ class LeadSerializer(serializers.ModelSerializer):
         if not lost_reason and self.instance:
             lost_reason = data.get('lost_reason', self.instance.lost_reason)
 
-        if stage and ('lost' in stage.name.lower() or 'intake' in stage.name.lower() or 'domestic' in stage.name.lower()):
+        if stage and stage.kind in EXIT_KINDS:
             if not lost_reason or not str(lost_reason).strip():
                 raise serializers.ValidationError({"lost_reason": "A reason must be provided when moving to this stage."})
 
@@ -311,6 +494,7 @@ class ActivitySerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
 class ReminderSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
     lead_name = serializers.ReadOnlyField(source='lead.name')
     lead_stage_name = serializers.ReadOnlyField(source='lead.stage.name')
+    lead_stage_kind = serializers.ReadOnlyField(source='lead.stage.kind', default=None)
 
     class Meta:
         model = Reminder
@@ -321,12 +505,9 @@ class ReminderSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
         lead = data.get('lead')
         if not lead and self.instance:
             lead = self.instance.lead
-        if lead and lead.stage:
-            stage_name = lead.stage.name.lower()
-            if 'lost' in stage_name or 'intake' in stage_name:
-                user = request_user(self)
-                if not (is_lst_agent(user) or is_admin_or_manager(user)):
-                    raise serializers.ValidationError("Next date / follow-up cannot be scheduled for leads in Lost or Next Intake stages.")
+        if lead and lead.stage and lead.stage.kind in CLOSED_KINDS:
+            if not has_perm(request_user(self), 'leads.view_closed'):
+                raise serializers.ValidationError("Next date / follow-up cannot be scheduled for leads in Lost or Next Intake stages.")
         return data
 
 

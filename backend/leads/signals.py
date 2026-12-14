@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
-from .models import Lead, LeadAuditLog, LeadDocument, UserProfile
+from .models import Lead, LeadAuditLog, LeadDocument, Role, UserProfile
 
 
 @receiver(pre_save, sender=Lead)
@@ -52,10 +52,10 @@ def track_lead_changes(sender, instance, **kwargs):
 def ensure_user_profile(sender, instance, created, raw=False, **kwargs):
     """Every user gets a CRM profile; superusers start as admins."""
     if created and not raw:
-        UserProfile.objects.get_or_create(
-            user=instance,
-            defaults={'role': 'admin' if instance.is_superuser else 'agent'}
-        )
+        role = Role.objects.filter(key='admin' if instance.is_superuser else 'agent').first()
+        if role is None:  # roles are seeded by migration 0030; nothing to attach to yet
+            return
+        UserProfile.objects.get_or_create(user=instance, defaults={'role': role})
 
 
 @receiver(post_delete, sender=LeadDocument)

@@ -74,7 +74,13 @@ const avatarStyle = (size) => ({
 });
 
 const InternalTasks = () => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, can } = useAuth();
+  const canViewAll = can('tasks.view_all');
+  const canCreate = can('tasks.create');
+  const canAssignOthers = can('tasks.assign_others');
+  const canEdit = can('tasks.edit');
+  const canDailySync = can('tasks.daily_sync');
+  const currentUserId = currentUser?.id;
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -105,21 +111,29 @@ const InternalTasks = () => {
 
       const response = await api.get(`internal-tasks/?exclude_completed=true&${params.toString()}`);
       const data = Array.isArray(response.data) ? response.data : (response.data.results || []);
-      setTasks(data);
+      // Without tasks.view_all only your own tasks are shown (backend enforces this too)
+      setTasks(canViewAll
+        ? data
+        : data.filter(t => t.assigned_to === currentUserId || t.created_by === currentUserId));
     } catch (error) {
       console.error('Error fetching tasks:', error);
       toast.error(apiErrorMessage(error, 'Failed to load tasks'));
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [filter, canViewAll, currentUserId]);
 
   useEffect(() => {
     fetchTasks();
   }, [fetchTasks]);
 
   // Users do not depend on the task filters; load them once.
+  // The team list is only needed to assign to others or to see everyone's workload.
   useEffect(() => {
+    if (!canAssignOthers && !canViewAll) {
+      setUsers(currentUser ? [currentUser] : []);
+      return;
+    }
     const fetchUsers = async () => {
       try {
         const response = await api.get('users/');
@@ -129,10 +143,11 @@ const InternalTasks = () => {
       }
     };
     fetchUsers();
-  }, []);
+  }, [canAssignOthers, canViewAll, currentUser]);
 
   const openCreate = () => {
-    setNewTask(emptyTask());
+    // Without tasks.assign_others a task can only be assigned to yourself
+    setNewTask(canAssignOthers ? emptyTask() : { ...emptyTask(), assigned_to: currentUserId ?? '' });
     setIsModalOpen(true);
   };
 
@@ -226,11 +241,13 @@ const InternalTasks = () => {
       <ClipboardList size={40} aria-hidden="true" style={{ color: 'var(--text-tertiary)', margin: '0 auto 12px', display: 'block' }} />
       <p style={{ fontWeight: '700', marginBottom: '4px' }}>No open tasks</p>
       <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)', marginBottom: '16px' }}>
-        {(filter.category || filter.priority) ? 'No tasks match the selected filters.' : 'Assign a task to get started.'}
+        {(filter.category || filter.priority) ? 'No tasks match the selected filters.' : (canCreate ? 'Create a task to get started.' : 'Nothing assigned to you right now.')}
       </p>
-      <button type="button" className="btn-primary" onClick={openCreate}>
-        <Plus size={16} aria-hidden="true" /> Assign Task
-      </button>
+      {canCreate && (
+        <button type="button" className="btn-primary" onClick={openCreate}>
+          <Plus size={16} aria-hidden="true" /> {canAssignOthers ? 'Assign Task' : 'New Task'}
+        </button>
+      )}
     </div>
   );
 
@@ -388,18 +405,22 @@ const InternalTasks = () => {
           <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Delegate internal work and track each person's daily workload.</p>
         </div>
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={handleAutoRollover}
-            disabled={rollingOver}
-            className="btn-secondary"
-            style={{ flex: isMobile ? 1 : 'none' }}
-          >
-            <Clock size={18} aria-hidden="true" /> {rollingOver ? 'Syncing…' : 'Daily Sync'}
-          </button>
-          <button type="button" onClick={openCreate} className="btn-primary" style={{ flex: isMobile ? 1 : 'none' }}>
-            <Plus size={18} aria-hidden="true" /> Assign Task
-          </button>
+          {canDailySync && (
+            <button
+              type="button"
+              onClick={handleAutoRollover}
+              disabled={rollingOver}
+              className="btn-secondary"
+              style={{ flex: isMobile ? 1 : 'none' }}
+            >
+              <Clock size={18} aria-hidden="true" /> {rollingOver ? 'Syncing…' : 'Daily Sync'}
+            </button>
+          )}
+          {canCreate && (
+            <button type="button" onClick={openCreate} className="btn-primary" style={{ flex: isMobile ? 1 : 'none' }}>
+              <Plus size={18} aria-hidden="true" /> {canAssignOthers ? 'Assign Task' : 'New Task'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -407,7 +428,7 @@ const InternalTasks = () => {
       {!isMobile && users.length > 0 && (
         <section aria-label="Workload by team member" style={{ display: 'flex', gap: '20px', marginBottom: '32px', overflowX: 'auto', paddingBottom: '16px' }}>
           {users
-            .filter(u => (currentUser?.role === 'admin' || currentUser?.role === 'manager') || u.id === currentUser?.id)
+            .filter(u => canViewAll || u.id === currentUserId)
             .map(u => {
               const userTasks = tasks.filter(t => t.assigned_to === u.id && t.status !== 'completed');
               const overdue = userTasks.filter(t => t.status === 'overdue').length;
@@ -474,10 +495,14 @@ const InternalTasks = () => {
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: '16px' }}>
             <div style={fieldStyle}>
               <label htmlFor="task-assignee" style={fieldLabelStyle}>Assignee</label>
-              <select id="task-assignee" className="glass-input" value={newTask.assigned_to} onChange={e => setNewTask({ ...newTask, assigned_to: e.target.value })} required>
-                <option value="">Select User</option>
-                {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
-              </select>
+              {canAssignOthers ? (
+                <select id="task-assignee" className="glass-input" value={newTask.assigned_to} onChange={e => setNewTask({ ...newTask, assigned_to: e.target.value })} required>
+                  <option value="">Select User</option>
+                  {users.map(u => <option key={u.id} value={u.id}>{u.username}</option>)}
+                </select>
+              ) : (
+                <input id="task-assignee" className="glass-input" value={`${currentUser?.username || 'You'} (you)`} readOnly aria-readonly="true" />
+              )}
             </div>
             <div style={fieldStyle}>
               <label htmlFor="task-due" style={fieldLabelStyle}>Due date</label>
@@ -513,26 +538,39 @@ const InternalTasks = () => {
               <h3 style={{ ...fieldLabelStyle, marginBottom: '6px' }}>Description</h3>
               <p style={{ marginBottom: '24px', color: 'var(--text-secondary)', fontSize: 'var(--font-md)', whiteSpace: 'pre-wrap' }}>{selectedTask.description || 'No description provided'}</p>
 
-              <label htmlFor="task-notes-edit" style={{ ...fieldLabelStyle, display: 'block', marginBottom: '6px' }}>Internal notes</label>
-              <textarea
-                id="task-notes-edit"
-                className="glass-input"
-                value={notesDraft}
-                onChange={e => setNotesDraft(e.target.value)}
-                placeholder="Add progress notes..."
-                style={{ minHeight: '120px', marginBottom: '16px', resize: 'vertical' }}
-              />
-              <button type="button" onClick={handleSaveNotes} disabled={savingNotes} className="btn-primary" style={{ width: '100%' }}>
-                {savingNotes ? 'Saving…' : 'Update Task Notes'}
-              </button>
+              {canEdit ? (
+                <>
+                  <label htmlFor="task-notes-edit" style={{ ...fieldLabelStyle, display: 'block', marginBottom: '6px' }}>Internal notes</label>
+                  <textarea
+                    id="task-notes-edit"
+                    className="glass-input"
+                    value={notesDraft}
+                    onChange={e => setNotesDraft(e.target.value)}
+                    placeholder="Add progress notes..."
+                    style={{ minHeight: '120px', marginBottom: '16px', resize: 'vertical' }}
+                  />
+                  <button type="button" onClick={handleSaveNotes} disabled={savingNotes} className="btn-primary" style={{ width: '100%' }}>
+                    {savingNotes ? 'Saving…' : 'Update Task Notes'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h3 style={{ ...fieldLabelStyle, marginBottom: '6px' }}>Internal notes</h3>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)', whiteSpace: 'pre-wrap' }}>{selectedTask.notes || 'No notes yet'}</p>
+                </>
+              )}
             </div>
             <div style={{ width: isMobile ? '100%' : '250px', flexShrink: 0 }}>
               <div style={{ background: 'var(--bg-primary)', border: '1px solid var(--border-color)', padding: '20px', borderRadius: 'var(--radius-lg)', display: 'flex', flexDirection: 'column', gap: '20px' }}>
                 <div>
                   <label htmlFor="task-status" style={{ ...fieldLabelStyle, display: 'block', marginBottom: '8px' }}>Status</label>
-                  <select id="task-status" className="glass-input" value={selectedTask.status} onChange={e => updateStatus(selectedTask.id, e.target.value)} style={{ fontWeight: '600' }}>
-                    {statuses.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                  </select>
+                  {canEdit ? (
+                    <select id="task-status" className="glass-input" value={selectedTask.status} onChange={e => updateStatus(selectedTask.id, e.target.value)} style={{ fontWeight: '600' }}>
+                      {statuses.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                    </select>
+                  ) : (
+                    <input id="task-status" className="glass-input" readOnly aria-readonly="true" value={(statuses.find(s => s.value === selectedTask.status) || {}).label || selectedTask.status} />
+                  )}
                 </div>
                 <div>
                   <div style={{ ...fieldLabelStyle, marginBottom: '8px' }}>Assignee</div>

@@ -10,10 +10,15 @@ const DUE_WINDOW_MS = 60 * 60 * 1000;
 
 const REMINDERS_ENDPOINT = 'reminders/?pending_only=true&no_pagination=true';
 
-// Reminders on Lost / Next Intake leads never pop up.
-const isActionableReminder = (rem) => {
-  const stageName = (rem.lead_stage_name || '').toLowerCase();
-  return rem.status === 'pending' && !stageName.includes('lost') && !stageName.includes('intake');
+// Stage kinds whose leads are "closed" (spec §7). Reminders on them only pop up for users
+// who may work closed leads (leads.view_closed); the API already hides them from others.
+const CLOSED_KINDS = ['lost', 'next_intake'];
+
+const isActionableReminder = (rem, canViewClosed) => {
+  if (rem.status !== 'pending') return false;
+  // `lead_stage_kind` comes with the reminder payload; when absent the lead is treated as open.
+  const kind = rem.lead_stage_kind;
+  return canViewClosed || !CLOSED_KINDS.includes(kind);
 };
 
 /**
@@ -23,7 +28,9 @@ const isActionableReminder = (rem) => {
  * Changing `refreshKey` forces an immediate re-check (e.g. when the bell opens).
  */
 const NotificationManager = ({ onReminders, refreshKey = 0 }) => {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
+  const canViewReminders = can('reminders.view');
+  const canViewClosed = can('leads.view_closed');
   const navigate = useNavigate();
   const notifiedSet = useRef(new Set());
   const onRemindersRef = useRef(onReminders);
@@ -34,7 +41,10 @@ const NotificationManager = ({ onReminders, refreshKey = 0 }) => {
   }, [onReminders]);
 
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || !canViewReminders) {
+      onRemindersRef.current?.([]);
+      return undefined;
+    }
 
     let cancelled = false;
     let inFlight = false;
@@ -89,7 +99,7 @@ const NotificationManager = ({ onReminders, refreshKey = 0 }) => {
         const res = await api.get(REMINDERS_ENDPOINT);
         if (cancelled) return;
         const all = Array.isArray(res.data) ? res.data : (res.data.results || []);
-        const reminders = all.filter(isActionableReminder);
+        const reminders = all.filter((rem) => isActionableReminder(rem, canViewClosed));
         onRemindersRef.current?.(reminders);
 
         const now = Date.now();
@@ -123,7 +133,7 @@ const NotificationManager = ({ onReminders, refreshKey = 0 }) => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [user, navigate]);
+  }, [user, navigate, canViewReminders, canViewClosed]);
 
   useEffect(() => {
     if (refreshKey) checkRef.current?.();

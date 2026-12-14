@@ -15,13 +15,14 @@ const TEXT_SUCCESS = '#047857';
 const TEXT_BRAND = '#1d4ed8';
 
 const Reports = () => {
-  const { user } = useAuth();
-  // The CSV export endpoint is admin/manager only.
-  const canExport = ['admin', 'manager'].includes(user?.role);
+  const { can } = useAuth();
+  // CSV export is gated by the leads.export permission (enforced server-side too).
+  const canExport = can('leads.export');
   const [pipelineStats, setPipelineStats] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
+  const [stages, setStages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
@@ -56,16 +57,22 @@ const Reports = () => {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [statsRes, campRes, usersRes, leadsRes] = await Promise.all([
+        // allSettled: a section the user may not access (e.g. campaigns) must not blank the page
+        const [statsRes, campRes, usersRes, leadsRes, stagesRes] = await Promise.allSettled([
           api.get('leads/pipeline_stats/'),
           api.get('campaigns/'),
           api.get('users/'),
-          api.get('leads/?no_pagination=true')
+          api.get('leads/?no_pagination=true'),
+          api.get('stages/')
         ]);
-        setPipelineStats(statsRes.data);
-        setCampaigns(campRes.data);
-        setUsers(usersRes.data || []);
-        setLeads(leadsRes.data || []);
+        const list = (r) => (r.status === 'fulfilled'
+          ? (Array.isArray(r.value.data) ? r.value.data : (r.value.data?.results || []))
+          : []);
+        if (statsRes.status === 'fulfilled') setPipelineStats(statsRes.value.data);
+        setCampaigns(list(campRes));
+        setUsers(list(usersRes));
+        setLeads(list(leadsRes));
+        setStages(list(stagesRes));
       } catch (err) {
         console.error(err);
       } finally {
@@ -77,12 +84,12 @@ const Reports = () => {
 
   const employeeStats = useMemo(() => {
     if (!users.length || !leads.length) return [];
+    const kindById = new Map(stages.map(s => [String(s.id), s.kind || 'open']));
+    // Won = stage kind 'won' (prefer the lead payload's stage_kind)
+    const isWon = (l) => (l.stage_kind || kindById.get(String(l.stage))) === 'won';
     return users.map(u => {
       const userLeads = leads.filter(l => l.assigned_to === u.id);
-      const won = userLeads.filter(l => {
-        const name = (l.stage_name || '').toLowerCase();
-        return (name.includes('won') || l.probability === 100) && !name.includes('lost') && !name.includes('intake');
-      });
+      const won = userLeads.filter(isWon);
       const conversionRate = userLeads.length ? Math.round((won.length / userLeads.length) * 100) : 0;
       const pipelineValue = userLeads.reduce((sum, l) => sum + (parseFloat(l.deal_value) || 0), 0);
       const wonValue = won.reduce((sum, l) => sum + (parseFloat(l.deal_value) || 0), 0);
@@ -95,7 +102,7 @@ const Reports = () => {
         wonValue
       };
     }).sort((a, b) => b.wonValue - a.wonValue);
-  }, [users, leads]);
+  }, [users, leads, stages]);
 
   if (loading) return <div className="page-container" role="status" style={{ color: TEXT_SUB }}>Loading reports…</div>;
 

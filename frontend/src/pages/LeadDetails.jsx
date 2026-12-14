@@ -17,12 +17,35 @@ import LeadModal from '../components/LeadModal';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog, promptDialog } from '../components/ui/confirm';
 
-// Turn a DRF error response into one readable message.
+// Stage kinds (spec §7). Rules are never inferred from stage names.
+// Exit kinds need a reason and block follow-ups for users without leads.view_closed.
+const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
+// Closed kinds are hidden from users without leads.view_closed.
+const CLOSED_KINDS = ['lost', 'next_intake'];
 
 const LeadDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
+  const canEditLead = can('leads.edit');
+  const canDeleteLead = can('leads.delete');
+  const canAssign = can('leads.assign');
+  const canChangeStage = can('leads.change_stage');
+  const canSkipStageRules = can('leads.skip_stage_rules');
+  const canEditDealValue = can('leads.edit_deal_value');
+  const canViewClosed = can('leads.view_closed');
+  const canViewActivities = can('activities.view');
+  const canCreateActivity = can('activities.create');
+  const canDeleteActivity = can('activities.delete');
+  const canViewReminders = can('reminders.view');
+  const canManageReminders = can('reminders.manage');
+  const canViewDocuments = can('documents.view');
+  const canUploadDocuments = can('documents.upload');
+  const canDeleteDocuments = can('documents.delete');
+  const canViewCalls = can('calls.view');
+  const canViewAudit = can('audit.view');
+  // The catalog has no audit-delete code; deleting audit history stays superuser-only.
+  const canDeleteAudit = Boolean(user?.is_superuser);
   const [lead, setLead] = useState(null);
   const [activities, setActivities] = useState([]);
   const [reminders, setReminders] = useState([]);
@@ -152,14 +175,16 @@ const LeadDetails = () => {
   const fetchData = async () => {
     // allSettled: only the lead itself is critical. A failing side request (documents,
     // audit, users, ...) must not bounce the user off the page.
+    // Sections the user has no permission for are not requested (no 403 noise).
+    const skipped = Promise.resolve({ data: [] });
     const [leadRes, actRes, remRes, stageRes, auditRes, docRes, usersRes] = await Promise.allSettled([
       api.get(`leads/${id}/`),
-      api.get(`activities/?lead=${id}`),
-      api.get(`reminders/?lead=${id}`),
+      canViewActivities ? api.get(`activities/?lead=${id}`) : skipped,
+      canViewReminders ? api.get(`reminders/?lead=${id}`) : skipped,
       api.get('stages/'),
-      api.get(`leads/${id}/audit_logs/`),
-      api.get(`documents/?lead=${id}`),
-      api.get('users/')
+      canViewAudit ? api.get(`leads/${id}/audit_logs/`) : skipped,
+      canViewDocuments ? api.get(`documents/?lead=${id}`) : skipped,
+      canAssign ? api.get('users/') : skipped
     ]);
     if (!mountedRef.current) return;
 
@@ -202,7 +227,7 @@ const LeadDetails = () => {
 
   const hasUploadOrRecordingForCurrentStage = () => {
     if (!lead) return false;
-    if (user && ['admin', 'manager'].includes(user.role)) return true;
+    if (canSkipStageRules) return true; // leads.skip_stage_rules bypasses the evidence rule
 
     // Find the last "Stage Changed" entry in audit logs
     const lastStageChange = auditLogs?.find(a => a.action === 'Stage Changed');
@@ -215,59 +240,46 @@ const LeadDetails = () => {
     return hasDoc || hasCall;
   };
 
-  const isAdmin = user?.role === 'admin';
-  // Mirrors the API: admins/managers do everything, reps work on their leads,
-  // other roles (e.g. marketer) only read. Evidence files can only be removed by managers.
-  const canManage = ['admin', 'manager'].includes(user?.role);
-  const canWork = canManage || ['sales', 'agent'].includes(user?.role);
-  const isLstAgent = user?.is_lst_agent || user?.role === 'admin' || user?.role === 'manager';
+  const leadKind = lead?.stage_kind ?? stages.find(s => String(s.id) === String(lead?.stage))?.kind ?? 'open';
+  const isExitLead = EXIT_KINDS.includes(leadKind);
+  const isClosedLead = CLOSED_KINDS.includes(leadKind);
+  // Follow-ups are blocked on exit stages unless the user may work closed leads
+  const followUpsBlocked = isExitLead && !canViewClosed;
+  const canWorkReminders = canManageReminders && !followUpsBlocked;
+  const hasAnyWriteAccess = canEditLead || canChangeStage || canCreateActivity || canManageReminders || canUploadDocuments;
+  const contactMasked = Boolean(lead?.contact_masked);
 
-  const isLostOrNextIntake = (stageNameOrObj) => {
-    const raw = typeof stageNameOrObj === 'string' 
-      ? stageNameOrObj 
-      : (stageNameOrObj?.name || lead?.stage_name || '');
-    const clean = (raw || '').toLowerCase().replace(/\s+/g, ' ');
-    return clean.includes('lost') || clean.includes('intake');
-  };
-
-  const isStageUpdateDisabled = (targetStage) => {
-    if (!lead || !user || !targetStage) return false;
-    if (isLstAgent) return false; // LST agent and admins can re-open or transition lost leads
-    
-    // Find lead's current stage object
-    const currentStageObj = stages.find(s => s.id === lead.stage);
-    const currentName = (currentStageObj?.name || lead?.stage_name || '').toLowerCase();
-    const targetName = (targetStage?.name || '').toLowerCase();
-    
-    // Disallow moving to Next Intake if currently in Lost or Next Intake stage
-    if ((currentName.includes('lost') || currentName.includes('intake')) && targetName.includes('intake')) {
-      return true;
+  // Returns why a move to targetStage is not allowed, or null when it is.
+  const stageMoveBlockedReason = (targetStage) => {
+    if (!lead || !targetStage) return null;
+    if (!canChangeStage) return 'You do not have permission to change the stage.';
+    if (String(targetStage.id) === String(lead.stage)) return null;
+    if (!canViewClosed && isClosedLead && targetStage.kind === 'next_intake') {
+      return 'Leads in Lost or Next intake stages cannot be moved to Next intake.';
     }
-
-    const isSalesOrAgent = ['sales', 'agent'].includes(user.role);
-    if (!isSalesOrAgent) return false; // Admins and managers can do anything
-    if (!currentStageObj) return false;
-
-    // Check if it's a special stage (Lost, Next Intake, Domestic)
-    const SPECIAL_STAGES = ['lost', 'intake', 'domestic'];
-    const isSpecial = SPECIAL_STAGES.some(s => targetName.includes(s));
-
-    if (isSpecial) return false; // Special stages are always selectable
-
-    // Only allow immediate next stage (current order + 1)
-    return targetStage.order !== currentStageObj.order + 1;
+    if (canSkipStageRules) return null;
+    if (EXIT_KINDS.includes(targetStage.kind)) return null; // exit stages are always selectable
+    const currentStageObj = stages.find(s => String(s.id) === String(lead.stage));
+    if (!currentStageObj) return null;
+    // Only the immediate next stage (current order + 1)
+    if (targetStage.order !== currentStageObj.order + 1) return 'You can only move to the next sequential stage.';
+    return null;
   };
+  const isStageUpdateDisabled = (targetStage) => Boolean(stageMoveBlockedReason(targetStage));
+
+  // History tabs: audit needs audit.view, calls needs calls.view
+  const visibleTabs = [
+    (canViewActivities || canViewDocuments) && { id: 'activity', label: 'Interactions' },
+    canViewAudit && { id: 'audit', label: 'Audit' },
+    canViewCalls && { id: 'calls', label: 'Calls' },
+  ].filter(Boolean);
+  const currentTab = visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
 
   const handleUpdateLeadStage = async (stageId) => {
-    const targetStage = stages.find(s => s.id == stageId);
-    if (isStageUpdateDisabled(targetStage)) {
-      const currentName = (stages.find(s => s.id === lead.stage)?.name || lead?.stage_name || '').toLowerCase();
-      const targetName = (targetStage?.name || '').toLowerCase();
-      if (!isLstAgent && (currentName.includes('lost') || currentName.includes('intake')) && targetName.includes('intake')) {
-        toast.error("Leads in Lost or Next Intake stages cannot be moved to Next Intake.");
-        return;
-      }
-      toast.error("You can only move to the next sequential stage.");
+    const targetStage = stages.find(s => String(s.id) === String(stageId));
+    const blockedReason = stageMoveBlockedReason(targetStage);
+    if (blockedReason) {
+      toast.error(blockedReason);
       return;
     }
 
@@ -278,7 +290,7 @@ const LeadDetails = () => {
 
     let payload = { stage: stageId };
 
-    if (targetStage && (targetStage.name.toLowerCase().includes('lost') || targetStage.name.toLowerCase().includes('intake') || targetStage.name.toLowerCase().includes('domestic'))) {
+    if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
       setShowOptions(false);
       const reason = await promptDialog({
         title: `Move to "${targetStage.name}"`,
@@ -363,7 +375,7 @@ const LeadDetails = () => {
 
   const logContactActivity = async (note) => {
     // The Activity model has no 'whatsapp' type, so outreach is logged as a call activity.
-    if (!canWork) return; // read-only roles cannot add activities
+    if (!canCreateActivity) return; // users without activities.create cannot add activities
     try {
       await api.post('activities/', { lead: id, activity_type: 'call', note });
       fetchData();
@@ -373,6 +385,7 @@ const LeadDetails = () => {
   };
 
   const openWhatsApp = () => {
+    if (contactMasked) return; // masked numbers are not dialable
     const phone = lead.phone?.replace(/\D/g, '');
     if (!phone) return;
     // Open synchronously (before any await) so popup blockers allow it
@@ -474,7 +487,7 @@ const LeadDetails = () => {
   };
 
   const handleDeleteAudit = async (auditId) => {
-    if (!isAdmin) return;
+    if (!canDeleteAudit) return;
     const ok = await confirmDialog({
       title: 'Delete audit entry?',
       message: 'Audit entries are the change history of this lead. This cannot be undone.',
@@ -492,11 +505,12 @@ const LeadDetails = () => {
   };
 
   const handleOpenScheduleReminder = () => {
-    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
-      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost or Next Intake stages.");
+    if (!canManageReminders) return;
+    if (followUpsBlocked) {
+      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost, Next intake or Domestic stages.");
       return;
     }
-    if (!isLstAgent && !hasUploadOrRecordingForCurrentStage()) {
+    if (!hasUploadOrRecordingForCurrentStage()) {
       toast.error("Mandatory: You must upload a document or call recording before scheduling a next date.");
       return;
     }
@@ -515,12 +529,13 @@ const LeadDetails = () => {
     if (e) e.preventDefault();
     if (!reminderNote.trim() || !reminderDate || savingReminder) return;
 
-    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
-      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost or Next Intake stages.");
+    if (!canManageReminders) return;
+    if (followUpsBlocked) {
+      toast.error("Follow-up / next dates cannot be scheduled for leads in Lost, Next intake or Domestic stages.");
       return;
     }
 
-    if (!isLstAgent && !hasUploadOrRecordingForCurrentStage()) {
+    if (!hasUploadOrRecordingForCurrentStage()) {
       toast.error("Mandatory: You must upload a document or call recording before scheduling a follow-up date.");
       return;
     }
@@ -552,8 +567,8 @@ const LeadDetails = () => {
   };
 
   const openEditReminder = (rem) => {
-    if (!isLstAgent && isLostOrNextIntake(lead?.stage_name)) {
-      toast.error("Follow-up / next dates cannot be modified for leads in Lost or Next Intake stages.");
+    if (!canWorkReminders) {
+      if (followUpsBlocked) toast.error("Follow-up / next dates cannot be modified for leads in Lost, Next intake or Domestic stages.");
       return;
     }
     setEditingReminderId(rem.id);
@@ -612,7 +627,7 @@ const LeadDetails = () => {
           <ArrowLeft size={16} /> {isMobile ? 'Back' : 'Back to Leads'}
         </button>
         
-        {canWork && (
+        {(canChangeStage || canEditLead || canDeleteLead) && (
         <div style={{ display: 'flex', gap: '12px', position: 'relative', flex: isMobile ? 1 : 'none' }}>
           <button 
             className="btn-secondary" 
@@ -643,6 +658,7 @@ const LeadDetails = () => {
                 }}
               >
                 <div style={{ padding: '8px' }}>
+                  {canChangeStage && (<>
                   <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
                   <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', padding: '8px 12px', textTransform: 'uppercase', margin: 0 }}>Change Stage</p>
                   <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
@@ -675,6 +691,8 @@ const LeadDetails = () => {
                       );
                     })}
                   </div>
+                  </>)}
+                  {canEditLead && (<>
                   <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
                   <button onClick={() => setIsEditModalOpen(true)} style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--text-primary)', cursor: 'pointer' }}>
                     <Edit3 size={16} /> Edit Details
@@ -683,8 +701,9 @@ const LeadDetails = () => {
                   <button onClick={() => { setIsDataModalOpen(true); setShowOptions(false); }} style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--text-primary)', cursor: 'pointer' }}>
                     <Database size={16} /> Enter Data
                   </button>
-                  <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
-                  {canManage && (
+                  </>)}
+                  {canDeleteLead && (<div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />)}
+                  {canDeleteLead && (
                     <button 
                       onClick={handleDeleteLead}
                       style={{ width: '100%', border: 'none', textAlign: 'left', padding: '10px 12px', borderRadius: '8px', background: 'none', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '14px', color: 'var(--danger)', cursor: 'pointer' }}
@@ -700,14 +719,14 @@ const LeadDetails = () => {
         )}
       </div>
 
-      {!canWork && (
+      {!hasAnyWriteAccess && (
         <div role="note" style={{ marginBottom: '24px', padding: '12px 16px', background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '12px', fontSize: '13px', color: 'var(--text-secondary)' }}>
           You have read-only access to this lead.
         </div>
       )}
 
       {/* Follow-up Accountability Banner */}
-      {lead.is_at_risk && canWork && (
+      {lead.is_at_risk && canWorkReminders && (
         <motion.div 
           initial={{ opacity: 0, y: -10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -760,7 +779,7 @@ const LeadDetails = () => {
           style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
         >
           <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
-            <div style={{ background: 'linear-gradient(to bottom, var(--brand-blue), var(--accent-secondary))', height: '100px', position: 'relative' }}>
+            <div style={{ background: 'var(--brand-gradient)', height: '100px', position: 'relative' }}>
               <div style={{ 
                 position: 'absolute', 
                 bottom: '-40px', 
@@ -790,7 +809,8 @@ const LeadDetails = () => {
                     aria-label="Lead stage"
                     value={lead.stage ?? ''}
                     onChange={(e) => handleUpdateLeadStage(e.target.value)}
-                    disabled={updatingStage || !canWork}
+                    disabled={updatingStage || !canChangeStage}
+                    title={!canChangeStage ? 'You do not have permission to change the stage' : undefined}
                     style={{
                       fontSize: '11px',
                       fontWeight: '700',
@@ -853,7 +873,7 @@ const LeadDetails = () => {
                 <div style={{ 
                   margin: '0 0 24px 0', 
                   padding: '16px', 
-                  background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.08), rgba(139, 92, 246, 0.08))', 
+                  background: 'var(--brand-gradient-soft)', 
                   borderRadius: '16px', 
                   border: '1px solid rgba(59, 130, 246, 0.15)',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.03)'
@@ -869,7 +889,7 @@ const LeadDetails = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', borderTop: '1px solid var(--border-color)', paddingTop: '24px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                   <h3 style={{ fontSize: '13px', textTransform: 'uppercase', color: 'var(--text-secondary)', margin: 0, letterSpacing: '0.05em' }}>About</h3>
-                  {canWork && lead?.collect_demographics !== false && (
+                  {canEditLead && lead?.collect_demographics !== false && (
                     <button 
                       onClick={() => setIsDataModalOpen(true)}
                       style={{ 
@@ -898,7 +918,11 @@ const LeadDetails = () => {
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Email Address</p>
-                    <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere' }}>{lead.email || '—'}</p>
+                    <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere' }} title={contactMasked && lead.email ? 'Hidden for your role' : undefined}>
+                      {lead.email && !contactMasked
+                        ? <a href={`mailto:${lead.email}`} style={{ color: 'inherit' }}>{lead.email}</a>
+                        : (lead.email || '—')}
+                    </p>
                   </div>
                 </div>
 
@@ -909,8 +933,8 @@ const LeadDetails = () => {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '2px' }}>Phone Number</p>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                      <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere', minWidth: 0 }}>{lead.phone || '—'}</p>
-                      {lead.phone && (
+                      <p style={{ fontSize: '14px', fontWeight: '500', overflowWrap: 'anywhere', minWidth: 0 }} title={contactMasked && lead.phone ? 'Hidden for your role' : undefined}>{lead.phone || '—'}</p>
+                      {lead.phone && !contactMasked && (
                         <div style={{ display: 'flex', gap: '4px' }}>
                           <a
                             href={`tel:${lead.phone.replace(/[^\d+]/g, '')}`}
@@ -991,9 +1015,8 @@ const LeadDetails = () => {
                 )}
 
                 {lead.lost_reason && (() => {
-                  const stageName = lead.stage_name?.toLowerCase() || '';
-                  const isDomestic = stageName.includes('domestic');
-                  const isNextIntake = stageName.includes('intake');
+                  const isDomestic = leadKind === 'domestic';
+                  const isNextIntake = leadKind === 'next_intake';
                   const bgColor = isDomestic ? '#dbeafe' : isNextIntake ? '#fef3c7' : '#fee2e2';
                   const iconColor = isDomestic ? '#3b82f6' : isNextIntake ? '#f59e0b' : '#ef4444';
                   const label = isDomestic ? 'Domestic Reason' : isNextIntake ? 'Next Intake Reason' : 'Lost Reason';
@@ -1038,7 +1061,7 @@ const LeadDetails = () => {
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <p style={{ fontSize: '16px', fontWeight: '700', color: 'var(--brand-blue)' }}>₹{parseFloat(lead.deal_value || 0).toLocaleString('en-IN')}</p>
-                        {canWork && (
+                        {canEditDealValue && (
                         <button type="button" aria-label="Edit deal value" onClick={() => setIsEditingDealValue(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px' }}>
                           <Edit3 size={12} aria-hidden="true" />
                         </button>
@@ -1082,7 +1105,7 @@ const LeadDetails = () => {
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <p style={{ fontSize: '14px', fontWeight: '500' }}>{lead.assigned_to_name || 'Unassigned'}</p>
-                        {canManage && (
+                        {canAssign && (
                         <button type="button" aria-label="Change assignee" onClick={() => setIsEditingAssignedTo(true)} style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px' }}>
                           <Edit3 size={12} aria-hidden="true" />
                         </button>
@@ -1100,7 +1123,7 @@ const LeadDetails = () => {
               <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Database size={16} color="var(--brand-blue)" /> Custom Information
               </h3>
-              {canWork && (
+              {canEditLead && (
               <button onClick={() => setIsEditModalOpen(true)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <Edit3 size={12} /> Edit
               </button>
@@ -1122,12 +1145,13 @@ const LeadDetails = () => {
             </div>
           </div>
 
+          {canViewDocuments && (
           <div className="glass-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
               <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Paperclip size={16} color="var(--brand-blue)" /> Documents
               </h3>
-              {canWork && (
+              {canUploadDocuments && (
               <div style={{ display: 'flex', gap: '12px' }}>
                 <label aria-disabled={uploading || undefined} style={{ cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.5 : 1, color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Phone size={14} aria-hidden="true" /> {uploading ? 'Uploading…' : 'Upload Recording'}
@@ -1156,7 +1180,7 @@ const LeadDetails = () => {
                       <a href={doc.file} target="_blank" rel="noreferrer" aria-label={`Open ${doc.file_name}`} style={{ color: 'var(--text-secondary)', padding: '6px', display: 'inline-flex' }}>
                         <Download size={14} aria-hidden="true" />
                       </a>
-                      {canManage && (
+                      {canDeleteDocuments && (
                       <button type="button" aria-label={`Delete ${doc.file_name}`} onClick={() => handleDeleteDocument(doc.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', padding: '6px', cursor: 'pointer', display: 'inline-flex' }}>
                         <X size={14} aria-hidden="true" />
                       </button>
@@ -1171,6 +1195,7 @@ const LeadDetails = () => {
               )}
             </div>
           </div>
+          )}
         </motion.div>    
         {/* Activity Timeline Column */}
         <motion.div 
@@ -1180,7 +1205,7 @@ const LeadDetails = () => {
           className="lead-main-col"
           style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
         >
-          {canWork && (
+          {canCreateActivity && (
           <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
             <div style={{ padding: '20px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
               <h3 style={{ fontSize: '16px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1255,39 +1280,36 @@ const LeadDetails = () => {
           </div>
           )}
 
+          {currentTab && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 4px' }}>
               <h3 style={{ fontSize: '16px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
-                <Clock size={18} color="var(--text-secondary)" /> {activeTab === 'activity' ? 'Interaction History' : 'Audit Trail'}
+                <Clock size={18} color="var(--text-secondary)" /> {currentTab === 'activity' ? 'Interaction History' : currentTab === 'audit' ? 'Audit Trail' : 'Call History'}
               </h3>
               
               <div role="tablist" aria-label="Lead history" style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px', maxWidth: isMobile ? 'calc(100vw - 40px)' : 'none' }}>
-                {[
-                  { id: 'activity', label: 'Interactions' },
-                  { id: 'audit', label: 'Audit' },
-                  { id: 'calls', label: 'Calls' }
-                ].map(tab => (
+                {visibleTabs.map(tab => (
                   <button
                     key={tab.id}
                     type="button"
                     role="tab"
                     id={`lead-tab-${tab.id}`}
-                    aria-selected={activeTab === tab.id}
+                    aria-selected={currentTab === tab.id}
                     aria-controls="lead-history-panel"
-                    tabIndex={activeTab === tab.id ? 0 : -1}
+                    tabIndex={currentTab === tab.id ? 0 : -1}
                     onClick={() => setActiveTab(tab.id)}
                     onKeyDown={(e) => {
                       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-                      const order = ['activity', 'audit', 'calls'];
-                      const idx = order.indexOf(activeTab);
+                      const order = visibleTabs.map(t => t.id);
+                      const idx = order.indexOf(currentTab);
                       const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
                       setActiveTab(next);
                       document.getElementById(`lead-tab-${next}`)?.focus();
                     }}
                     style={{ 
                       padding: '8px 14px', borderRadius: '20px', fontSize: '11px', fontWeight: '700',
-                      background: activeTab === tab.id ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
-                      color: activeTab === tab.id ? 'white' : 'var(--text-secondary)',
+                      background: currentTab === tab.id ? 'var(--brand-blue)' : 'var(--bg-tertiary)',
+                      color: currentTab === tab.id ? 'white' : 'var(--text-secondary)',
                       border: 'none', cursor: 'pointer', textTransform: 'uppercase', whiteSpace: 'nowrap'
                     }}
                   >
@@ -1297,11 +1319,11 @@ const LeadDetails = () => {
               </div>
             </div>
             
-            <div id="lead-history-panel" role="tabpanel" aria-labelledby={`lead-tab-${activeTab}`} style={{ position: 'relative', paddingLeft: '32px' }}>
+            <div id="lead-history-panel" role="tabpanel" aria-labelledby={`lead-tab-${currentTab}`} style={{ position: 'relative', paddingLeft: '32px' }}>
               <div style={{ position: 'absolute', top: '16px', bottom: '16px', left: '11px', width: '2px', background: 'var(--border-color)', zIndex: 0 }} />
               
               <AnimatePresence mode="wait">
-                {activeTab === 'activity' ? (
+                {currentTab === 'activity' ? (
                   <motion.div key="interactions" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 10 }}>
                     {timelineItems.length === 0 ? (
                       <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
@@ -1314,7 +1336,7 @@ const LeadDetails = () => {
                           email: { color: '#6366f1', icon: MailCheck, label: 'Email Outreach' },
                           meeting: { color: '#10b981', icon: Calendar, label: 'Meeting' },
                           task: { color: '#f59e0b', icon: CheckCircle2, label: 'Note' },
-                          document: { color: '#7c3aed', icon: FileText, label: 'Document Uploaded' }
+                          document: { color: '#2563eb', icon: FileText, label: 'Document Uploaded' }
                         }[item.activity_type || 'document'] || { color: 'var(--text-secondary)', icon: FileText, label: 'Update' };
 
                         return (
@@ -1349,7 +1371,7 @@ const LeadDetails = () => {
                                   <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                     {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                   </span>
-                                  {item.type === 'activity' && canWork && (
+                                  {item.type === 'activity' && canDeleteActivity && (
                                     <button 
                                       type="button"
                                       aria-label="Delete activity"
@@ -1369,7 +1391,7 @@ const LeadDetails = () => {
                                       <Trash2 size={14} />
                                     </button>
                                   )}
-                                  {item.type === 'document' && canManage && (
+                                  {item.type === 'document' && canDeleteDocuments && (
                                     <button 
                                       type="button"
                                       aria-label="Delete uploaded file"
@@ -1413,7 +1435,7 @@ const LeadDetails = () => {
                       })
                     )}
                   </motion.div>
-                ) : activeTab === 'audit' ? (
+                ) : currentTab === 'audit' ? (
                   <motion.div key="audit" initial={{ opacity: 0, x: 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}>
                     {auditLogs.length === 0 ? (
                       <div className="glass-card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
@@ -1432,7 +1454,7 @@ const LeadDetails = () => {
                                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                   {new Date(log.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                 </span>
-                                {isAdmin && (
+                                {canDeleteAudit && (
                                 <button
                                   type="button"
                                   aria-label="Delete audit entry"
@@ -1511,17 +1533,17 @@ const LeadDetails = () => {
                         } else {
                           return (
                             <div key={item.id} style={{ position: 'relative', zIndex: 1, marginBottom: '32px' }}>
-                              <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#7c3aed', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
+                              <div style={{ position: 'absolute', left: '-32px', top: '0', width: '24px', height: '24px', borderRadius: '50%', background: 'white', border: '2px solid #2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb', boxShadow: '0 0 0 4px var(--bg-primary), 0 4px 6px rgba(0,0,0,0.05)' }}>
                                 <PhoneCall size={12} />
                               </div>
-                              <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #7c3aed', background: 'white' }}>
+                              <div className="glass-card" style={{ padding: '24px', marginLeft: '12px', borderLeft: '4px solid #2563eb', background: 'white' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Uploaded Call Recording</span>
+                                  <span style={{ fontWeight: '800', fontSize: '11px', color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Uploaded Call Recording</span>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <span style={{ fontSize: '11px', color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', padding: '2px 8px', borderRadius: '4px' }}>
                                       {new Date(item.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                                     </span>
-                                    {canManage && (
+                                    {canDeleteDocuments && (
                                     <button 
                                       type="button"
                                       aria-label="Delete uploaded file"
@@ -1545,7 +1567,7 @@ const LeadDetails = () => {
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                                   <p style={{ fontSize: '13px', margin: 0, fontWeight: '600', color: 'var(--text-primary)' }}>File: {item.file_name}</p>
-                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: '800', background: '#f5f3ff', padding: '2px 6px', borderRadius: '4px' }}>{(item.file_size / 1024 / 1024).toFixed(2)} MB</span>
+                                  <span style={{ fontSize: '10px', color: '#2563eb', fontWeight: '800', background: '#eff6ff', padding: '2px 6px', borderRadius: '4px' }}>{(item.file_size / 1024 / 1024).toFixed(2)} MB</span>
                                 </div>
                                 <div style={{ background: 'var(--bg-tertiary)', padding: '8px', borderRadius: '12px' }}>
                                   <audio controls src={item.file_url} style={{ width: '100%', height: '32px' }}>
@@ -1563,6 +1585,7 @@ const LeadDetails = () => {
               </AnimatePresence>
             </div>
           </div>
+          )}
         </motion.div>
         {/* Right Sidebar Column */}
         <motion.div 
@@ -1572,6 +1595,7 @@ const LeadDetails = () => {
           className="lead-side-col"
           style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}
         >
+          {canViewReminders && (
           <div className="glass-card" style={{ padding: '0', overflow: 'hidden' }}>
             <div style={{ padding: '20px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)' }}>
               <h3 style={{ fontSize: '14px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1580,11 +1604,11 @@ const LeadDetails = () => {
             </div>
             
             <div style={{ padding: '24px' }}>
-              {!isLstAgent && isLostOrNextIntake(lead?.stage_name) ? (
+              {followUpsBlocked ? (
                 <div style={{ padding: '14px 16px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '12px', color: '#ef4444', fontSize: '13px', fontWeight: '600', textAlign: 'center', marginBottom: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
                   <AlertCircle size={16} /> Next date / intake cannot be scheduled for {lead?.stage_name || 'this'} stage.
                 </div>
-              ) : canWork && (
+              ) : canManageReminders && (
                 <button
                   className="btn-primary"
                   onClick={handleOpenScheduleReminder}
@@ -1605,7 +1629,7 @@ const LeadDetails = () => {
                     >
                       <AlertCircle size={24} style={{ color: 'var(--text-secondary)', margin: '0 auto 12px', opacity: 0.5 }} />
                       <p style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>No reminders scheduled.</p>
-                      {canWork && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                      {canWorkReminders && (
                         <button onClick={handleOpenScheduleReminder} style={{ background: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '700', marginTop: '12px' }}>Click to add one</button>
                       )}
                     </motion.div>
@@ -1621,7 +1645,7 @@ const LeadDetails = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <select 
                               value={rem.status}
-                              disabled={!canWork || (!isLstAgent && isLostOrNextIntake(lead?.stage_name))}
+                              disabled={!canWorkReminders}
                               onChange={(e) => handleToggleReminderStatus(rem.id, e.target.value)}
                               style={{ 
                                 border: 'none', 
@@ -1644,7 +1668,7 @@ const LeadDetails = () => {
                               Task
                             </span>
                           </div>
-                          {canWork && rem.status === 'pending' && (!isLostOrNextIntake(lead?.stage_name) || isLstAgent) && (
+                          {canWorkReminders && rem.status === 'pending' && (
                             <button onClick={() => openEditReminder(rem)} style={{ background: 'none', border: 'none', color: 'var(--brand-blue)', fontSize: '12px', fontWeight: '600', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                               <Edit3 size={12} /> Edit
                             </button>
@@ -1661,6 +1685,7 @@ const LeadDetails = () => {
               </div>
             </div>
           </div>
+          )}
         </motion.div>
       </div>
 
