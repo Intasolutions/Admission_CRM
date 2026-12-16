@@ -103,6 +103,12 @@ class Lead(models.Model):
     source_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='sourced_leads')
     import_batch = models.ForeignKey('ImportBatch', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
     preferred_course_text = models.CharField(max_length=255, null=True, blank=True)
+    # The course this admission is for; its commissionable amount drives the incentive split
+    course = models.ForeignKey('Course', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
+    # Outside referral partner and tier (1 = phone only, 2 = with certificates); used from Phase 5
+    b2b_partner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='referred_leads')
+    b2b_tier = models.PositiveSmallIntegerField(null=True, blank=True)
+    incentive_settled_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return self.name
@@ -457,6 +463,160 @@ class ImportBatch(models.Model):
     created_count = models.PositiveIntegerField(default=0)
     skipped_count = models.PositiveIntegerField(default=0)
     error_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+# ── Incentives & Finance (Phase 3) ──────────────────────────────────────────
+
+class Course(models.Model):
+    """A course with its commissionable amount. Phase 4 extends this into the public catalog."""
+    name = models.CharField(max_length=255)
+    commissionable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class SplitRule(models.Model):
+    """How a course amount is shared. ``course`` empty = the default rule for every course.
+    Editing creates a NEW version (the old one is kept for past conversions)."""
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, null=True, blank=True, related_name='split_rules')
+    version = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+    marketer_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    sales_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    paperwork_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    admin_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    # The partner's share of a B2B lead (replaces the marketer slot; any extra comes from Admin's)
+    b2b_tier1_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    b2b_tier2_pct = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class IncentiveAccrual(models.Model):
+    """One conversion: the amount and rule used. At most one live accrual per lead."""
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='accruals')
+    course = models.ForeignKey(Course, on_delete=models.SET_NULL, null=True, related_name='+')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    rule = models.ForeignKey(SplitRule, on_delete=models.PROTECT, related_name='accruals')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    reversed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [models.UniqueConstraint(
+            fields=['lead'], condition=models.Q(reversed_at__isnull=True), name='one_live_accrual_per_lead')]
+
+
+class IncentiveEntry(models.Model):
+    ROLE_CHOICES = [('marketer', 'Marketer'), ('b2b_partner', 'B2B partner'), ('sales', 'Sales'),
+                    ('paperwork', 'Paperwork'), ('admin', 'Admin / company')]
+    STATUS_CHOICES = [
+        ('awaiting_allocation', 'Waiting for Admin to choose who earns it'),
+        ('payable', 'Payable'),
+        ('settled', 'Paid'),
+        ('reversed', 'Reversed'),
+        ('company', 'Company share'),
+    ]
+    accrual = models.ForeignKey(IncentiveAccrual, on_delete=models.CASCADE, related_name='entries')
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='incentive_entries')
+    beneficiary = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True, related_name='incentive_entries')
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)  # of the course amount
+    amount = models.DecimalField(max_digits=12, decimal_places=2)  # may be negative (reversal of paid money)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, db_index=True)
+    note = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']
+
+
+class IncentiveAllocation(models.Model):
+    """Admin's decision on who earns the Sales or Paperwork share of a lead. History is kept;
+    the rows of the latest ``decision`` per lead and team are the live split."""
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='incentive_allocations')
+    team = models.CharField(max_length=10, choices=[('sales', 'Sales'), ('paperwork', 'Paperwork')])
+    user = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True, related_name='+')  # empty = company
+    percent = models.DecimalField(max_digits=5, decimal_places=2)
+    decision = models.PositiveIntegerField(default=1)
+    auto = models.BooleanField(default=False)  # only one person worked it
+    decided_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reason = models.CharField(max_length=255, blank=True, default='')
+    decided_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['lead_id', 'team', 'decision', 'id']
+
+
+class ImmutableError(Exception):
+    """Raised when something tries to change or delete a ledger record."""
+
+
+class _AppendOnlyQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ImmutableError('Ledger records cannot be changed.')
+
+    def delete(self):
+        raise ImmutableError('Ledger records cannot be deleted.')
+
+    def bulk_update(self, *args, **kwargs):
+        raise ImmutableError('Ledger records cannot be changed.')
+
+
+class AppendOnlyModel(models.Model):
+    """Rows can be added, never edited or removed (through the ORM, the API or the admin site)."""
+    objects = _AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ImmutableError('Ledger records cannot be changed.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableError('Ledger records cannot be deleted.')
+
+
+class Settlement(AppendOnlyModel):
+    """Finance paid one person: the receipt."""
+    beneficiary = models.ForeignKey(User, on_delete=models.PROTECT, related_name='settlements')
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    reference = models.CharField(max_length=120)
+    paid_on = models.DateField()
+    notes = models.CharField(max_length=255, blank=True, default='')
+    finance_user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='settlements_made')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class LedgerEntry(AppendOnlyModel):
+    """The immutable line per paid incentive (amount, seat reference, time, finance officer)."""
+    settlement = models.ForeignKey(Settlement, on_delete=models.PROTECT, related_name='lines')
+    entry = models.ForeignKey(IncentiveEntry, on_delete=models.PROTECT, related_name='ledger_lines')
+    beneficiary = models.ForeignKey(User, on_delete=models.PROTECT, related_name='ledger_lines')
+    lead_id_ref = models.PositiveIntegerField()  # kept even if the lead is later deleted
+    lead_name = models.CharField(max_length=255)
+    role = models.CharField(max_length=20)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    finance_user = models.ForeignKey(User, on_delete=models.PROTECT, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

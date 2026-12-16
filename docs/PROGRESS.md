@@ -70,9 +70,9 @@ Frontend DONE: `pages/BulkUpload.jsx` (route /leads/upload, sidebar "Bulk Upload
 
 ## Phase 3 checklist (update as you go)
 Design chosen (so a new chat can continue): course amount x split rule -> `IncentiveAccrual` + `IncentiveEntry` rows. Sales/Paperwork shares wait as `awaiting_allocation` until Admin allocates (auto if one contributor). Lead-source share goes to the marketer (`Lead.source_user`) or B2B partner (`Lead.b2b_partner`, tier % from the rule); otherwise it joins the Admin/company entry (status `company`, never payable). Rounding remainder goes to Admin. Finance settles `payable` entries per person in one transaction, writing append-only `LedgerEntry` rows. Accrual runs when a lead enters a `won` stage; for Paperwork-pipeline stages a fee receipt document (category `fee_receipt`) must exist. Statement is a printable HTML page (PDF library not in local requirements).
-- [ ] 3a Models + migration (Course, SplitRule, IncentiveAccrual, IncentiveEntry, IncentiveAllocation, Settlement, LedgerEntry; Lead.course, b2b_partner, b2b_tier, incentive_settled_at) + permissions + roles
-- [ ] 3b Service `incentives.py` (split math, accrue, contributors, allocate, settle, reverse) + hook on won stage
-- [ ] 3c API (courses, split rules, my earnings, master dashboard, pending, allocate, settle, ledger, statement)
+- [x] 3a Models + migration (Course, SplitRule, IncentiveAccrual, IncentiveEntry, IncentiveAllocation, Settlement, LedgerEntry; Lead.course, b2b_partner, b2b_tier, incentive_settled_at) + permissions + roles
+- [x] 3b Service `incentives.py` (split math, accrue, contributors, allocate, settle, reverse) + hook on won stage
+- [x] 3c API (courses, split rules, my earnings, master dashboard, pending, allocate, settle, ledger, statement)
 - [ ] 3d Tests TC3.x
 - [ ] 3e Frontend (Incentives settings, My earnings, Finance page)
 - [ ] 3f Docs, mark DONE

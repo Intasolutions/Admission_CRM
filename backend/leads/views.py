@@ -44,7 +44,7 @@ from .utils_automation import matching_workflows, process_workflows, summarize_l
 from .utils_documents import (
     GATE_EXTENSIONS, INLINE_EXTENSIONS, NON_PROOF_CATEGORIES, extension_of, token_is_valid,
 )
-from . import utils_import
+from . import incentives, utils_import
 from .utils_phone import InvalidPhone, normalize_phone
 from .utils_tasks import PRIORITY_RANK, rollover_tasks
 
@@ -379,6 +379,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         LeadAuditLog.objects.create(lead=lead, user=user, action="Lead Created", new_value=f"Lead {lead.name} created")
         process_workflows(lead, trigger_type='lead_created', user=user)
 
+    @transaction.atomic
     def perform_update(self, serializer):
         old_instance = serializer.instance
         old_stage = old_instance.stage
@@ -402,6 +403,11 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
         if 'stage' in serializer.validated_data and new_stage_obj != old_stage and not has_perm(user, 'leads.change_stage'):
             raise PermissionDenied("You do not have permission to move leads between stages.")
+
+        # A converted seat in the Paperwork pipeline needs the fee receipt on file
+        if (stage_changes and new_stage_obj.kind == 'won' and new_stage_obj.pipeline == 'paperwork' and not skip_rules
+                and not LeadDocument.objects.filter(lead=old_instance, category='fee_receipt').exists()):
+            raise ValidationError("Upload the fee receipt (category: Fee receipt) before confirming the seat.")
 
         # Only Admin sends a lead back from Paperwork to Sales
         if stage_changes and old_stage.pipeline == 'paperwork' and new_stage_obj.pipeline == 'sales' and not is_admin(user):
@@ -437,6 +443,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             attach_evidence(
                 LeadAuditLog.objects.filter(lead=new_instance, action="Stage Changed").order_by('-timestamp', '-id').first(),
                 evidence_documents, evidence_calls)
+
+        if old_stage != new_stage and new_stage is not None and new_stage.kind == 'won':
+            incentives.accrue(new_instance, actor=user)  # the split, in the same transaction as the stage change
 
         if old_stage != new_stage and new_stage is not None and new_stage.kind == 'handoff':
             # Sales hands the lead to Paperwork: record it and release the Sales owner. The handoff

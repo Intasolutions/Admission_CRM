@@ -1,0 +1,270 @@
+"""Phase 3 API: courses, split rules, earnings dashboards, allocation and Finance settlement."""
+import datetime
+from decimal import Decimal, InvalidOperation
+from html import escape
+
+from django.contrib.auth.models import User
+from django.db import transaction
+from django.db.models import Count, Sum
+from django.http import Http404, HttpResponse
+from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from . import incentives
+from .models import (
+    Course, IncentiveAccrual, IncentiveAllocation, IncentiveEntry, Lead, LedgerEntry, Settlement, SplitRule,
+)
+from .permissions import AUTHENTICATED, AnyOf, HasPerm
+from .rbac import has_perm
+
+PCT_FIELDS = ['marketer_pct', 'sales_pct', 'paperwork_pct', 'admin_pct', 'b2b_tier1_pct', 'b2b_tier2_pct']
+
+
+class CourseSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Course
+        fields = ['id', 'name', 'commissionable_amount', 'is_active']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request is not None and not has_perm(request.user, 'incentives.configure') \
+                and not has_perm(request.user, 'incentives.view_all'):
+            data.pop('commissionable_amount', None)  # staff pick a course; only managers see the money
+        return data
+
+
+class CourseViewSet(viewsets.ModelViewSet):
+    permission_classes = [HasPerm]
+    serializer_class = CourseSerializer
+    pagination_class = None
+    perm_map = {'list': AUTHENTICATED, 'retrieve': AUTHENTICATED, 'create': 'incentives.configure',
+                'update': 'incentives.configure', 'partial_update': 'incentives.configure', 'destroy': 'incentives.configure'}
+
+    def get_queryset(self):
+        queryset = Course.objects.all()
+        if not has_perm(self.request.user, 'incentives.configure'):
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+    def perform_destroy(self, instance):
+        if instance.leads.exists() or instance.accrual_set_exists():
+            raise ValidationError('This course is used by leads. Turn it off instead of deleting it.')
+        instance.delete()
+
+
+Course.accrual_set_exists = lambda self: IncentiveAccrual.objects.filter(course=self).exists()
+
+
+class SplitRuleSerializer(serializers.ModelSerializer):
+    course_name = serializers.ReadOnlyField(source='course.name', default=None)
+
+    class Meta:
+        model = SplitRule
+        fields = ['id', 'course', 'course_name', 'version', 'is_active'] + PCT_FIELDS + ['created_at']
+        read_only_fields = ['version', 'is_active', 'created_at']
+
+    def validate(self, data):
+        values = {f: data.get(f, 0) for f in PCT_FIELDS}
+        incentives.validate_rule_percentages(values)
+        return data
+
+
+class SplitRuleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+    """Rules are versioned: saving a rule creates the next version and retires the old one."""
+    permission_classes = [HasPerm]
+    serializer_class = SplitRuleSerializer
+    pagination_class = None
+    perm_map = {'list': 'incentives.configure', 'retrieve': 'incentives.configure', 'create': 'incentives.configure'}
+
+    def get_queryset(self):
+        queryset = SplitRule.objects.select_related('course')
+        if self.request.query_params.get('active') == 'true':
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        course = serializer.validated_data.get('course')
+        previous = SplitRule.objects.select_for_update().filter(course=course)
+        version = (previous.order_by('-version').values_list('version', flat=True).first() or 0) + 1
+        previous.filter(is_active=True).update(is_active=False)
+        serializer.save(version=version, is_active=True, created_by=self.request.user)
+
+
+def _entry_row(e):
+    return {'id': e.id, 'lead': e.lead_id, 'lead_name': e.lead.name, 'role': e.role, 'role_label': e.get_role_display(),
+            'percent': e.percent, 'amount': e.amount, 'status': e.status, 'status_label': e.get_status_display(),
+            'note': e.note, 'created_at': e.created_at}
+
+
+def _settlement_row(s, with_lines=False):
+    row = {'id': s.id, 'beneficiary': s.beneficiary_id, 'beneficiary_name': s.beneficiary.username, 'total': s.total,
+           'reference': s.reference, 'paid_on': s.paid_on, 'notes': s.notes,
+           'finance_user': s.finance_user.username, 'created_at': s.created_at}
+    if with_lines:
+        row['lines'] = [{'lead': l.lead_id_ref, 'lead_name': l.lead_name, 'role': l.role, 'amount': l.amount}
+                        for l in s.lines.all()]
+    return row
+
+
+def _dec(value, name):
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError):
+        raise ValidationError({name: 'Enter a number.'})
+
+
+class IncentiveViewSet(viewsets.ViewSet):
+    permission_classes = [HasPerm]
+    perm_map = {
+        'my': 'incentives.view_own',
+        'master': 'incentives.view_all',
+        'pending': 'incentives.view_all',
+        'needs_allocation': 'incentives.allocate',
+        'allocate': 'incentives.allocate',
+        'settle': 'finance.settle',
+        'ledger': 'finance.view_ledger',
+        'statement': AnyOf('finance.view_ledger', 'incentives.view_own'),
+        'reverse': 'incentives.configure',
+        'calculate': 'incentives.configure',
+    }
+
+    @action(detail=False, methods=['get'])
+    def my(self, request):
+        user = request.user
+        entries = IncentiveEntry.objects.filter(beneficiary=user).exclude(status='reversed').select_related('lead').order_by('-id')
+        payable = entries.filter(status='payable').aggregate(t=Sum('amount'))['t'] or Decimal('0')
+        paid = entries.filter(status='settled').aggregate(t=Sum('amount'))['t'] or Decimal('0')
+        waiting = entries.filter(status='awaiting_allocation').count()
+        receipts = Settlement.objects.filter(beneficiary=user).select_related('beneficiary', 'finance_user')[:50]
+        return Response({'payable': payable, 'paid': paid, 'waiting_for_allocation': waiting,
+                         'entries': [_entry_row(e) for e in entries[:200]],
+                         'receipts': [_settlement_row(s) for s in receipts]})
+
+    @action(detail=False, methods=['get'])
+    def master(self, request):
+        totals = {row['status']: row['t'] for row in
+                  IncentiveEntry.objects.values('status').annotate(t=Sum('amount'))}
+        by_role = list(IncentiveEntry.objects.exclude(status='reversed').values('role').annotate(total=Sum('amount')))
+        awaiting = IncentiveEntry.objects.filter(status='awaiting_allocation')
+        return Response({
+            'payable_total': totals.get('payable', Decimal('0')),
+            'paid_total': totals.get('settled', Decimal('0')),
+            'company_total': totals.get('company', Decimal('0')),
+            'awaiting_allocation_amount': totals.get('awaiting_allocation', Decimal('0')),
+            'awaiting_allocation_leads': awaiting.values('lead').distinct().count(),
+            'by_role': by_role,
+            'balances': [{'user': b['user'].id, 'username': b['user'].username, 'total': b['total']} for b in incentives.balances()],
+            'conversions': IncentiveAccrual.objects.filter(reversed_at__isnull=True).count(),
+        })
+
+    @action(detail=False, methods=['get'])
+    def pending(self, request):
+        counts = dict(IncentiveEntry.objects.filter(status='payable').values_list('beneficiary').annotate(c=Count('id')))
+        awaiting = IncentiveEntry.objects.filter(status='awaiting_allocation').count()
+        return Response({
+            'people': [{'user': b['user'].id, 'username': b['user'].username,
+                        'role': b['user'].profile.role.name if hasattr(b['user'], 'profile') else '',
+                        'total': b['total'], 'entries': counts.get(b['user'].id, 0)} for b in incentives.balances()],
+            'blocked_awaiting_allocation': awaiting,
+        })
+
+    @action(detail=False, methods=['get'], url_path='needs-allocation')
+    def needs_allocation(self, request):
+        rows = []
+        waiting = (IncentiveEntry.objects.filter(status='awaiting_allocation').select_related('lead')
+                   .order_by('lead_id', 'role'))
+        for e in waiting:
+            people = incentives.contributors(e.lead, e.role)
+            rows.append({
+                'lead': e.lead_id, 'lead_name': e.lead.name, 'team': e.role, 'share_amount': e.amount, 'share_percent': e.percent,
+                'contributors': [{'user': p['user'].id, 'username': p['user'].username, 'stage_changes': p['stage_changes'],
+                                  'uploads': p['uploads'], 'calls': p['calls'], 'notes': p['notes']} for p in people],
+            })
+        return Response(rows)
+
+    @action(detail=False, methods=['post'])
+    def allocate(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        lead = Lead.objects.filter(pk=data.get('lead')).first()
+        if lead is None:
+            raise ValidationError({'lead': 'Choose a lead.'})
+        company = bool(data.get('company'))
+        splits = []
+        for item in data.get('splits') or []:
+            user = User.objects.filter(pk=item.get('user')).select_related('profile__role').first()
+            if user is None:
+                raise ValidationError({'splits': 'Unknown person.'})
+            splits.append((user, _dec(item.get('percent'), 'splits')))
+        incentives.allocate(lead, data.get('team'), splits, decided_by=request.user,
+                            reason=data.get('reason'), company=company)
+        return Response({'ok': True})
+
+    @action(detail=False, methods=['post'])
+    def settle(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        try:
+            paid_on = datetime.date.fromisoformat(str(data.get('paid_on') or datetime.date.today().isoformat()))
+        except ValueError:
+            raise ValidationError({'paid_on': 'Use a date like 2026-12-31.'})
+        user = User.objects.filter(pk=data.get('user')).first()
+        if user is None:
+            raise ValidationError({'user': 'Choose who is being paid.'})
+        settlement = incentives.settle(user.id, request.user, data.get('reference'), paid_on, data.get('notes'))
+        settlement = Settlement.objects.select_related('beneficiary', 'finance_user').prefetch_related('lines').get(pk=settlement.pk)
+        return Response(_settlement_row(settlement, with_lines=True), status=201)
+
+    @action(detail=False, methods=['get'])
+    def ledger(self, request):
+        queryset = Settlement.objects.select_related('beneficiary', 'finance_user').prefetch_related('lines')
+        user_id = request.query_params.get('user')
+        if user_id and user_id.isdigit():
+            queryset = queryset.filter(beneficiary_id=int(user_id))
+        return Response([_settlement_row(s, with_lines=True) for s in queryset[:300]])
+
+    @action(detail=True, methods=['get'])
+    def statement(self, request, pk=None):
+        """A printable payout statement (open it and use the browser's Print > Save as PDF)."""
+        settlement = Settlement.objects.select_related('beneficiary', 'finance_user').prefetch_related('lines').filter(pk=pk).first()
+        if settlement is None:
+            raise Http404
+        if settlement.beneficiary_id != request.user.id and not has_perm(request.user, 'finance.view_ledger'):
+            raise Http404
+        rows = ''.join(
+            f'<tr><td>{l.lead_id_ref}</td><td>{escape(l.lead_name)}</td><td>{escape(l.role)}</td>'
+            f'<td style="text-align:right">{l.amount}</td></tr>' for l in settlement.lines.all())
+        html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Payout statement #{settlement.id}</title>
+<style>body{{font-family:Arial,sans-serif;max-width:720px;margin:32px auto;color:#111}}table{{width:100%;border-collapse:collapse}}
+th,td{{border-bottom:1px solid #ddd;padding:8px;text-align:left}}h1{{font-size:20px}}</style></head><body>
+<h1>Payout statement #{settlement.id}</h1>
+<p><strong>Paid to:</strong> {escape(settlement.beneficiary.username)}<br>
+<strong>Date:</strong> {settlement.paid_on}<br><strong>Reference:</strong> {escape(settlement.reference)}<br>
+<strong>Finance officer:</strong> {escape(settlement.finance_user.username)}</p>
+<table><thead><tr><th>Seat</th><th>Student</th><th>Role</th><th style="text-align:right">Amount</th></tr></thead>
+<tbody>{rows}</tbody><tfoot><tr><th colspan="3">Total</th><th style="text-align:right">{settlement.total}</th></tr></tfoot></table>
+</body></html>"""
+        return HttpResponse(html, content_type='text/html; charset=utf-8')
+
+    @action(detail=False, methods=['post'])
+    def reverse(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        lead = Lead.objects.filter(pk=data.get('lead')).first()
+        if lead is None:
+            raise ValidationError({'lead': 'Choose a lead.'})
+        incentives.reverse_conversion(lead, request.user, data.get('reason'))
+        return Response({'ok': True})
+
+    @action(detail=False, methods=['post'])
+    def calculate(self, request):
+        """Calculate (again) the incentive of an already converted lead, e.g. after setting its course."""
+        data = request.data if isinstance(request.data, dict) else {}
+        lead = Lead.objects.select_related('stage', 'course').filter(pk=data.get('lead')).first()
+        if lead is None:
+            raise ValidationError({'lead': 'Choose a lead.'})
+        if lead.stage is None or lead.stage.kind != 'won':
+            raise ValidationError('Only a converted (won) lead has an incentive.')
+        accrual = incentives.accrue(lead, actor=request.user)
+        return Response({'calculated': accrual is not None})

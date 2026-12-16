@@ -79,6 +79,16 @@ CATALOG = [
         ('reports.marketing', 'See marketing analytics', 'Open the marketing dashboard (age, place and qualification of leads).', [], False),
         ('reports.lost', 'See the lost & next-intake report', 'Open the report of lost and next-intake leads.', ['leads.view_closed'], False),
     ]},
+    {'key': 'incentives', 'label': 'Incentives', 'description': 'Commission amounts, how they are split, and who earns what.', 'permissions': [
+        ('incentives.view_own', 'See their own earnings', 'Open My earnings: what they are owed and what was paid.', [], False),
+        ('incentives.view_all', "See everyone's incentives", 'See every balance and the company master dashboard.', [], True),
+        ('incentives.configure', 'Set course amounts and split percentages', 'Choose the commissionable amount per course and how it is shared.', [], True),
+        ('incentives.allocate', 'Decide who earns shared commissions', 'When several people worked a lead, choose who gets the Sales and Paperwork shares.', ['leads.view'], True),
+    ]},
+    {'key': 'finance', 'label': 'Finance', 'description': 'Paying commissions.', 'permissions': [
+        ('finance.settle', 'Settle (mark paid) incentives', 'Pay a person and reset their payable balance to zero. Recorded permanently.', ['incentives.view_all'], True),
+        ('finance.view_ledger', 'See the settlement ledger', 'Open the permanent record of every payment and download statements.', [], False),
+    ]},
     {'key': 'audit', 'label': 'Change history', 'description': 'Records of who changed what.', 'permissions': [
         ('audit.view', 'See change history', 'See who changed what on a lead, and what automations did.', [], False),
     ]},
