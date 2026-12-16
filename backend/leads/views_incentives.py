@@ -94,18 +94,23 @@ class SplitRuleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.
         serializer.save(version=version, is_active=True, created_by=self.request.user)
 
 
+def m(value):
+    """Money as a two-place string: never a float in JSON."""
+    return f'{Decimal(value or 0):.2f}'
+
+
 def _entry_row(e):
     return {'id': e.id, 'lead': e.lead_id, 'lead_name': e.lead.name, 'role': e.role, 'role_label': e.get_role_display(),
-            'percent': e.percent, 'amount': e.amount, 'status': e.status, 'status_label': e.get_status_display(),
+            'percent': str(e.percent), 'amount': m(e.amount), 'status': e.status, 'status_label': e.get_status_display(),
             'note': e.note, 'created_at': e.created_at}
 
 
 def _settlement_row(s, with_lines=False):
-    row = {'id': s.id, 'beneficiary': s.beneficiary_id, 'beneficiary_name': s.beneficiary.username, 'total': s.total,
+    row = {'id': s.id, 'beneficiary': s.beneficiary_id, 'beneficiary_name': s.beneficiary.username, 'total': m(s.total),
            'reference': s.reference, 'paid_on': s.paid_on, 'notes': s.notes,
            'finance_user': s.finance_user.username, 'created_at': s.created_at}
     if with_lines:
-        row['lines'] = [{'lead': l.lead_id_ref, 'lead_name': l.lead_name, 'role': l.role, 'amount': l.amount}
+        row['lines'] = [{'lead': l.lead_id_ref, 'lead_name': l.lead_name, 'role': l.role, 'amount': m(l.amount)}
                         for l in s.lines.all()]
     return row
 
@@ -140,7 +145,7 @@ class IncentiveViewSet(viewsets.ViewSet):
         paid = entries.filter(status='settled').aggregate(t=Sum('amount'))['t'] or Decimal('0')
         waiting = entries.filter(status='awaiting_allocation').count()
         receipts = Settlement.objects.filter(beneficiary=user).select_related('beneficiary', 'finance_user')[:50]
-        return Response({'payable': payable, 'paid': paid, 'waiting_for_allocation': waiting,
+        return Response({'payable': m(payable), 'paid': m(paid), 'waiting_for_allocation': waiting,
                          'entries': [_entry_row(e) for e in entries[:200]],
                          'receipts': [_settlement_row(s) for s in receipts]})
 
@@ -148,16 +153,16 @@ class IncentiveViewSet(viewsets.ViewSet):
     def master(self, request):
         totals = {row['status']: row['t'] for row in
                   IncentiveEntry.objects.values('status').annotate(t=Sum('amount'))}
-        by_role = list(IncentiveEntry.objects.exclude(status='reversed').values('role').annotate(total=Sum('amount')))
+        by_role = [{'role': r['role'], 'total': m(r['total'])} for r in IncentiveEntry.objects.exclude(status='reversed').values('role').annotate(total=Sum('amount'))]
         awaiting = IncentiveEntry.objects.filter(status='awaiting_allocation')
         return Response({
-            'payable_total': totals.get('payable', Decimal('0')),
-            'paid_total': totals.get('settled', Decimal('0')),
-            'company_total': totals.get('company', Decimal('0')),
-            'awaiting_allocation_amount': totals.get('awaiting_allocation', Decimal('0')),
+            'payable_total': m(totals.get('payable')),
+            'paid_total': m(totals.get('settled')),
+            'company_total': m(totals.get('company')),
+            'awaiting_allocation_amount': m(totals.get('awaiting_allocation')),
             'awaiting_allocation_leads': awaiting.values('lead').distinct().count(),
             'by_role': by_role,
-            'balances': [{'user': b['user'].id, 'username': b['user'].username, 'total': b['total']} for b in incentives.balances()],
+            'balances': [{'user': b['user'].id, 'username': b['user'].username, 'total': m(b['total'])} for b in incentives.balances()],
             'conversions': IncentiveAccrual.objects.filter(reversed_at__isnull=True).count(),
         })
 
@@ -168,7 +173,7 @@ class IncentiveViewSet(viewsets.ViewSet):
         return Response({
             'people': [{'user': b['user'].id, 'username': b['user'].username,
                         'role': b['user'].profile.role.name if hasattr(b['user'], 'profile') else '',
-                        'total': b['total'], 'entries': counts.get(b['user'].id, 0)} for b in incentives.balances()],
+                        'total': m(b['total']), 'entries': counts.get(b['user'].id, 0)} for b in incentives.balances()],
             'blocked_awaiting_allocation': awaiting,
         })
 
@@ -180,7 +185,7 @@ class IncentiveViewSet(viewsets.ViewSet):
         for e in waiting:
             people = incentives.contributors(e.lead, e.role)
             rows.append({
-                'lead': e.lead_id, 'lead_name': e.lead.name, 'team': e.role, 'share_amount': e.amount, 'share_percent': e.percent,
+                'lead': e.lead_id, 'lead_name': e.lead.name, 'team': e.role, 'share_amount': m(e.amount), 'share_percent': str(e.percent),
                 'contributors': [{'user': p['user'].id, 'username': p['user'].username, 'stage_changes': p['stage_changes'],
                                   'uploads': p['uploads'], 'calls': p['calls'], 'notes': p['notes']} for p in people],
             })

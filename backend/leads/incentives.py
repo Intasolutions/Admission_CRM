@@ -104,9 +104,16 @@ def contributors(lead, team):
     for act in Activity.objects.filter(lead=lead):
         if in_team(act.timestamp):
             people[act.user_id]['notes'] += 1
+    # Admin's own clicks (confirming a conversion, moving a stage for someone) are administration,
+    # not work on the lead, so Admin is never counted as a contributor.
     users = {u.id: u for u in User.objects.filter(id__in=people, is_active=True)
-             .select_related('profile__role') if not _is_external(u)}
+             .select_related('profile__role') if not _is_external(u) and not _is_admin(u)}
     return [{'user': users[uid], **stats} for uid, stats in people.items() if uid in users]
+
+
+def _is_admin(user):
+    profile = getattr(user, 'profile', None)
+    return bool(user.is_superuser or (profile and profile.role.is_locked))
 
 
 def _is_external(user):

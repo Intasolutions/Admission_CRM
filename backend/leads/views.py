@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
 from django.db.models import (
     BooleanField, Case, Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Sum, Value, When,
 )
@@ -51,6 +52,7 @@ from .utils_tasks import PRIORITY_RANK, rollover_tasks
 logger = logging.getLogger(__name__)
 
 MAX_BULK_IDS = 1000
+PAID_MESSAGE = 'This lead has incentive or payment records, which are kept permanently, so it cannot be deleted.'
 MAX_IMPORT_ROWS = 20000
 IMPORT_CHUNK = 500
 FILLER_VALUES = {'', 'na', 'n/a', 'none', 'null', '-'}
@@ -508,12 +510,22 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if not isinstance(request.data, dict):
             raise ValidationError({'detail': 'Send a JSON object.'})
         ids = id_list(request.data.get('ids'))
-        with transaction.atomic():
-            # Only leads the user can see (their data scope); ids outside it are ignored
-            queryset = Lead.objects.filter(id__in=self.scoped_queryset().filter(id__in=ids).values('id'))
-            deleted = queryset.count()
-            queryset.delete()
+        try:
+            with transaction.atomic():
+                # Only leads the user can see (their data scope); ids outside it are ignored
+                queryset = Lead.objects.filter(id__in=self.scoped_queryset().filter(id__in=ids).values('id'))
+                deleted = queryset.count()
+                queryset.delete()
+        except ProtectedError:
+            raise ValidationError({'detail': PAID_MESSAGE})
         return Response({'deleted': deleted})
+
+    def perform_destroy(self, instance):
+        try:
+            with transaction.atomic():
+                instance.delete()
+        except ProtectedError:
+            raise ValidationError(PAID_MESSAGE)
 
     # ── Reports ───────────────────────────────────────────────────────────────
     @action(detail=False, methods=['get'])
@@ -1234,9 +1246,12 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance == self.request.user:
             raise ValidationError("You cannot delete your own account.")
-        with transaction.atomic():
-            super().perform_destroy(instance)
-            rbac.assert_role_manager_remains()
+        try:
+            with transaction.atomic():
+                super().perform_destroy(instance)
+                rbac.assert_role_manager_remains()
+        except ProtectedError:
+            raise ValidationError("This person has incentive or payment records, which are kept permanently. Turn the account off instead of deleting it.")
 
 
 class CustomFieldViewSet(RBACViewMixin, viewsets.ModelViewSet):

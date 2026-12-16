@@ -73,6 +73,9 @@ Design chosen (so a new chat can continue): course amount x split rule -> `Incen
 - [x] 3a Models + migration (Course, SplitRule, IncentiveAccrual, IncentiveEntry, IncentiveAllocation, Settlement, LedgerEntry; Lead.course, b2b_partner, b2b_tier, incentive_settled_at) + permissions + roles
 - [x] 3b Service `incentives.py` (split math, accrue, contributors, allocate, settle, reverse) + hook on won stage
 - [x] 3c API (courses, split rules, my earnings, master dashboard, pending, allocate, settle, ledger, statement)
-- [ ] 3d Tests TC3.x
+- [x] 3d Tests TC3.x
 - [ ] 3e Frontend (Incentives settings, My earnings, Finance page)
 - [ ] 3f Docs, mark DONE
+
+Phase 3 backend DONE: engine `incentives.py`, API `views_incentives.py` (`/api/courses/`, `/api/split-rules/`, `/api/incentives/{my,master,pending,needs-allocation,allocate,settle,ledger,reverse,calculate}/` and `/api/incentives/{id}/statement/`), tests `tests_phase3.py` (36). Notes: money in JSON is always a 2-place string; Admin users are never counted as contributors; deleting a lead/user with paid records returns a clear 400. Behaviour change: converting a Paperwork-pipeline lead needs a `fee_receipt` document; `perform_update` is now atomic.
+Remaining: 3e frontend (Incentives settings page for Admin: courses + split rule + allocation list; My earnings; Finance page: pending, settle, ledger, statement link), 3f mark DONE.
