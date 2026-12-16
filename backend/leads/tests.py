@@ -167,9 +167,11 @@ class LeadVisibilityTests(CRMTestCase):
         lost = self.make_lead('Lost', '9000000004', stage='Closed Lost', assigned_to=self.sales1, lost_reason='Budget')
         self.assertEqual(self.ids(self.sales1), {mine.id})
         self.assertEqual(self.ids(self.sales2), {camp_lead.id})
-        # marketer: scope "all" (was: leads with demographics), still without closed leads
-        self.assertEqual(self.ids(self.marketer), {mine.id, camp_lead.id, demo.id})
-        self.assertEqual(self.ids(self.admin), {mine.id, camp_lead.id, demo.id, lost.id})
+        # marketer: only leads they added or from their campaigns (BRD section 3), never closed ones
+        self.assertEqual(self.ids(self.marketer), set())
+        added = Lead.objects.create(name='Added', phone='9000000009', stage=self.st['New Lead'], created_by=self.marketer, assigned_to=self.sales1)
+        self.assertEqual(self.ids(self.marketer), {added.id})
+        self.assertEqual(self.ids(self.admin), {mine.id, camp_lead.id, demo.id, lost.id, added.id})
 
     def test_rep_keeps_access_to_own_lead_until_assigned(self):
         r = self.as_user(self.sales1).post('/api/leads/', {'name': 'Self', 'phone': '9000000001', 'stage': self.st['New Lead'].id, 'assigned_to': self.sales1.id}, format='json')
@@ -395,12 +397,17 @@ class RoleAllowListTests(CRMTestCase):
         self.assertEqual(c.delete(f'/api/leads/{self.lead.id}/').status_code, 403)
         self.assertEqual(c.get('/api/workflow-logs/').status_code, 200)
 
-    def test_marketer_is_read_only(self):
+    def test_marketer_can_add_leads_but_not_edit_or_delete(self):
         c = self.as_user(self.marketer)
-        self.assertEqual(c.get(f'/api/leads/{self.lead.id}/').status_code, 200)
-        self.assertEqual(c.patch(f'/api/leads/{self.lead.id}/', {'deal_value': '9'}, format='json').status_code, 403)
-        self.assertEqual(c.delete(f'/api/leads/{self.lead.id}/').status_code, 403)
-        self.assertEqual(c.post('/api/leads/', {'name': 'M', 'phone': '9555555555'}, format='json').status_code, 403)
+        self.assertEqual(c.get(f'/api/leads/{self.lead.id}/').status_code, 404)  # not theirs: not visible
+        r = c.post('/api/leads/', {'name': 'M', 'phone': '9555555555'}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        mine = r.json()['id']
+        # they can see what they added (even after it is handed to Sales) but only read it
+        Lead.objects.filter(pk=mine).update(assigned_to=self.sales1)
+        self.assertEqual(c.get(f'/api/leads/{mine}/').status_code, 200)
+        self.assertEqual(c.patch(f'/api/leads/{mine}/', {'deal_value': '9'}, format='json').status_code, 403)
+        self.assertEqual(c.delete(f'/api/leads/{mine}/').status_code, 403)
 
     def test_manager_can_delete(self):
         self.assertEqual(self.as_user(self.manager).delete(f'/api/leads/{self.lead.id}/').status_code, 204)

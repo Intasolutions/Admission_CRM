@@ -31,7 +31,7 @@ class CatalogTests(CRMTestCase):
         r = self.as_user(self.marketer).get('/api/rbac/catalog/')
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertEqual([s['key'] for s in body['scopes']], ['all', 'team', 'own', 'none'])
+        self.assertEqual([s['key'] for s in body['scopes']], ['all', 'team', 'own', 'created', 'none'])
         codes = [p['code'] for m in body['modules'] for p in m['permissions']]
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(codes, rbac.ALL_CODES)
@@ -62,7 +62,7 @@ class CatalogTests(CRMTestCase):
 
 class SeededRoleTests(CRMTestCase):
     EXPECTED_SCOPES = {'admin': 'all', 'manager': 'all', 'sales': 'team', 'agent': 'team',
-                       'marketer': 'all', 'developer': 'all',
+                       'marketer': 'created', 'developer': 'all',
                        # added in Phase 1 (migration 0033)
                        'paperwork': 'all', 'finance': 'none', 'b2b_partner': 'none', 'student': 'none'}
 
@@ -85,7 +85,9 @@ class SeededRoleTests(CRMTestCase):
                          'leads.view_closed', 'tasks.view_all', 'tasks.daily_sync', 'audit.view'} <= manager)
         for key in ('marketer', 'developer'):
             self.assertNotIn('leads.view_contact', roles[key].permissions)
-            self.assertFalse({'leads.create', 'leads.edit', 'leads.change_stage', 'leads.delete'} & set(roles[key].permissions))
+            self.assertFalse({'leads.edit', 'leads.change_stage', 'leads.delete'} & set(roles[key].permissions))
+        self.assertIn('leads.create', roles['marketer'].permissions)  # Phase 2: marketers add leads
+        self.assertNotIn('leads.create', roles['developer'].permissions)
 
     def test_endpoint_access_per_role(self):
         users = {'admin': self.admin, 'manager': self.manager, 'sales': self.sales1,
@@ -96,7 +98,7 @@ class SeededRoleTests(CRMTestCase):
         reps_up = {A, M, S, G}
         cases = [
             ('get', '/api/leads/', everyone),
-            ('post', '/api/leads/', reps_up),
+            ('post', '/api/leads/', reps_up | {K}),
             ('delete', 'LEAD', {A, M}),
             ('post', '/api/leads/bulk_import/', {A, M}),
             ('post', '/api/leads/bulk_delete/', {A, M}),
@@ -431,6 +433,7 @@ class MaskingTests(CRMTestCase):
         self.assertEqual((body['phone'], body['email'], body['contact_masked']), ('••••••3210', 'a•••@example.com', True))
         body = self.as_user(self.admin).get(f'/api/leads/{self.lead.id}/').json()
         self.assertEqual((body['phone'], body['contact_masked']), ('9876543210', False))
+        Lead.objects.filter(pk=self.lead.pk).update(created_by=self.marketer)  # marketers see the leads they added
         marketer_row = self.as_user(self.marketer).get('/api/leads/?no_pagination=true').json()[0]
         self.assertTrue(marketer_row['contact_masked'])
 

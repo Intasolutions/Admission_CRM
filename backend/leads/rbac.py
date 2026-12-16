@@ -105,6 +105,7 @@ SCOPES = [
     {'key': 'all', 'label': 'All leads', 'description': 'Every lead in the CRM.'},
     {'key': 'team', 'label': "Their team's leads", 'description': 'Leads given to them, leads in campaigns they work on, and leads they added that nobody has taken yet.'},
     {'key': 'own', 'label': 'Only their own leads', 'description': 'Leads given to them, and leads they added that nobody has taken yet.'},
+    {'key': 'created', 'label': 'Leads they added', 'description': 'Leads they added themselves (even after someone else takes them over) and leads in campaigns they work on.'},
     {'key': 'none', 'label': 'No leads', 'description': 'They cannot see any leads.'},
 ]
 SCOPE_KEYS = [s['key'] for s in SCOPES]
@@ -323,6 +324,13 @@ def own_scope_q(user, prefix=''):
             | Q(**{f'{prefix}created_by': user, f'{prefix}assigned_to__isnull': True}))
 
 
+def created_scope_q(user, prefix=''):
+    """Leads they added (whoever works them now) or that belong to one of their campaigns."""
+    from .models import Campaign
+    my_campaigns = Campaign.objects.filter(assigned_users=user).values('pk')
+    return Q(**{f'{prefix}created_by': user}) | Q(**{f'{prefix}campaign__in': my_campaigns})
+
+
 def lead_scope_q(user, prefix=''):
     """THE single definition of "which leads may this user see". Every lead query (lists, search,
     pipeline, reports, exports, and child records such as documents, calls, activities and
@@ -339,6 +347,8 @@ def lead_scope_q(user, prefix=''):
         q = team_scope_q(user, prefix)
     elif scope == 'own':
         q = own_scope_q(user, prefix)
+    elif scope == 'created':
+        q = created_scope_q(user, prefix)
     else:
         q = Q()
     if not has_perm(user, 'leads.view_closed'):
@@ -370,6 +380,9 @@ def can_work_on_lead(user, lead):
         return False
     if scope == 'all':
         return True
+    if scope == 'created':
+        return bool(lead.created_by_id == user.id
+                    or (lead.campaign_id and lead.campaign.assigned_users.filter(pk=user.pk).exists()))
     if lead.assigned_to_id == user.id:
         return True
     if lead.assigned_to_id is None and lead.created_by_id == user.id:

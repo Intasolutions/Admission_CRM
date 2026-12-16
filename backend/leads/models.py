@@ -87,6 +87,22 @@ class Lead(models.Model):
     place = models.CharField(max_length=255, null=True, blank=True)
     qualification = models.CharField(max_length=255, null=True, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_leads')
+    # Where the lead came from (decides commission attribution later). Set by the server, never by clients.
+    SOURCE_CHOICES = [
+        ('website', 'Website'),
+        ('marketer', 'Marketer'),
+        ('admin_single', 'Admin (single)'),
+        ('admin_bulk', 'Admin (bulk upload)'),
+        ('b2b_partner', 'B2B partner'),
+        ('whatsapp', 'WhatsApp'),
+        ('integration', 'Google Sheets / ads'),
+        ('other', 'Other'),
+    ]
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, null=True, blank=True, db_index=True)
+    # The marketer / partner who earns the lead-source share. Empty = unallocated (company pool).
+    source_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='sourced_leads')
+    import_batch = models.ForeignKey('ImportBatch', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
+    preferred_course_text = models.CharField(max_length=255, null=True, blank=True)
 
     def __str__(self):
         return self.name
@@ -224,6 +240,7 @@ class Role(models.Model):
         ('all', 'All leads'),
         ('team', 'Team leads'),
         ('own', 'Own leads'),
+        ('created', 'Leads they added'),
         ('none', 'No leads'),
     ]
     key = models.SlugField(max_length=64, unique=True)
@@ -425,6 +442,21 @@ class LeadHandoff(models.Model):
     from_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='handoffs_made')
     from_stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     to_stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class ImportBatch(models.Model):
+    """One bulk file upload by an Admin: who, what, and how it went."""
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='import_batches')
+    file_name = models.CharField(max_length=255, blank=True, default='')
+    assign_mode = models.CharField(max_length=20, blank=True, default='')
+    total_rows = models.PositiveIntegerField(default=0)
+    created_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    error_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
