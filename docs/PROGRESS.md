@@ -25,7 +25,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 | 0 Safety net | DONE (committed db25ee1) | feat/phase-0-safety-net | 114 baseline tests; now 128 (2 expected failures = known gap, fixed in Phase 1) |
 | 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
 | 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
-| 3 Incentives and Finance | not started | | |
+| 3 Incentives and Finance | IN PROGRESS | feat/phase-3-incentives | see Phase 3 checklist below |
 | 4 Catalog and public website | not started | | |
 | 5 B2B partner portal | not started | | |
 | 6 Student portal | not started | | |
@@ -67,3 +67,12 @@ Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidenc
 Phase 2 backend DONE (tests in `tests_phase2.py`, 21 tests). New: `Lead.source/source_user/import_batch/preferred_course_text`, `ImportBatch`, role scope `created` (Marketer), shared Sales queue + `POST /api/leads/{id}/claim/`, `POST /api/leads/import_file/` (mode preview|commit, mapping, assign), `GET /api/leads/import_template/`, `utils_import.py`.
 Behaviour changes on purpose: Marketer role can add leads and now sees only leads it added or from its campaigns (was: all leads, read-only); 5 old tests updated.
 Frontend DONE: `pages/BulkUpload.jsx` (route /leads/upload, sidebar "Bulk Upload": file, column mapping, preview, assignment). Small leftovers: a Source column/filter in the leads list; an assignee picker is already on the Admin add-lead form (leads.assign).
+
+## Phase 3 checklist (update as you go)
+Design chosen (so a new chat can continue): course amount x split rule -> `IncentiveAccrual` + `IncentiveEntry` rows. Sales/Paperwork shares wait as `awaiting_allocation` until Admin allocates (auto if one contributor). Lead-source share goes to the marketer (`Lead.source_user`) or B2B partner (`Lead.b2b_partner`, tier % from the rule); otherwise it joins the Admin/company entry (status `company`, never payable). Rounding remainder goes to Admin. Finance settles `payable` entries per person in one transaction, writing append-only `LedgerEntry` rows. Accrual runs when a lead enters a `won` stage; for Paperwork-pipeline stages a fee receipt document (category `fee_receipt`) must exist. Statement is a printable HTML page (PDF library not in local requirements).
+- [ ] 3a Models + migration (Course, SplitRule, IncentiveAccrual, IncentiveEntry, IncentiveAllocation, Settlement, LedgerEntry; Lead.course, b2b_partner, b2b_tier, incentive_settled_at) + permissions + roles
+- [ ] 3b Service `incentives.py` (split math, accrue, contributors, allocate, settle, reverse) + hook on won stage
+- [ ] 3c API (courses, split rules, my earnings, master dashboard, pending, allocate, settle, ledger, statement)
+- [ ] 3d Tests TC3.x
+- [ ] 3e Frontend (Incentives settings, My earnings, Finance page)
+- [ ] 3f Docs, mark DONE
