@@ -185,7 +185,7 @@ class RoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Role
         fields = ['id', 'key', 'name', 'description', 'color', 'is_system', 'is_locked', 'lead_scope',
-                  'permissions', 'user_count', 'created_at', 'updated_at']
+                  'pipeline_access', 'is_external', 'permissions', 'user_count', 'created_at', 'updated_at']
         read_only_fields = ['is_system', 'is_locked', 'created_at', 'updated_at']
 
     def get_fields(self):

@@ -109,6 +109,11 @@ SCOPES = [
 ]
 SCOPE_KEYS = [s['key'] for s in SCOPES]
 PIPELINE_KEYS = ['all', 'sales', 'paperwork']
+PIPELINES = [
+    {'key': 'all', 'label': 'Every team', 'description': 'Leads in any stage, whichever team works them.'},
+    {'key': 'sales', 'label': 'Sales team only', 'description': 'Only leads in the Sales stages. After a lead is handed to Paperwork they lose access to it.'},
+    {'key': 'paperwork', 'label': 'Paperwork team only', 'description': 'Only leads in the Paperwork stages. They never see the Sales queue.'},
+]
 
 ALL_CODES = [p[0] for module in CATALOG for p in module['permissions']]
 CODE_ORDER = {code: i for i, code in enumerate(ALL_CODES)}

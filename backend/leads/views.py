@@ -24,13 +24,13 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
-    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask,
+    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff,
 )
 from .models_integrations import IntegrationSetting
 from . import rbac
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import (
-    CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, lead_scope, lead_scope_q,
+    CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, is_admin, lead_scope, lead_scope_q,
 )
 from .serializers import (
     LeadSerializer, LeadStageSerializer, ActivitySerializer,
@@ -153,6 +153,12 @@ def has_stage_evidence(lead):
     change stage or set follow-ups."""
     documents, calls = stage_evidence(lead)
     return bool(documents or calls)
+
+
+def assert_lead_open(user, lead):
+    """A lead whose classes have started is closed: only Admin can still change it."""
+    if lead is not None and lead.stage_id and lead.stage.kind == 'closed' and not is_admin(user):
+        raise PermissionDenied("This admission is closed (classes have started). Only an Admin can change it.")
 
 
 def log_follow_up(lead, user, old_when, new_when):
@@ -362,6 +368,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         user = self.request.user
         skip_rules = has_perm(user, 'leads.skip_stage_rules')
         works_closed = has_perm(user, 'leads.view_closed')
+        assert_lead_open(user, old_instance)
 
         # Moving a lead to another campaign changes who works on it, so it needs leads.assign
         # (managers have it, reps don't) on top of leads.edit.
@@ -377,6 +384,10 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
         if 'stage' in serializer.validated_data and new_stage_obj != old_stage and not has_perm(user, 'leads.change_stage'):
             raise PermissionDenied("You do not have permission to move leads between stages.")
+
+        # Only Admin sends a lead back from Paperwork to Sales
+        if stage_changes and old_stage.pipeline == 'paperwork' and new_stage_obj.pipeline == 'sales' and not is_admin(user):
+            raise PermissionDenied("Only an Admin can send a lead back from Paperwork to Sales.")
 
         if stage_changes and old_stage.kind in CLOSED_KINDS and new_stage_obj.kind == 'next_intake' and not (skip_rules or works_closed):
             raise ValidationError("Leads in 'Lost' or 'Next Intake' stages cannot be moved to 'Next Intake'.")
@@ -408,6 +419,15 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             attach_evidence(
                 LeadAuditLog.objects.filter(lead=new_instance, action="Stage Changed").order_by('-timestamp', '-id').first(),
                 evidence_documents, evidence_calls)
+
+        if old_stage != new_stage and new_stage is not None and new_stage.kind == 'handoff':
+            # Sales hands the lead to Paperwork: record it and release the Sales owner. The handoff
+            # stage belongs to the Paperwork pipeline, so Sales loses access immediately.
+            LeadHandoff.objects.create(lead=new_instance, from_user=user, from_stage=old_stage, to_stage=new_stage)
+            if new_instance.assigned_to_id is not None:
+                new_instance._audit_user = user
+                new_instance.assigned_to = None
+                new_instance.save(update_fields=['assigned_to'])
 
         if old_stage != new_stage:
             # When moving to Lost or Next intake, automatically delete all pending reminders for this lead
@@ -823,6 +843,7 @@ class ActivityViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
         lead = serializer.validated_data.get('lead')
         if not can_work_on_lead(user, lead):
             raise PermissionDenied("You do not have access to this lead.")
+        assert_lead_open(user, lead)
 
         activity = serializer.save(user=user)
 
@@ -869,6 +890,7 @@ class ReminderViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
 
         if not can_work_on_lead(user, lead):
             raise PermissionDenied("You do not have access to this lead.")
+        assert_lead_open(user, lead)
 
         if not (skip_rules or works_closed):
             # Mandatory check: Must upload doc/call before scheduling any follow-up date
@@ -884,6 +906,7 @@ class ReminderViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
         user = self.request.user
         lead = serializer.instance.lead  # `lead` is read-only on update
         old_when = serializer.instance.scheduled_at
+        assert_lead_open(user, lead)
 
         works_closed = has_perm(user, 'leads.view_closed')
         skip_rules = has_perm(user, 'leads.skip_stage_rules')
@@ -1059,12 +1082,17 @@ class LeadDocumentViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelVi
     }
 
     def get_queryset(self):
-        return self.scoped(LeadDocument).select_related('user').order_by('-uploaded_at')
+        queryset = self.scoped(LeadDocument).select_related('user')
+        if not has_perm(self.request.user, 'documents.view_certificates'):
+            # 10th / 12th certificates are for Paperwork and Admin only
+            queryset = queryset.exclude(category__in=NON_PROOF_CATEGORIES)
+        return queryset.order_by('-uploaded_at')
 
     def perform_create(self, serializer):
         user = self.request.user
         if not can_work_on_lead(user, serializer.validated_data.get('lead')):
             raise PermissionDenied("You do not have access to this lead.")
+        assert_lead_open(user, serializer.validated_data.get('lead'))
         serializer.save(user=user)
 
     @action(detail=True, methods=['get'], url_path='download', url_name='download',
@@ -1153,6 +1181,7 @@ class CallRecordViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelView
         user = self.request.user
         if not can_work_on_lead(user, serializer.validated_data.get('lead')):
             raise PermissionDenied("You do not have access to this lead.")
+        assert_lead_open(user, serializer.validated_data.get('lead'))
         serializer.save(user=user)
 
 

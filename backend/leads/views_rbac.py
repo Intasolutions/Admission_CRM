@@ -39,11 +39,12 @@ def unique_role_key(name):
 
 def role_snapshot(role):
     return {'name': role.name, 'description': role.description, 'color': role.color,
-            'lead_scope': role.lead_scope, 'permissions': list(role.permissions or [])}
+            'lead_scope': role.lead_scope, 'pipeline_access': role.pipeline_access,
+            'is_external': role.is_external, 'permissions': list(role.permissions or [])}
 
 
 def changed_fields(before, after):
-    return {k: [before[k], after[k]] for k in ('name', 'description', 'color', 'lead_scope') if before[k] != after[k]}
+    return {k: [before[k], after[k]] for k in ('name', 'description', 'color', 'lead_scope', 'pipeline_access', 'is_external') if before[k] != after[k]}
 
 
 class RoleViewSet(viewsets.ModelViewSet):
@@ -69,7 +70,7 @@ class RoleViewSet(viewsets.ModelViewSet):
             after = role_snapshot(role)
             rbac.log_rbac(self.request.user, 'role_created', 'role', role, role.name, {
                 'added': rbac.sort_codes(after['permissions']), 'removed': [],
-                'fields': {k: [None, after[k]] for k in ('name', 'description', 'color', 'lead_scope')},
+                'fields': {k: [None, after[k]] for k in ('name', 'description', 'color', 'lead_scope', 'pipeline_access', 'is_external')},
             })
 
     def perform_update(self, serializer):
@@ -146,7 +147,8 @@ class RoleViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             role = Role.objects.create(
                 key=unique_role_key(name), name=name, description=source.description, color=source.color,
-                lead_scope=source.lead_scope, permissions=permissions, is_system=False, is_locked=False,
+                lead_scope=source.lead_scope, pipeline_access=source.pipeline_access,
+                is_external=source.is_external, permissions=permissions, is_system=False, is_locked=False,
                 created_by=request.user)
             rbac.log_rbac(request.user, 'role_cloned', 'role', role, role.name, {
                 'added': permissions, 'removed': [],

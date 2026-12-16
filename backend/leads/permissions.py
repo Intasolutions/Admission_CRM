@@ -10,7 +10,7 @@ Actions missing from the map are refused (fail closed).
 from rest_framework import permissions
 
 from .rbac import (  # noqa: F401  (re-exported helpers)
-    has_perm, has_any, has_all, lead_scope, lead_scope_q, can_work_on_lead, effective_permissions,
+    has_perm, has_any, has_all, is_admin, is_external, lead_scope, lead_scope_q, can_work_on_lead, effective_permissions,
     reset_request_cache, EXIT_KINDS, CLOSED_KINDS,
 )
 
@@ -54,6 +54,12 @@ class HasPerm(permissions.BasePermission):
             return True
         if action is None and hasattr(view, 'action_map'):
             return True  # a viewset method with no action: the view answers 405, nothing runs
+
+        # Outside users (B2B partners, students) only ever use their own portal APIs, which opt in
+        # with `allow_external = True`. Every staff endpoint refuses them.
+        if is_external(user) and not getattr(view, 'allow_external', False):
+            self.message = 'This account can only use its own portal.'
+            return False
 
         perm_map = getattr(view, 'perm_map', {})
         key = action if action is not None else request.method.lower()
