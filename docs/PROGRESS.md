@@ -19,6 +19,15 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 `cd backend && DJANGO_DEBUG=True .venv/Scripts/python.exe manage.py test leads`
 (`npm test` from the repo root also builds the frontend.) Every phase must keep ALL old tests green.
 
+## Browser (end-to-end) tests: NEW, run them after every phase
+`cd frontend && npm run e2e` (real Chrome + real Django on a throw-away database; first run needs `npm install`).
+Specs live in `frontend/e2e/NN-*.spec.js`, one per phase; helpers in `e2e/helpers.js`; seeded logins in `backend/e2e_seed.py`
+(password `E2e-pass-123`: e2e_admin, e2e_manager, e2e_sales1/2, e2e_pw, e2e_fin, e2e_mkt, later e2e_partner, e2e_student).
+Owner asked (Dec 2026): after each phase run the full backend + browser flows, and keep doing it for all finished phases.
+Bugs the browser tests found and fixed: no Sales-queue Claim button (added), duplicate form id, fresh databases left the Sales
+role able to see Paperwork leads (seed now limits it), Sales rep who handed off was counted as a Paperwork contributor,
+My Earnings never counted shares waiting for Admin.
+
 ## Phase status
 | Phase | Status | Branch | Notes |
 |---|---|---|---|
@@ -26,7 +35,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 | 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
 | 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
 | 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
-| 4 Catalog and public website | not started | | |
+| 4 Catalog and public website | IN PROGRESS | feat/e2e-and-phase-4 (branch test/e2e-suite) | backend done (models 0038/0039, staff API, public API, inquiry, 31 tests). Remaining: staff catalog screens, public site pages, import->course link, browser tests, docs |
 | 5 B2B partner portal | not started | | |
 | 6 Student portal | not started | | |
 | 7 Dashboards and hardening | not started | | |
