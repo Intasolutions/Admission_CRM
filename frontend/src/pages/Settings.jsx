@@ -97,6 +97,13 @@ const CARDS = [
     to: '/settings/lost-reasons',
   },
   {
+    perm: 'incentives.view_all',
+    icon: Globe,
+    title: 'Incentives',
+    description: 'Course amounts, how each amount is split, and who earns shared shares.',
+    to: '/settings/incentives',
+  },
+  {
     perm: 'settings.workflows',
     icon: Zap,
     title: 'Automation',

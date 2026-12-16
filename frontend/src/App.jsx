@@ -4,7 +4,7 @@ import { useAuth } from './context/AuthContext';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
-  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
@@ -31,6 +31,9 @@ const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
 const BulkUpload = lazy(() => import('./pages/BulkUpload'));
 const LostVault = lazy(() => import('./pages/LostVault'));
 const LostReasonSettings = lazy(() => import('./pages/LostReasonSettings'));
+const Incentives = lazy(() => import('./pages/Incentives'));
+const MyEarnings = lazy(() => import('./pages/MyEarnings'));
+const Finance = lazy(() => import('./pages/Finance'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
 
 const APP_NAME = 'Admission CRM';
@@ -136,6 +139,8 @@ const NAV_GROUPS = [
       { to: '/archive', icon: Archive, label: 'Lost & Next Intake', perm: 'reports.lost' },
       { to: '/lost-vault', icon: ShieldAlert, label: 'Lost Vault', perm: 'vault.view' },
       { to: '/leads/upload', icon: Upload, label: 'Bulk Upload', perm: 'leads.import' },
+      { to: '/my-earnings', icon: Wallet, label: 'My Earnings', perm: 'incentives.view_own' },
+      { to: '/finance', icon: Landmark, label: 'Finance', perm: 'finance.view_ledger' },
       { to: '/leads/import', icon: Upload, label: 'Import Leads', perm: 'leads.import' },
     ],
   },
@@ -636,6 +641,15 @@ function App() {
           </Route>
           <Route element={<RequirePerm perm="vault.view" />}>
             <Route path="lost-vault" element={<LostVault />} />
+          </Route>
+          <Route element={<RequirePerm perm="incentives.view_own" />}>
+            <Route path="my-earnings" element={<MyEarnings />} />
+          </Route>
+          <Route element={<RequirePerm perm="finance.view_ledger" />}>
+            <Route path="finance" element={<Finance />} />
+          </Route>
+          <Route element={<RequirePerm perm="incentives.view_all" />}>
+            <Route path="settings/incentives" element={<Incentives />} />
           </Route>
           <Route element={<RequirePerm perm="settings.lost_reasons" />}>
             <Route path="settings/lost-reasons" element={<LostReasonSettings />} />

@@ -229,3 +229,15 @@ never count as proof. One upload approves one change. The lead history shows whi
 
 ### New permissions
 `vault.view`, `vault.restore`, `documents.view_certificates`, `settings.lost_reasons` (Administrator only by default).
+
+## Incentives and Finance (Phase 3)
+| Permission | Who has it by default | What it allows |
+|---|---|---|
+| `incentives.view_own` | Everyone on staff | See My Earnings (own shares and payments) |
+| `incentives.view_all` | Administrator | Master totals and the Incentives page |
+| `incentives.configure` | Administrator | Course amounts and split rules (each save makes a new version) |
+| `incentives.allocate` | Administrator | Decide who earns a shared Sales/Paperwork share |
+| `finance.settle` | Finance, Administrator | Mark a person as paid (balance returns to zero) |
+| `finance.view_ledger` | Finance, Administrator | Payment history and statements |
+
+Paid records are permanent: they cannot be edited or deleted, and a lead or user with paid records cannot be deleted.

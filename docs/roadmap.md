@@ -259,6 +259,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 3 — Incentive engine and Finance ledger (about 2–3 weeks)
 
+**STATUS: DONE (branch `feat/phase-3-incentives`, pending owner review).**
+
 **Goal:** Automatic commission split on conversion; Finance settlement with zero-reset.
 
 #### Requirements

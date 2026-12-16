@@ -4,6 +4,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Dialog from './ui/Dialog';
 import { fetchLostReasons } from '../api/lostReasons';
+import { incentivesApi } from '../api/incentives';
 
 const EMPTY_FORM = {
   name: '',
@@ -17,6 +18,7 @@ const EMPTY_FORM = {
   lost_reason: '',
   lost_reason_ref: '',
   campaign: '',
+  course: '',
   custom_data: {}
 };
 
@@ -73,6 +75,7 @@ const LeadModal = ({
   const [isCheckingPhone, setIsCheckingPhone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lostReasons, setLostReasons] = useState([]);
+  const [courses, setCourses] = useState([]);
 
   const stages = stagesProp ?? fetchedStages;
   const users = usersProp ?? fetchedUsers;
@@ -85,7 +88,9 @@ const LeadModal = ({
   const hasCustomFieldsProp = customFieldsProp !== undefined;
 
   useEffect(() => {
-    if (isOpen) fetchLostReasons().then(setLostReasons).catch(() => setLostReasons([]));
+    if (!isOpen) return;
+    fetchLostReasons().then(setLostReasons).catch(() => setLostReasons([]));
+    incentivesApi.courses().then(setCourses).catch(() => setCourses([]));
   }, [isOpen]);
 
   // Fetch only the option lists the parent did not provide
@@ -129,6 +134,7 @@ const LeadModal = ({
         lost_reason: lead.lost_reason || '',
         lost_reason_ref: lead.lost_reason_ref || '',
         campaign: lead.campaign || '',
+        course: lead.course || '',
         custom_data: customDataMap
       });
     } else {
@@ -197,6 +203,7 @@ const LeadModal = ({
         stage: formData.stage === "" ? null : formData.stage,
         assigned_to: formData.assigned_to === "" ? null : formData.assigned_to,
         campaign: formData.campaign === "" ? null : formData.campaign,
+        course: formData.course === "" ? null : formData.course,
         lost_reason_ref: formData.lost_reason_ref === "" ? null : formData.lost_reason_ref
       };
       // Only send what this user may change; never send masked contact values back
@@ -397,6 +404,15 @@ const LeadModal = ({
               {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
+          {courses.length > 0 && (
+            <div>
+              <label htmlFor="lead-course" style={labelStyle}>Course</label>
+              <select id="lead-course" className="glass-input" value={formData.course} onChange={e => setField('course', e.target.value)}>
+                <option value="">-- Not chosen --</option>
+                {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
         </div>
 
         {isExitStage && (

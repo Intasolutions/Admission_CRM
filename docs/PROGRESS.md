@@ -25,7 +25,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 | 0 Safety net | DONE (committed db25ee1) | feat/phase-0-safety-net | 114 baseline tests; now 128 (2 expected failures = known gap, fixed in Phase 1) |
 | 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
 | 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
-| 3 Incentives and Finance | IN PROGRESS | feat/phase-3-incentives | see Phase 3 checklist below |
+| 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
 | 4 Catalog and public website | not started | | |
 | 5 B2B partner portal | not started | | |
 | 6 Student portal | not started | | |
@@ -74,8 +74,8 @@ Design chosen (so a new chat can continue): course amount x split rule -> `Incen
 - [x] 3b Service `incentives.py` (split math, accrue, contributors, allocate, settle, reverse) + hook on won stage
 - [x] 3c API (courses, split rules, my earnings, master dashboard, pending, allocate, settle, ledger, statement)
 - [x] 3d Tests TC3.x
-- [ ] 3e Frontend (Incentives settings, My earnings, Finance page)
-- [ ] 3f Docs, mark DONE
+- [x] 3e Frontend: `pages/Incentives.jsx` (/settings/incentives: totals, courses, split rules, allocation cards), `pages/MyEarnings.jsx` (/my-earnings), `pages/Finance.jsx` (/finance: balances, Settle dialog, history, statement), `api/incentives.js`, Course picker in `LeadModal.jsx`
+- [x] 3f Docs, mark DONE
 
 Phase 3 backend DONE: engine `incentives.py`, API `views_incentives.py` (`/api/courses/`, `/api/split-rules/`, `/api/incentives/{my,master,pending,needs-allocation,allocate,settle,ledger,reverse,calculate}/` and `/api/incentives/{id}/statement/`), tests `tests_phase3.py` (36). Notes: money in JSON is always a 2-place string; Admin users are never counted as contributors; deleting a lead/user with paid records returns a clear 400. Behaviour change: converting a Paperwork-pipeline lead needs a `fee_receipt` document; `perform_update` is now atomic.
-Remaining: 3e frontend (Incentives settings page for Admin: courses + split rule + allocation list; My earnings; Finance page: pending, settle, ledger, statement link), 3f mark DONE.
+Phase 3 is DONE. Not yet covered by browser testing (only lint, build and API tests ran): please click through Incentives, My Earnings and Finance once. Next: Phase 4 (catalog and public website). Small leftovers: document-category picker on upload, evidence files in the history timeline, Source column/filter in the leads list.
