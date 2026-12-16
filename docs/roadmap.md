@@ -384,6 +384,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 5 — B2B Partner portal (about 2 weeks)
 
+**STATUS: DONE (pending owner review).**
+
 **Goal:** External partners submit referrals and see live stages until Finance settles.
 
 #### Requirements

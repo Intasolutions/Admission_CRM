@@ -21,7 +21,7 @@ USERS = [
     ('e2e_admin', 'admin'), ('e2e_manager', 'manager'), ('e2e_sales1', 'sales'), ('e2e_sales2', 'sales'),
     ('e2e_pw', 'paperwork'), ('e2e_fin', 'finance'), ('e2e_mkt', 'marketer'),
 ]
-EXTRA = []  # later phases append (username, role_key) pairs here
+EXTRA = [('e2e_partner', 'b2b_partner'), ('e2e_partner2', 'b2b_partner'), ('e2e_student', 'student')]
 
 
 def make(username, role_key):

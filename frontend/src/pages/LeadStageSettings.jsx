@@ -157,7 +157,9 @@ const LeadStageSettings = () => {
             is_final: stage.is_final,
             probability: stage.probability,
             kind: stage.kind || 'open',
-            pipeline: stage.pipeline || 'none'
+            pipeline: stage.pipeline || 'none',
+            partner_label: stage.partner_label || '',
+            student_label: stage.student_label || ''
         });
     };
 
@@ -355,6 +357,16 @@ const LeadStageSettings = () => {
 
                                             <StageKindField id={`edit-kind-${stage.id}`} value={editFormData.kind} onChange={kind => setEditFormData({ ...editFormData, kind })} />
                                             <StagePipelineField id={`edit-pipeline-${stage.id}`} value={editFormData.pipeline} onChange={pipeline => setEditFormData({ ...editFormData, pipeline })} />
+                                            <div style={{ display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+                                                <div>
+                                                    <label htmlFor={`edit-plabel-${stage.id}`} className="ui-label">Words partners see</label>
+                                                    <input id={`edit-plabel-${stage.id}`} className="glass-input" maxLength={60} placeholder="e.g. Under Paperwork (blank = automatic)" value={editFormData.partner_label} onChange={e => setEditFormData({ ...editFormData, partner_label: e.target.value })} />
+                                                </div>
+                                                <div>
+                                                    <label htmlFor={`edit-slabel-${stage.id}`} className="ui-label">Words students see</label>
+                                                    <input id={`edit-slabel-${stage.id}`} className="glass-input" maxLength={60} placeholder="blank = automatic" value={editFormData.student_label} onChange={e => setEditFormData({ ...editFormData, student_label: e.target.value })} />
+                                                </div>
+                                            </div>
 
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                                 <input

@@ -1147,6 +1147,7 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
     role_id / permission_overrides needs roles.manage; other fields need users.create / users.edit."""
     queryset = User.objects.select_related('profile__role').order_by('id')
     serializer_class = UserSerializer
+    allow_external = {'me'}  # outside users (partners, students) may read their own profile, nothing else here
     # The basic list (assignee pickers, campaign members, leaderboards)
     LIST_USERS = AnyOf('users.view', 'leads.assign', 'tasks.assign_others', 'tasks.view_all',
                        'campaigns.create', 'campaigns.edit', 'reports.view')

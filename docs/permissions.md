@@ -248,3 +248,6 @@ Paid records are permanent: they cannot be edited or deleted, and a lead or user
 | `catalog.manage` | Administrator | Add, edit, publish and archive colleges, courses, intakes and brochures |
 
 The public website (`/site`) and its API (`/api/public/`) need no login and show only items marked **Active**. They never show commission amounts, split rules, staff names or lead data.
+
+## Outside users: partners and students (Phase 5 and 6)
+Roles flagged *external* (B2B Partner, Student) never use the staff app or any staff API. The only staff endpoint they may call is `GET /api/users/me/` (their own profile). Each portal has its own API (`/api/partner/`, later `/api/student/`) with its own strict serializers. A staff member who types `/partner` sees "Access denied".

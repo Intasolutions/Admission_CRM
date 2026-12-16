@@ -41,6 +41,14 @@ def requirement_met(user, requirement):
 class HasPerm(permissions.BasePermission):
     message = 'You do not have permission to do this.'
 
+    @staticmethod
+    def _external_ok(view, action):
+        """``allow_external`` is True (whole view) or a set of action names (e.g. {'me'})."""
+        allowed = getattr(view, 'allow_external', False)
+        if allowed is True:
+            return True
+        return bool(allowed) and action in allowed
+
     def has_permission(self, request, view):
         user = request.user
         if not (user and user.is_authenticated and user.is_active):
@@ -57,7 +65,7 @@ class HasPerm(permissions.BasePermission):
 
         # Outside users (B2B partners, students) only ever use their own portal APIs, which opt in
         # with `allow_external = True`. Every staff endpoint refuses them.
-        if is_external(user) and not getattr(view, 'allow_external', False):
+        if is_external(user) and not self._external_ok(view, action):
             self.message = 'This account can only use its own portal.'
             return False
 

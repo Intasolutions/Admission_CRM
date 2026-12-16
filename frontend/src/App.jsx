@@ -36,6 +36,10 @@ const MyEarnings = lazy(() => import('./pages/MyEarnings'));
 const Finance = lazy(() => import('./pages/Finance'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
 const Catalog = lazy(() => import('./pages/Catalog'));
+const PortalShell = lazy(() => import('./pages/portal/PortalShell'));
+const PartnerLeads = lazy(() => import('./pages/portal/PartnerLeads'));
+const PartnerSubmit = lazy(() => import('./pages/portal/PartnerSubmit'));
+const PartnerEarnings = lazy(() => import('./pages/portal/PartnerEarnings'));
 const PublicLayout = lazy(() => import('./pages/public/PublicLayout'));
 const SiteHome = lazy(() => import('./pages/public/SiteHome'));
 const SiteColleges = lazy(() => import('./pages/public/SiteColleges'));
@@ -49,6 +53,10 @@ const APP_NAME = 'Admission CRM';
 // Most specific patterns first.
 const ROUTE_TITLES = [
   ['/login', 'Sign in'],
+  ['/partner', 'My referrals'],
+  ['/partner/submit', 'Refer a student'],
+  ['/partner/earnings', 'My earnings'],
+  ['/settings/catalog', 'Colleges, Courses and Website'],
   ['/leads/import', 'Import Leads'],
   ['/leads/upload', 'Bulk Upload'],
   ['/leads/:id', 'Lead Details'],
@@ -589,11 +597,34 @@ const AppShell = ({ user, logout }) => {
   );
 };
 
+// Outside users (partners, students) get their own small portal and never the staff app.
+const PORTALS = {
+  b2b_partner: {
+    base: '/partner', title: 'Partner Portal',
+    links: [{ to: '/partner', label: 'My referrals', end: true }, { to: '/partner/submit', label: 'Refer a student' }, { to: '/partner/earnings', label: 'My earnings' }],
+  },
+};
+
 const ProtectedLayout = () => {
   const { user, logout } = useAuth();
   const location = useLocation();
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
+  const portal = PORTALS[user.role];
+  if (portal) {
+    if (!location.pathname.startsWith(portal.base)) return <Navigate to={portal.base} replace />;
+    return (
+      <Suspense fallback={<PageLoader />}>
+        <PortalShell title={portal.title} links={portal.links} user={user} logout={logout} />
+      </Suspense>
+    );
+  }
   return <AppShell user={user} logout={logout} />;
+};
+
+// Portal pages are for that portal's users only (a staff member typing /partner sees "Access denied").
+const RequireRole = ({ role }) => {
+  const { user } = useAuth();
+  return user?.role === role ? <Outlet /> : <AccessDenied />;
 };
 
 // Index route: the dashboard when permitted (users who only have marketing analytics get that
@@ -667,6 +698,11 @@ function App() {
           </Route>
           <Route element={<RequirePerm perm="incentives.view_all" />}>
             <Route path="settings/incentives" element={<Incentives />} />
+          </Route>
+          <Route element={<RequireRole role="b2b_partner" />}>
+            <Route path="partner" element={<PartnerLeads />} />
+            <Route path="partner/submit" element={<PartnerSubmit />} />
+            <Route path="partner/earnings" element={<PartnerEarnings />} />
           </Route>
           <Route element={<RequirePerm perm="catalog.manage" />}>
             <Route path="settings/catalog" element={<Catalog />} />

@@ -11,7 +11,7 @@ from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSe
 from .views_vault import LostReasonViewSet, LostVaultViewSet
 from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
-from . import views_public
+from . import views_public, views_partner
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
@@ -55,5 +55,10 @@ urlpatterns = [
     path('public/brochures/<int:pk>/download/', views_public.brochure_download, name='public-brochure'),
     path('public/sitemap.xml', views_public.sitemap, name='public-sitemap'),
     path('public/inquiries/', views_public.inquiry, name='public-inquiry'),
+    # B2B partner portal (outside users: their own referrals only)
+    path('partner/leads/', views_partner.PartnerLeads.as_view(), name='partner-leads'),
+    path('partner/leads/<int:pk>/', views_partner.PartnerLeadDetail.as_view(), name='partner-lead'),
+    path('partner/leads/<int:pk>/certificates/', views_partner.PartnerCertificates.as_view(), name='partner-certificates'),
+    path('partner/earnings/', views_partner.PartnerEarnings.as_view(), name='partner-earnings'),
 ] + router.urls
 

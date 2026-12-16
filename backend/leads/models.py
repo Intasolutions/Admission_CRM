@@ -36,6 +36,9 @@ class LeadStage(models.Model):
         ('paperwork', 'Paperwork pipeline'),
     ]
     pipeline = models.CharField(max_length=10, choices=PIPELINE_CHOICES, default='none')
+    # Plain words shown to outside users instead of the internal stage name. Empty = a sensible default.
+    partner_label = models.CharField(max_length=60, blank=True, default='')
+    student_label = models.CharField(max_length=60, blank=True, default='')
 
     class Meta:
         ordering = ['order']

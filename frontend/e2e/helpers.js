@@ -5,7 +5,7 @@ export const PASSWORD = 'E2e-pass-123';
 export const USERS = {
   admin: 'e2e_admin', manager: 'e2e_manager', sales1: 'e2e_sales1', sales2: 'e2e_sales2',
   pw: 'e2e_pw', fin: 'e2e_fin', mkt: 'e2e_mkt',
-  partner: 'e2e_partner', student: 'e2e_student',
+  partner: 'e2e_partner', partner2: 'e2e_partner2', student: 'e2e_student',
 };
 
 let counter = 0;
@@ -98,12 +98,18 @@ export async function courseId(api, name = 'E2E B.Sc Nursing') {
  * Take a brand-new lead all the way to "Fee Paid & Seat Converted" like the real teams do.
  * `salesWorkers` (api clients) each do some work; the lead is passed to the next one in turn.
  */
-export async function convertSeat({ admin, salesUsers = ['sales1'], course, name, extra = {}, stopBeforeWin = false }) {
+export async function convertSeat({ admin, salesUsers = ['sales1'], course, name, extra = {}, stopBeforeWin = false, existingLead = null }) {
   const sales = [];
   for (const who of salesUsers) sales.push({ who, api: await client(who) });
   const ids = {};
   for (const { who } of sales) ids[who] = await userId(admin, USERS[who]);
-  const lead = await makeLead(admin, { name: name || uniq('Seat '), course, assigned_to: ids[salesUsers[0]], ...extra });
+  let lead = existingLead;
+  if (lead) {
+    const set = await admin.patch(`leads/${lead.id}/`, { assigned_to: ids[salesUsers[0]], course });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+  } else {
+    lead = await makeLead(admin, { name: name || uniq('Seat '), course, assigned_to: ids[salesUsers[0]], ...extra });
+  }
   const steps = [...SALES_STAGES];
   for (let i = 0; i < salesUsers.length; i += 1) {
     if (i > 0) await admin.patch(`leads/${lead.id}/`, { assigned_to: ids[salesUsers[i]] });

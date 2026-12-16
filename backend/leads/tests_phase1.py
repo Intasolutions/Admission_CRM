@@ -249,8 +249,12 @@ class RolesAndExternalTests(PipelineBase):
         student = make_user('stud', 'student')
         for user in (partner, student):
             c = self.as_user(user)
-            for url in ('/api/leads/', '/api/documents/', '/api/users/me/', '/api/stages/', '/api/lost-reasons/', '/api/rbac/catalog/'):
+            for url in ('/api/leads/', '/api/documents/', '/api/users/', '/api/stages/', '/api/lost-reasons/', '/api/rbac/catalog/'):
                 self.assertEqual(c.get(url).status_code, 403, f'{user.username} {url}')
+            # the one staff endpoint they may use: their OWN profile (the app needs it to sign in)
+            me = c.get('/api/users/me/')
+            self.assertEqual((me.status_code, me.json()['username']), (200, user.username))
+            self.assertEqual(c.get(f'/api/users/{self.admin.id}/').status_code, 403)
 
     def test_role_pipeline_access_is_editable_validated_and_audited(self):
         role = Role.objects.get(key='marketer')

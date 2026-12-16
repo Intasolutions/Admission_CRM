@@ -36,7 +36,7 @@ My Earnings never counted shares waiting for Admin.
 | 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
 | 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
 | 4 Catalog and public website | DONE (needs owner review) | test/e2e-suite | 244 backend tests, 17 browser tests (05-catalog-website), lint + build pass |
-| 5 B2B partner portal | not started | | |
+| 5 B2B partner portal | DONE (needs owner review) | test/e2e-suite | 264 backend tests, 15 browser tests (06-partner-portal), lint + build pass |
 | 6 Student portal | not started | | |
 | 7 Dashboards and hardening | not started | | |
 | 8 WhatsApp and AI | not started (needs outside accounts) | | |
@@ -100,3 +100,14 @@ Phase 3 is DONE. Not yet covered by browser testing (only lint, build and API te
 - [x] Browser tests `frontend/e2e/05-catalog-website.spec.js`
 Notes: public pages live under `/site` (the CRM keeps `/`). `Course.is_active` = usable in the CRM; `Course.status` = published on the website.
 Not done on purpose: hostel fees and scholarships in the catalog (owner has not answered); the Login page ignores `?portal=` until Phases 5/6.
+
+
+## Phase 5 checklist (B2B partner portal) - DONE
+- [x] Migration 0040: `LeadStage.partner_label` / `student_label` (plain words outside users see; blank = automatic from `portal.py`)
+- [x] API `/api/partner/{leads,leads/<id>,leads/<id>/certificates,earnings}/` in `views_partner.py`; `partner_leads(user)` is the ONE place deciding what a partner sees (own leads, not yet paid out)
+- [x] Tier set by the server: both certificates = Tier 2, anything less = Tier 1; certificates stored as `cert_10th`/`cert_12th` documents (Paperwork/Admin only); adding the missing one later upgrades the lead
+- [x] Duplicate phone gives one generic message (never says who owns it); bad files rejected by content
+- [x] `HasPerm.allow_external` can now be a set of action names; `UserViewSet.allow_external = {'me'}` so outside users can load their own profile (every other staff endpoint still 403)
+- [x] Frontend: portal shell for outside users (`ProtectedLayout` sends `b2b_partner` to `/partner`, never the staff app), pages `pages/portal/Partner*.jsx`, Admin stage form has "Words partners/students see", Login shows which portal when opened from the website
+- [x] Browser tests `frontend/e2e/06-partner-portal.spec.js`
+Notes: seeded browser-test users now include e2e_partner, e2e_partner2, e2e_student. A partner's commission uses the Tier 1/Tier 2 percentages of the split rule (Phase 3).

@@ -179,6 +179,7 @@ REST_FRAMEWORK = {
         'login': os.environ.get('DJANGO_LOGIN_RATE', '10/min'),
         'sheet_import': os.environ.get('DJANGO_SHEET_IMPORT_RATE', '120/min'),
         'public_inquiry': os.environ.get('DJANGO_INQUIRY_RATE', '20/min'),
+        'partner_submit': os.environ.get('DJANGO_PARTNER_RATE', '60/min'),
     },
     # Number of reverse proxies (nginx) in front of Django, so throttling sees the client IP
     'NUM_PROXIES': env_int('DJANGO_NUM_PROXIES', 0 if DEBUG else 1),

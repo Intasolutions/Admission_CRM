@@ -65,7 +65,9 @@ const Login = () => {
             style={{ margin: '0 auto 16px', display: 'block' }}
           />
           <h1 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>Sign in</h1>
-          <p style={{ color: '#475569' }}>Welcome back, please log in to continue</p>
+          <p style={{ color: '#475569' }}>
+            {{ partner: 'Referral partner login', student: 'Student login' }[searchParams.get('portal')] || 'Welcome back, please log in to continue'}
+          </p>
         </div>
 
         {error && (
