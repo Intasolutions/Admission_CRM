@@ -610,8 +610,25 @@ const LeadDetails = () => {
   if (loading) return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', gap: '12px', fontSize: '18px', color: 'var(--brand-blue)' }}><div className="loading-spinner"></div>Loading Lead Details...</div>;
   if (!lead) return <div style={{ padding: '40px', textAlign: 'center' }}><AlertCircle size={48} color="var(--danger)" style={{ marginBottom: '16px', display: 'block', margin: '0 auto' }} /> <h2>Lead not found.</h2> <button onClick={() => navigate('/leads')} className="btn-secondary" style={{ marginTop: '20px' }}>Go back</button></div>;
 
+  const handleClaim = async () => {
+    try {
+      await api.post(`leads/${id}/claim/`);
+      toast.success('You now own this lead');
+      fetchData();
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not claim this lead'));
+    }
+  };
+  const inSharedQueue = !lead.assigned_to && !isExitLead && !isClosedLead && (canEditLead || canChangeStage);
+
   return (
     <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
+      {inSharedQueue && (
+        <div role="note" className="glass-card" style={{ padding: '12px 16px', marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+          <span>This lead is in the shared Sales queue. Nobody owns it yet.</span>
+          <button type="button" className="btn-primary" onClick={handleClaim}>Claim this lead</button>
+        </div>
+      )}
       <div className="page-header-responsive" style={{ marginBottom: isMobile ? '24px' : '32px' }}>
         <button 
           onClick={() => navigate('/leads')}

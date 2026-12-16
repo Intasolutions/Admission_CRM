@@ -406,8 +406,8 @@ const LeadModal = ({
           </div>
           {courses.length > 0 && (
             <div>
-              <label htmlFor="lead-course" style={labelStyle}>Course</label>
-              <select id="lead-course" className="glass-input" value={formData.course} onChange={e => setField('course', e.target.value)}>
+              <label htmlFor="lead-course-pick" style={labelStyle}>Course (for commission)</label>
+              <select id="lead-course-pick" className="glass-input" value={formData.course} onChange={e => setField('course', e.target.value)}>
                 <option value="">-- Not chosen --</option>
                 {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>

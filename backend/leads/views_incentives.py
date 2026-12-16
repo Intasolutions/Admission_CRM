@@ -22,17 +22,41 @@ from .rbac import has_perm
 PCT_FIELDS = ['marketer_pct', 'sales_pct', 'paperwork_pct', 'admin_pct', 'b2b_tier1_pct', 'b2b_tier2_pct']
 
 
+CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_total', 'fee_structure', 'status']
+
+
 class CourseSerializer(serializers.ModelSerializer):
+    college_name = serializers.ReadOnlyField(source='college.name', default=None)
+
     class Meta:
         model = Course
-        fields = ['id', 'name', 'commissionable_amount', 'is_active']
+        fields = ['id', 'name', 'commissionable_amount', 'is_active', 'slug', 'college_name'] + CATALOG_FIELDS
+        read_only_fields = ['slug']
+
+    def _can(self, code):
+        request = self.context.get('request')
+        return request is not None and has_perm(request.user, code)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        request = self.context.get('request')
-        if request is not None and not has_perm(request.user, 'incentives.configure') \
-                and not has_perm(request.user, 'incentives.view_all'):
+        if not self._can('incentives.configure') and not self._can('incentives.view_all'):
             data.pop('commissionable_amount', None)  # staff pick a course; only managers see the money
+        return data
+
+    def validate(self, data):
+        # Money fields and website fields have separate owners (both Admin by default)
+        if not self._can('incentives.configure'):
+            data.pop('commissionable_amount', None)
+        if not self._can('catalog.manage'):
+            for field in CATALOG_FIELDS:
+                data.pop(field, None)
+        status = data.get('status', getattr(self.instance, 'status', 'draft'))
+        college = data.get('college', getattr(self.instance, 'college', None))
+        if status == 'active' and college is None:
+            raise serializers.ValidationError({'college': 'Choose the college before publishing this course.'})
+        fee = data.get('fee_total')
+        if fee is not None and fee < 0:
+            raise serializers.ValidationError({'fee_total': 'The fee cannot be negative.'})
         return data
 
 
@@ -40,19 +64,28 @@ class CourseViewSet(viewsets.ModelViewSet):
     permission_classes = [HasPerm]
     serializer_class = CourseSerializer
     pagination_class = None
-    perm_map = {'list': AUTHENTICATED, 'retrieve': AUTHENTICATED, 'create': 'incentives.configure',
-                'update': 'incentives.configure', 'partial_update': 'incentives.configure', 'destroy': 'incentives.configure'}
+    _write = AnyOf('incentives.configure', 'catalog.manage')
+    perm_map = {'list': AUTHENTICATED, 'retrieve': AUTHENTICATED, 'create': _write,
+                'update': _write, 'partial_update': _write, 'destroy': _write, 'archive': 'catalog.manage'}
 
     def get_queryset(self):
-        queryset = Course.objects.all()
-        if not has_perm(self.request.user, 'incentives.configure'):
+        queryset = Course.objects.select_related('college')
+        if not has_perm(self.request.user, 'incentives.configure') and not has_perm(self.request.user, 'catalog.manage'):
             queryset = queryset.filter(is_active=True)
         return queryset
 
     def perform_destroy(self, instance):
         if instance.leads.exists() or instance.accrual_set_exists():
-            raise ValidationError('This course is used by leads. Turn it off instead of deleting it.')
+            raise ValidationError('This course is used by leads. Turn it off or archive it instead of deleting it.')
         instance.delete()
+
+    @action(detail=True, methods=['post'])
+    def archive(self, request, pk=None):
+        """Take the course off the website without deleting anything."""
+        course = self.get_object()
+        course.status = 'archived'
+        course.save(update_fields=['status'])
+        return Response(self.get_serializer(course).data)
 
 
 Course.accrual_set_exists = lambda self: IncentiveAccrual.objects.filter(course=self).exists()
@@ -143,7 +176,10 @@ class IncentiveViewSet(viewsets.ViewSet):
         entries = IncentiveEntry.objects.filter(beneficiary=user).exclude(status='reversed').select_related('lead').order_by('-id')
         payable = entries.filter(status='payable').aggregate(t=Sum('amount'))['t'] or Decimal('0')
         paid = entries.filter(status='settled').aggregate(t=Sum('amount'))['t'] or Decimal('0')
-        waiting = entries.filter(status='awaiting_allocation').count()
+        # Shares Admin still has to decide have no owner yet: count the ones this person helped earn
+        waiting = sum(
+            1 for e in IncentiveEntry.objects.filter(status='awaiting_allocation').select_related('lead')
+            if any(p['user'].id == user.id for p in incentives.contributors(e.lead, e.role)))
         receipts = Settlement.objects.filter(beneficiary=user).select_related('beneficiary', 'finance_user')[:50]
         return Response({'payable': m(payable), 'paid': m(paid), 'waiting_for_allocation': waiting,
                          'entries': [_entry_row(e) for e in entries[:200]],

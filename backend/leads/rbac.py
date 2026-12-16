@@ -85,6 +85,9 @@ CATALOG = [
         ('incentives.configure', 'Set course amounts and split percentages', 'Choose the commissionable amount per course and how it is shared.', [], True),
         ('incentives.allocate', 'Decide who earns shared commissions', 'When several people worked a lead, choose who gets the Sales and Paperwork shares.', ['leads.view'], True),
     ]},
+    {'key': 'catalog', 'label': 'Course catalog and website', 'description': 'Colleges, courses, fees and brochures shown on the public website.', 'permissions': [
+        ('catalog.manage', 'Manage colleges, courses and brochures', 'Create, edit, publish and archive what the public website shows.', [], True),
+    ]},
     {'key': 'finance', 'label': 'Finance', 'description': 'Paying commissions.', 'permissions': [
         ('finance.settle', 'Settle (mark paid) incentives', 'Pay a person and reset their payable balance to zero. Recorded permanently.', ['incentives.view_all'], True),
         ('finance.view_ledger', 'See the settlement ledger', 'Open the permanent record of every payment and download statements.', [], False),

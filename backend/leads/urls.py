@@ -10,6 +10,8 @@ from rest_framework.routers import DefaultRouter
 from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSet
 from .views_vault import LostReasonViewSet, LostVaultViewSet
 from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
+from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
+from . import views_public
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
@@ -32,6 +34,9 @@ router.register(r'lost-vault', LostVaultViewSet, basename='lost-vault')
 router.register(r'courses', CourseViewSet, basename='course')
 router.register(r'split-rules', SplitRuleViewSet, basename='split-rule')
 router.register(r'incentives', IncentiveViewSet, basename='incentive')
+router.register(r'colleges', CollegeViewSet, basename='college')
+router.register(r'course-intakes', CourseIntakeViewSet, basename='course-intake')
+router.register(r'brochures', BrochureViewSet, basename='brochure')
 router.register(r'rbac/audit', RoleAuditLogViewSet, basename='rbac-audit')
 
 # Explicit paths must come BEFORE the router: otherwise `leads/<pk>/` swallows
@@ -40,5 +45,15 @@ urlpatterns = [
     path('leads/sheet_import/', SheetImportView.as_view(), name='sheet-import'),
     path('rbac/catalog/', CatalogView.as_view(), name='rbac-catalog'),
     path('rbac/matrix/', MatrixView.as_view(), name='rbac-matrix'),
+    # Public website API (no login, read-only, plus the inquiry form)
+    path('public/colleges/', views_public.colleges, name='public-colleges'),
+    path('public/colleges/<slug:slug>/', views_public.college_detail, name='public-college'),
+    path('public/courses/', views_public.courses, name='public-courses'),
+    path('public/courses/<slug:slug>/', views_public.course_detail, name='public-course'),
+    path('public/compare/', views_public.compare, name='public-compare'),
+    path('public/cities/', views_public.cities, name='public-cities'),
+    path('public/brochures/<int:pk>/download/', views_public.brochure_download, name='public-brochure'),
+    path('public/sitemap.xml', views_public.sitemap, name='public-sitemap'),
+    path('public/inquiries/', views_public.inquiry, name='public-inquiry'),
 ] + router.urls
 

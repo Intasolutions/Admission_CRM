@@ -1,0 +1,270 @@
+"""Phase 4 public API (no login). Strict, hand-written serializers: nothing internal is ever exposed
+(no commissionable amount, no split rules, no staff, no lead data)."""
+import re
+
+from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.http import FileResponse, Http404, HttpResponse
+from rest_framework import serializers
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+
+from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadStage
+from .utils_phone import InvalidPhone, normalize_phone
+
+PUBLIC = dict(authentication_classes=[], permission_classes=[AllowAny])
+MAX_COMPARE = 4
+MAX_INQUIRY_BYTES = 20 * 1024
+
+
+def public_colleges():
+    return College.objects.filter(status='active')
+
+
+def public_courses():
+    """A course is public only while it AND its college are active."""
+    return Course.objects.filter(status='active', college__status='active').select_related('college')
+
+
+def public_brochures():
+    return Brochure.objects.filter(
+        Q(college__status='active', course__isnull=True) |
+        Q(course__status='active', course__college__status='active')).select_related('college', 'course')
+
+
+def _cacheable(response, seconds=60):
+    response['Cache-Control'] = f'public, max-age={seconds}'
+    return response
+
+
+def brochure_row(b):
+    return {'id': b.id, 'title': b.title, 'url': f'/api/public/brochures/{b.id}/download/'}
+
+
+def college_brief(c):
+    return {'id': c.id, 'slug': c.slug, 'name': c.name, 'city': c.city, 'state': c.state, 'country': c.country,
+            'accreditation': c.accreditation}
+
+
+def college_row(c, with_detail=False):
+    row = {**college_brief(c), 'course_count': getattr(c, 'public_course_count', None)}
+    if with_detail:
+        courses = public_courses().filter(college=c)
+        row.update({
+            'description': c.description, 'website': c.website,
+            'courses': [course_row(x) for x in courses],
+            'brochures': [brochure_row(b) for b in public_brochures().filter(college=c, course__isnull=True)],
+        })
+    return row
+
+
+def course_row(c, with_detail=False):
+    row = {'id': c.id, 'slug': c.slug, 'name': c.name, 'duration': c.duration,
+           'fee_total': None if c.fee_total is None else f'{c.fee_total:.2f}',
+           'college': college_brief(c.college) if c.college_id else None}
+    if with_detail:
+        row.update({
+            'description': c.description, 'eligibility': c.eligibility, 'fee_structure': c.fee_structure,
+            'intakes': [{'label': i.label, 'start_date': i.start_date, 'application_deadline': i.application_deadline}
+                        for i in c.intakes.all()],
+            'brochures': [brochure_row(b) for b in public_brochures().filter(course=c)],
+        })
+    return row
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def colleges(request):
+    queryset = public_colleges().annotate(
+        public_course_count=Count('courses', filter=Q(courses__status='active'), distinct=True))
+    city = (request.query_params.get('city') or '').strip()
+    q = (request.query_params.get('q') or '').strip()
+    if city:
+        queryset = queryset.filter(city__iexact=city)
+    if q:
+        queryset = queryset.filter(Q(name__icontains=q) | Q(city__icontains=q) | Q(description__icontains=q))
+    return _cacheable(Response([college_row(c) for c in queryset[:200]]))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def college_detail(request, slug):
+    college = public_colleges().filter(slug=slug).first()
+    if college is None:
+        raise Http404
+    return _cacheable(Response(college_row(college, with_detail=True)))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def courses(request):
+    queryset = public_courses()
+    params = request.query_params
+    q = (params.get('q') or '').strip()
+    if q:
+        queryset = queryset.filter(Q(name__icontains=q) | Q(college__name__icontains=q) | Q(description__icontains=q))
+    college = (params.get('college') or '').strip()
+    if college:
+        queryset = queryset.filter(college__slug=college)
+    city = (params.get('city') or '').strip()
+    if city:
+        queryset = queryset.filter(college__city__iexact=city)
+    for key, lookup in (('min_fee', 'fee_total__gte'), ('max_fee', 'fee_total__lte')):
+        value = params.get(key)
+        if value:
+            try:
+                queryset = queryset.filter(**{lookup: float(value)})
+            except ValueError:
+                pass
+    return _cacheable(Response([course_row(c) for c in queryset.order_by('name')[:200]]))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def course_detail(request, slug):
+    course = public_courses().filter(slug=slug).prefetch_related('intakes').first()
+    if course is None:
+        raise Http404
+    return _cacheable(Response(course_row(course, with_detail=True)))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def compare(request):
+    """Side by side: ?slugs=a,b,c (2 to 4 courses)."""
+    slugs = [s for s in (request.query_params.get('slugs') or '').split(',') if s.strip()][:MAX_COMPARE]
+    found = {c.slug: c for c in public_courses().filter(slug__in=slugs).prefetch_related('intakes')}
+    return _cacheable(Response([course_row(found[s], with_detail=True) for s in slugs if s in found]))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def cities(request):
+    names = sorted({c for c in public_colleges().values_list('city', flat=True) if c})
+    return _cacheable(Response(names))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def brochure_download(request, pk):
+    brochure = public_brochures().filter(pk=pk).first()
+    if brochure is None:
+        raise Http404
+    try:
+        handle = brochure.file.open('rb')
+    except (FileNotFoundError, ValueError):
+        raise Http404
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', brochure.title)[:80] or 'brochure'
+    response = FileResponse(handle, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{safe}.pdf"'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def sitemap(request):
+    base = getattr(settings, 'PUBLIC_SITE_URL', '').rstrip('/') or request.build_absolute_uri('/').rstrip('/')
+    urls = [f'{base}/site', f'{base}/site/colleges', f'{base}/site/courses']
+    urls += [f'{base}/site/colleges/{c.slug}' for c in public_colleges()]
+    urls += [f'{base}/site/courses/{c.slug}' for c in public_courses()]
+    body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + \
+           ''.join(f'  <url><loc>{u}</loc></url>\n' for u in urls) + '</urlset>\n'
+    return HttpResponse(body, content_type='application/xml')
+
+
+# ── Inquiry form ─────────────────────────────────────────────────────────────
+
+THANKS = 'Thank you! Our counselor will contact you shortly.'
+
+
+class InquirySerializer(serializers.Serializer):
+    name = serializers.CharField(min_length=2, max_length=100)
+    phone = serializers.CharField(max_length=30)
+    email = serializers.CharField(max_length=254, required=False, allow_blank=True)
+    course = serializers.CharField(max_length=80, required=False, allow_blank=True)   # course slug
+    college = serializers.CharField(max_length=80, required=False, allow_blank=True)  # college slug
+    message = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+    website = serializers.CharField(max_length=200, required=False, allow_blank=True)  # honeypot: real people leave it empty
+
+    def validate_name(self, value):
+        value = ' '.join(value.split())
+        if len(value) < 2 or re.fullmatch(r'[\W\d_]+', value):
+            raise serializers.ValidationError('Enter your name.')
+        return value
+
+    def validate_phone(self, value):
+        try:
+            phone = normalize_phone(value, strict=True)
+        except InvalidPhone:
+            phone = None
+        if not phone or not (10 <= len(phone) <= 15):
+            raise serializers.ValidationError('Enter a valid phone number.')
+        return phone
+
+    def validate_email(self, value):
+        value = value.strip()
+        if value:
+            try:
+                validate_email(value)
+            except DjangoValidationError:
+                raise serializers.ValidationError('Enter a valid email address.')
+        return value
+
+
+@api_view(['POST'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
+def inquiry(request):
+    """A visitor asks about a course: creates a lead in the shared Sales queue (source Website).
+    Always answers the same friendly message, so nobody can learn which phone numbers we already have."""
+    if len(request.body or b'') > MAX_INQUIRY_BYTES:
+        return Response({'detail': 'That message is too large.'}, status=413)
+    serializer = InquirySerializer(data=request.data if isinstance(request.data, dict) else {})
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    if data.get('website'):                       # a bot filled the hidden field: pretend it worked
+        return Response({'ok': True, 'message': THANKS}, status=201)
+
+    course = public_courses().filter(slug=data.get('course')).first() if data.get('course') else None
+    college = course.college if course else (public_colleges().filter(slug=data.get('college')).first() if data.get('college') else None)
+    phone = data['phone']
+    note = ' | '.join(x for x in [
+        f'Asked about {course.name} at {course.college.name}' if course else (f'Asked about {college.name}' if college else ''),
+        data.get('message', '').strip()] if x)
+
+    existing = Lead.objects.filter(phone=phone).first()
+    if existing is not None:
+        LeadAuditLog.objects.create(lead=existing, user=None, action='Website Inquiry Repeated', new_value=note[:500] or 'Asked again on the website')
+        return Response({'ok': True, 'message': THANKS}, status=201)
+
+    stage = LeadStage.objects.filter(pipeline__in=['sales', 'none'], kind='open').order_by('order').first() \
+        or LeadStage.objects.order_by('order').first()
+    try:
+        with transaction.atomic():
+            lead = Lead.objects.create(
+                name=data['name'][:255], phone=phone, email=data.get('email') or None, stage=stage, assigned_to=None,
+                source='website', lead_source='Website', course=course,
+                company=(course.name if course else None), preferred_course_text=(course.name if course else None))
+            if note:
+                LeadAuditLog.objects.create(lead=lead, user=None, action='Website Inquiry', new_value=note[:500])
+    except IntegrityError:
+        pass   # the same phone arrived at the same moment: one lead is enough
+    return Response({'ok': True, 'message': THANKS}, status=201)
+
+
+inquiry.cls.throttle_scope = 'public_inquiry'

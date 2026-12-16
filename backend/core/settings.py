@@ -122,7 +122,8 @@ WSGI_APPLICATION = 'core.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # DJANGO_DB_PATH lets the end-to-end browser tests use a throw-away database
+        'NAME': os.environ.get('DJANGO_DB_PATH') or BASE_DIR / 'db.sqlite3',
     }
 }
 
@@ -156,7 +157,7 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_DIRS = []
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.environ['DJANGO_MEDIA_ROOT']) if os.environ.get('DJANGO_MEDIA_ROOT') else BASE_DIR / 'media'
 if TESTING:
     # Never let the test suite write uploads into the real media folder
     MEDIA_ROOT = Path(tempfile.mkdtemp(prefix='crm-test-media-'))
@@ -177,6 +178,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'login': os.environ.get('DJANGO_LOGIN_RATE', '10/min'),
         'sheet_import': os.environ.get('DJANGO_SHEET_IMPORT_RATE', '120/min'),
+        'public_inquiry': os.environ.get('DJANGO_INQUIRY_RATE', '20/min'),
     },
     # Number of reverse proxies (nginx) in front of Django, so throttling sees the client IP
     'NUM_PROXIES': env_int('DJANGO_NUM_PROXIES', 0 if DEBUG else 1),

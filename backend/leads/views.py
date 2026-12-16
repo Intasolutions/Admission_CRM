@@ -446,6 +446,16 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 LeadAuditLog.objects.filter(lead=new_instance, action="Stage Changed").order_by('-timestamp', '-id').first(),
                 evidence_documents, evidence_calls)
 
+        if old_stage != new_stage:
+            # Written BEFORE the handoff record below, so a Sales rep's move into the handoff stage
+            # counts as Sales work, not as Paperwork work, when incentives look at who worked the lead.
+            Activity.objects.create(
+                lead=new_instance,
+                user=user,
+                activity_type='task',
+                note=f"Lead moved from {old_stage.name if old_stage else 'New Lead'} to {new_stage.name if new_stage else 'New Lead'}."
+            )
+
         if old_stage != new_stage and new_stage is not None and new_stage.kind == 'won':
             incentives.accrue(new_instance, actor=user)  # the split, in the same transaction as the stage change
 
@@ -463,12 +473,6 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             if new_stage is not None and new_stage.kind in CLOSED_KINDS:
                 Reminder.objects.filter(lead=new_instance, status='pending').delete()
 
-            Activity.objects.create(
-                lead=new_instance,
-                user=user,
-                activity_type='task',
-                note=f"Lead moved from {old_stage.name if old_stage else 'New Lead'} to {new_stage.name if new_stage else 'New Lead'}."
-            )
             process_workflows(new_instance, trigger_type='stage_change', trigger_value=str(new_stage.id) if new_stage else None, user=user)
 
     @action(detail=False, methods=['post'])

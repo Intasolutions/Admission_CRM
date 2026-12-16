@@ -61,6 +61,7 @@ const Leads = () => {
   const canBulkStage = can('leads.bulk_actions') && can('leads.change_stage');
   const canBulkAssign = can('leads.bulk_actions') && can('leads.assign');
   const canDelete = can('leads.delete');
+  const canClaim = can('leads.edit') || can('leads.change_stage');
   const canSelect = canBulkStage || canBulkAssign || canDelete;
   // The user list feeds the assignee pickers and the assigned-to / created-by filters
   const canListUsers = canAny(['leads.assign', 'users.view']);
@@ -303,6 +304,17 @@ const Leads = () => {
     } catch (err) {
       console.error(err);
       toast.error(extractApiError(err, 'Failed to delete lead'));
+    }
+  };
+
+  // Take a lead from the shared Sales queue (nobody owns it yet)
+  const handleClaim = async (lead) => {
+    try {
+      await api.post(`leads/${lead.id}/claim/`);
+      toast.success(`You now own ${lead.name}`);
+      fetchLeads(pagination.current);
+    } catch (err) {
+      toast.error(extractApiError(err, 'Could not claim this lead'));
     }
   };
 
@@ -754,6 +766,12 @@ const Leads = () => {
                       }}>
                         {lead.stage_name || 'Inbox'}
                       </span>
+                      {!lead.assigned_to && !lead.is_final && canClaim && (
+                        <div style={{ marginTop: '6px' }}>
+                          <span style={{ fontSize: '11px', color: '#64748b', marginRight: '8px' }}>Shared queue</span>
+                          <button type="button" className="btn-primary" aria-label={`Claim ${lead.name || 'lead'}`} onClick={() => handleClaim(lead)} style={{ padding: '3px 10px', fontSize: '11px', borderRadius: '6px' }}>Claim</button>
+                        </div>
+                      )}
                       {lead.lost_reason && (
                         <div style={{ marginTop: '6px', fontSize: '11px', color: '#dc2626', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           <AlertCircle size={10} /> {lead.lost_reason}

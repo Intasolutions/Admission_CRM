@@ -471,18 +471,97 @@ class ImportBatch(models.Model):
 
 # ── Incentives & Finance (Phase 3) ──────────────────────────────────────────
 
-class Course(models.Model):
-    """A course with its commissionable amount. Phase 4 extends this into the public catalog."""
+PUBLISH_CHOICES = [('draft', 'Draft (not on the website)'), ('active', 'Active (on the website)'), ('archived', 'Archived')]
+
+
+def _unique_slug(model, text, instance=None, fallback='item'):
+    """A URL-safe slug that no other row of ``model`` uses."""
+    from django.utils.text import slugify
+    base = (slugify(text) or fallback)[:60]
+    slug, n = base, 2
+    others = model.objects.exclude(pk=instance.pk) if instance is not None and instance.pk else model.objects.all()
+    while others.filter(slug=slug).exists():
+        slug = f'{base}-{n}'
+        n += 1
+    return slug
+
+
+class College(models.Model):
+    """A college shown on the public website (Phase 4). Only ``status='active'`` is public."""
     name = models.CharField(max_length=255)
-    commissionable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    is_active = models.BooleanField(default=True)
+    slug = models.SlugField(max_length=80, unique=True, blank=True)
+    city = models.CharField(max_length=100, blank=True, default='')
+    state = models.CharField(max_length=100, blank=True, default='')
+    country = models.CharField(max_length=100, blank=True, default='India')
+    description = models.TextField(blank=True, default='')
+    accreditation = models.CharField(max_length=255, blank=True, default='')
+    website = models.URLField(blank=True, default='')
+    status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['name']
 
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = _unique_slug(College, self.name, self, 'college')
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.name
+
+
+class Course(models.Model):
+    """A course with its commissionable amount (Phase 3) and, from Phase 4, its public catalog page.
+    ``is_active`` = usable inside the CRM; ``status`` = published on the website (public only when 'active')."""
+    name = models.CharField(max_length=255)
+    commissionable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Catalog (Phase 4). Existing courses start as drafts, so nothing is published by accident.
+    college = models.ForeignKey(College, on_delete=models.PROTECT, null=True, blank=True, related_name='courses')
+    slug = models.SlugField(max_length=80, unique=True, null=True, blank=True)
+    description = models.TextField(blank=True, default='')
+    eligibility = models.TextField(blank=True, default='')
+    duration = models.CharField(max_length=100, blank=True, default='')
+    fee_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    fee_structure = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = _unique_slug(Course, self.name, self, 'course')
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
+class CourseIntake(models.Model):
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='intakes')
+    label = models.CharField(max_length=100)
+    start_date = models.DateField(null=True, blank=True)
+    application_deadline = models.DateField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['start_date', 'id']
+
+
+class Brochure(models.Model):
+    """A PDF brochure for a college and/or a course. Public only while its college/course is."""
+    title = models.CharField(max_length=200)
+    file = models.FileField(upload_to='brochures/')
+    college = models.ForeignKey(College, on_delete=models.CASCADE, null=True, blank=True, related_name='brochures')
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, null=True, blank=True, related_name='brochures')
+    uploaded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
 
 
 class SplitRule(models.Model):

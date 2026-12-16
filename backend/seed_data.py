@@ -44,6 +44,9 @@ def seed():
     for name, color, order, is_final, probability, kind, pipeline in stages:
         LeadStage.objects.create(name=name, color=color, order=order, is_final=is_final,
                                  probability=probability, kind=kind, pipeline=pipeline)
+    # Pipelines only separate the teams when the Sales role is limited to the Sales stages
+    # (Paperwork's role is already limited to Paperwork by migration 0033).
+    Role.objects.filter(key='sales').update(pipeline_access='sales')
     print(f"Created {len(stages)} default lead stages")
 
 if __name__ == '__main__':

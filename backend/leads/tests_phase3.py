@@ -255,6 +255,23 @@ class AllocationTests(FinanceBase):
         self.assertEqual(r.status_code, 400)
         self.assertEqual([e.beneficiary.username for e in self.entries(lead, role='sales')], ['sales2'])
 
+    def test_the_rep_who_hands_off_is_sales_work_not_paperwork_work(self):
+        # Found by the browser tests: the auto "Lead moved from..." note was written after the
+        # handoff record, so the Sales rep who handed off was counted as a Paperwork contributor.
+        lead = self.make_lead('HandoffNote', '9500000090', stage='S2', assigned_to=self.sales1, course=self.course)
+        make_evidence(lead, self.sales1)
+        self.assertEqual(self.move(self.sales1, lead, 'Handoff').status_code, 200)
+        self.assertEqual({c['user'].username for c in incentives.contributors(lead, 'sales')}, {'sales1'})
+        self.assertEqual(incentives.contributors(lead, 'paperwork'), [])
+
+    def test_my_earnings_counts_shares_waiting_for_admin_that_i_helped_earn(self):
+        lead = self.two_sales_lead('9500000091')
+        for user in (self.sales1, self.sales2):
+            self.assertEqual(self.as_user(user).get('/api/incentives/my/').json()['waiting_for_allocation'], 1)
+        self.assertEqual(self.as_user(self.pw).get('/api/incentives/my/').json()['waiting_for_allocation'], 0)
+        self.post_alloc(self.admin, lead, splits=[{'user': self.sales1.id, 'percent': 100}])
+        self.assertEqual(self.as_user(self.sales2).get('/api/incentives/my/').json()['waiting_for_allocation'], 0)
+
     def test_contributors_exclude_people_who_only_viewed(self):
         lead = self.two_sales_lead('9500000008')
         names = {c['user'].username for c in incentives.contributors(lead, 'sales')}
