@@ -21,23 +21,29 @@ def seed():
     if LeadStage.objects.exists():
         return
 
-    # Initial Lead Stages: (name, color, order, is_final, probability, kind)
-    # The business rules follow each stage's `kind`, never its name (rename freely).
+    # Initial Lead Stages (BRD 4.3): (name, color, order, is_final, probability, kind, pipeline)
+    # The business rules follow each stage's `kind` and `pipeline`, never its name (rename freely).
+    # "Handoff to Paperwork" is the first Paperwork-pipeline stage: the moment a lead enters it,
+    # Sales loses access and Paperwork gains it.
     stages = [
-        ('New Lead', '#3b82f6', 1, False, 10, 'open'),
-        ('Contacted', '#8b5cf6', 2, False, 20, 'open'),
-        ('Qualified', '#10b981', 3, False, 40, 'open'),
-        ('Follow-up', '#f59e0b', 4, False, 50, 'open'),
-        ('Proposal Sent', '#6366f1', 5, False, 60, 'open'),
-        ('Negotiation', '#f43f5e', 6, False, 80, 'open'),
-        ('Closed Won', '#22c55e', 7, True, 100, 'won'),
-        ('Closed Lost', '#ef4444', 8, True, 0, 'lost'),
-        ('Next Intake', '#eab308', 9, True, 0, 'next_intake'),
-        ('Domestic', '#0ea5e9', 10, True, 0, 'domestic'),
+        ('New Lead', '#3b82f6', 1, False, 10, 'open', 'sales'),
+        ('Contact Initiated', '#8b5cf6', 2, False, 20, 'open', 'sales'),
+        ('Counseling Done', '#10b981', 3, False, 35, 'open', 'sales'),
+        ('Course & College Selected', '#f59e0b', 4, False, 50, 'open', 'sales'),
+        ('Handoff to Paperwork', '#6366f1', 5, False, 60, 'handoff', 'paperwork'),
+        ('Document Collection', '#0ea5e9', 6, False, 65, 'open', 'paperwork'),
+        ('10th & 12th Verification', '#06b6d4', 7, False, 70, 'open', 'paperwork'),
+        ('Application Submitted', '#14b8a6', 8, False, 80, 'open', 'paperwork'),
+        ('Offer Letter Received', '#84cc16', 9, False, 90, 'open', 'paperwork'),
+        ('Fee Paid & Seat Converted', '#22c55e', 10, False, 100, 'won', 'paperwork'),
+        ('Class Started (Closed)', '#16a34a', 11, True, 100, 'closed', 'paperwork'),
+        ('Lost', '#ef4444', 12, True, 0, 'lost', 'none'),
+        ('Next Intake', '#eab308', 13, True, 0, 'next_intake', 'none'),
+        ('Domestic', '#0ea5e9', 14, True, 0, 'domestic', 'none'),
     ]
-    for name, color, order, is_final, probability, kind in stages:
+    for name, color, order, is_final, probability, kind, pipeline in stages:
         LeadStage.objects.create(name=name, color=color, order=order, is_final=is_final,
-                                 probability=probability, kind=kind)
+                                 probability=probability, kind=kind, pipeline=pipeline)
     print(f"Created {len(stages)} default lead stages")
 
 if __name__ == '__main__':

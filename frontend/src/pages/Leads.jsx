@@ -12,7 +12,8 @@ import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Dialog from '../components/ui/Dialog';
-import { confirmDialog, promptDialog } from '../components/ui/confirm';
+import { confirmDialog } from '../components/ui/confirm';
+import { askExitReason } from '../api/lostReasons';
 
 // Visually hidden but still focusable / keyboard operable
 const visuallyHidden = {
@@ -321,27 +322,19 @@ const Leads = () => {
       }
     }
 
-    let lostReason = null;
+    let exitAnswer = null;
     if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
-      const reason = await promptDialog({
-        title: `Move to ${targetStage.name}`,
-        message: 'A reason is mandatory for this stage.',
-        label: 'Reason',
-        placeholder: 'Why is this lead moving to this stage?',
-        required: true,
-        multiline: true,
-      });
-      if (reason === null || reason.trim() === '') {
+      exitAnswer = await askExitReason(targetStage);
+      if (!exitAnswer) {
         toast.error('A reason is required for this stage.');
         return;
       }
-      lostReason = reason.trim();
     }
 
     setIsBulkSaving(true);
     try {
       const payload = { ids: selectedLeads, stage: targetStageId };
-      if (lostReason) payload.lost_reason = lostReason;
+      if (exitAnswer) Object.assign(payload, exitAnswer);
       const res = await api.post('leads/bulk_update/', payload);
       reportBulkResult(res, 'updated');
       setSelectedLeads([]);

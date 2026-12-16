@@ -9,11 +9,11 @@ import PermissionTree from './PermissionTree';
 import { Banner, ColorDot, LockedBadge, PermChip, ScopePicker, SystemBadge } from './RbacControls';
 import { PRESET_COLORS, diffSets, displayName, isDanger, labelOf, scopeLabel } from './catalog';
 
-const FIELD_LABELS = { name: 'Name', description: 'Description', color: 'Colour', lead_scope: 'Lead scope' };
+const FIELD_LABELS = { name: 'Name', description: 'Description', color: 'Colour', lead_scope: 'Lead scope', pipeline_access: 'Team pipeline' };
 const FIELDS = Object.keys(FIELD_LABELS);
 
 const blankRole = () => ({
-  form: { name: '', description: '', color: PRESET_COLORS[0], lead_scope: 'own' },
+  form: { name: '', description: '', color: PRESET_COLORS[0], lead_scope: 'own', pipeline_access: 'all' },
   perms: new Set(),
 });
 
@@ -23,6 +23,7 @@ const fromRole = (role, index) => ({
     description: role.description || '',
     color: role.color || PRESET_COLORS[0],
     lead_scope: role.lead_scope || 'own',
+    pipeline_access: role.pipeline_access || 'all',
   },
   perms: new Set(role.is_locked ? index.allCodes : role.permissions || []),
 });
@@ -325,6 +326,13 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
               disabled={readOnly}
               legend="Which leads can people with this role see?"
             />
+            <ScopePicker
+              value={form.pipeline_access}
+              onChange={(v) => setField('pipeline_access', v)}
+              scopes={index.pipelines}
+              disabled={readOnly}
+              legend="Which team's stages can they work in?"
+            />
           </section>
 
           {role && !isNew && (
@@ -419,7 +427,7 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
             <h4>Details</h4>
             <ul role="list">
               {diff.fields.map((k) => {
-                const fmt = (v) => (k === 'lead_scope' ? scopeLabel(index, v) : v || '(empty)');
+                const fmt = (v) => (k === 'lead_scope' ? scopeLabel(index, v) : k === 'pipeline_access' ? (index.pipelines.find((p) => p.key === v)?.label || v) : v || '(empty)');
                 return (
                   <li key={k}>
                     <strong>{FIELD_LABELS[k]}:</strong>{' '}

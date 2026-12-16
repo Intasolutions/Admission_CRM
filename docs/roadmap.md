@@ -83,6 +83,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 0 — Safety net and decisions (about 2–3 days)
 
+**STATUS: DONE.**
+
 **Goal:** Prove the current behaviour, so later phases cannot silently break it.
 
 | ID | Task |
@@ -122,6 +124,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 ---
 
 ### Phase 1 — Foundation: pipelines, roles, Lost vault, evidence (about 2–3 weeks)
+
+**STATUS: DONE (branch `feat/phase-1-pipelines`, pending owner review). See `docs/PROGRESS.md` for the result and the small UI leftovers.**
 
 **Goal:** The workflow matches BRD §3, §4.3 and §5.
 

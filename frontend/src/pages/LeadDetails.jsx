@@ -15,7 +15,8 @@ import api from '../api/client';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import Dialog from '../components/ui/Dialog';
-import { confirmDialog, promptDialog } from '../components/ui/confirm';
+import { confirmDialog } from '../components/ui/confirm';
+import { askExitReason } from '../api/lostReasons';
 
 // Stage kinds (spec §7). Rules are never inferred from stage names.
 // Exit kinds need a reason and block follow-ups for users without leads.view_closed.
@@ -292,20 +293,12 @@ const LeadDetails = () => {
 
     if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
       setShowOptions(false);
-      const reason = await promptDialog({
-        title: `Move to "${targetStage.name}"`,
-        message: 'A reason is required before a lead can be moved to this stage.',
-        label: 'Reason',
-        placeholder: 'E.g. Joined another institute, budget constraints...',
-        required: true,
-        multiline: true,
-        confirmText: 'Move lead',
-      });
-      if (!reason) {
+      const answer = await askExitReason(targetStage, { leadName: lead?.name });
+      if (!answer) {
         toast.error('Stage not changed: a reason is required for this stage.');
         return;
       }
-      payload.lost_reason = reason;
+      payload = { ...payload, ...answer };
     }
 
     setUpdatingStage(true);

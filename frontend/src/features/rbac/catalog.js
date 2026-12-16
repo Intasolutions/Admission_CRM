@@ -18,10 +18,10 @@ export const ACTION_LABELS = {
   user_deactivated: 'User deactivated',
 };
 
-const EMPTY = { modules: [], scopes: [] };
+const EMPTY = { modules: [], scopes: [], pipelines: [] };
 
 export function buildCatalogIndex(catalog) {
-  const { modules = [], scopes = [] } = catalog || EMPTY;
+  const { modules = [], scopes = [], pipelines = [] } = catalog || EMPTY;
   const byCode = new Map();
   const moduleOf = new Map();
   const directDependents = new Map();
@@ -41,6 +41,7 @@ export function buildCatalogIndex(catalog) {
   return {
     modules,
     scopes,
+    pipelines,
     byCode,
     moduleOf,
     directDependents,

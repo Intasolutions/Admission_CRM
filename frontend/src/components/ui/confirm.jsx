@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConfirmView, PromptView } from './ConfirmViews';
+import { ConfirmView, PromptView, LostReasonView } from './ConfirmViews';
 
 /**
  * Mounts a component into a fresh root, and unmounts it once it resolves.
@@ -71,6 +71,29 @@ export function promptDialog({
       required={required}
       defaultValue={defaultValue}
       multiline={multiline}
+      confirmText={confirmText}
+      cancelText={cancelText}
+      onDone={finish}
+    />
+  ));
+}
+
+/**
+ * lostReasonDialog({ title, message, reasons }) => Promise<{ lost_reason_ref, lost_reason }|null>
+ * Pick a reason from the standard Lost list (and a note when that reason needs one).
+ */
+export function lostReasonDialog({
+  title = 'Mark as Lost',
+  message = '',
+  reasons = [],
+  confirmText = 'Mark as Lost',
+  cancelText = 'Cancel',
+} = {}) {
+  return mountDialog((finish) => (
+    <LostReasonView
+      title={title}
+      message={message}
+      reasons={reasons}
       confirmText={confirmText}
       cancelText={cancelText}
       onDone={finish}

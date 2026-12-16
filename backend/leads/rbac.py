@@ -133,6 +133,7 @@ def catalog_payload():
                             for code, label, description, req, danger in m['permissions']],
         } for m in CATALOG],
         'scopes': [dict(s) for s in SCOPES],
+        'pipelines': [dict(p) for p in PIPELINES],
     }
 
 

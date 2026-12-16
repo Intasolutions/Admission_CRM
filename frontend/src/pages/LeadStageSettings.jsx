@@ -13,6 +13,8 @@ const STAGE_KINDS = [
     { value: 'won', label: 'Won / Enrolled', help: 'The lead enrolled. Counts as a conversion in reports.', color: '#166534', bg: '#dcfce7' },
     { value: 'lost', label: 'Lost', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#991b1b', bg: '#fee2e2' },
     { value: 'next_intake', label: 'Next intake', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#92400e', bg: '#fef3c7' },
+    { value: 'handoff', label: 'Handoff to Paperwork', help: 'The moment a lead enters this stage, Sales hands it to Paperwork: the Sales owner is released and Sales loses access. Set the pipeline to Paperwork.', color: '#115e59', bg: '#ccfbf1' },
+    { value: 'closed', label: 'Class started (closed)', help: 'The admission is complete. The lead is locked: only an Admin can still change it.', color: '#3730a3', bg: '#e0e7ff' },
     { value: 'domestic', label: 'Domestic', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Stays visible to everyone who can see the lead.', color: '#1e40af', bg: '#dbeafe' },
 ];
 const kindInfo = (kind) => STAGE_KINDS.find(k => k.value === kind) || STAGE_KINDS[0];
@@ -39,7 +41,26 @@ const StageKindField = ({ id, value, onChange }) => (
     </div>
 );
 
-const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open' };
+const PIPELINES = [
+    { value: 'none', label: 'Not tied to a team', help: 'Every role whose lead access covers the lead can see it.' },
+    { value: 'sales', label: 'Sales pipeline', help: 'Worked by the Sales team. Hidden from Paperwork-only roles.' },
+    { value: 'paperwork', label: 'Paperwork pipeline', help: 'Worked by the Paperwork team. Hidden from Sales-only roles.' },
+];
+
+// "Team" select: which team works leads in this stage
+const StagePipelineField = ({ id, value, onChange }) => (
+    <div>
+        <label htmlFor={id} style={labelStyle}>Team</label>
+        <select id={id} className="glass-input" value={value || 'none'} onChange={e => onChange(e.target.value)}>
+            {PIPELINES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+        </select>
+        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.4 }}>
+            {(PIPELINES.find(p => p.value === (value || 'none')) || PIPELINES[0]).help}
+        </p>
+    </div>
+);
+
+const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open', pipeline: 'none' };
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
@@ -135,7 +156,8 @@ const LeadStageSettings = () => {
             color: stage.color || DEFAULT_STAGE.color,
             is_final: stage.is_final,
             probability: stage.probability,
-            kind: stage.kind || 'open'
+            kind: stage.kind || 'open',
+            pipeline: stage.pipeline || 'none'
         });
     };
 
@@ -233,6 +255,7 @@ const LeadStageSettings = () => {
                             </div>
 
                             <StageKindField id="new-stage-kind" value={newStage.kind} onChange={kind => setNewStage({ ...newStage, kind })} />
+                            <StagePipelineField id="new-stage-pipeline" value={newStage.pipeline} onChange={pipeline => setNewStage({ ...newStage, pipeline })} />
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--accent-soft)', padding: '12px', borderRadius: '8px' }}>
                                 <input
@@ -331,6 +354,7 @@ const LeadStageSettings = () => {
                                             </div>
 
                                             <StageKindField id={`edit-kind-${stage.id}`} value={editFormData.kind} onChange={kind => setEditFormData({ ...editFormData, kind })} />
+                                            <StagePipelineField id={`edit-pipeline-${stage.id}`} value={editFormData.pipeline} onChange={pipeline => setEditFormData({ ...editFormData, pipeline })} />
 
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                                 <input
@@ -355,7 +379,9 @@ const LeadStageSettings = () => {
                                             <div style={{ flex: 1, minWidth: 0 }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                                     <span style={{ fontWeight: '700', fontSize: '16px' }}>{stage.name}</span>
-                                                    <KindBadge kind={stage.kind} />
+                                                    <KindBadge kind={stage.kind} />{stage.pipeline && stage.pipeline !== 'none' && (
+                                                        <span style={{ fontSize: '11px', marginLeft: '6px', color: 'var(--text-secondary)', fontWeight: 700, textTransform: 'uppercase' }}>{stage.pipeline}</span>
+                                                    )}
                                                     {stage.is_final && <span style={{ fontSize: '11px', color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '10px', fontWeight: '800' }}>FINAL</span>}
                                                 </div>
                                                 <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>Order: {stage.order}</div>

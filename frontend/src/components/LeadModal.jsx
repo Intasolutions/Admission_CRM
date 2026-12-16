@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Dialog from './ui/Dialog';
+import { fetchLostReasons } from '../api/lostReasons';
 
 const EMPTY_FORM = {
   name: '',
@@ -14,6 +15,7 @@ const EMPTY_FORM = {
   assigned_to: '',
   deal_value: 0,
   lost_reason: '',
+  lost_reason_ref: '',
   campaign: '',
   custom_data: {}
 };
@@ -70,6 +72,7 @@ const LeadModal = ({
   const [phoneDuplicateError, setPhoneDuplicateError] = useState(null);
   const [isCheckingPhone, setIsCheckingPhone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [lostReasons, setLostReasons] = useState([]);
 
   const stages = stagesProp ?? fetchedStages;
   const users = usersProp ?? fetchedUsers;
@@ -80,6 +83,10 @@ const LeadModal = ({
   const hasUsersProp = usersProp !== undefined;
   const hasCampaignsProp = campaignsProp !== undefined;
   const hasCustomFieldsProp = customFieldsProp !== undefined;
+
+  useEffect(() => {
+    if (isOpen) fetchLostReasons().then(setLostReasons).catch(() => setLostReasons([]));
+  }, [isOpen]);
 
   // Fetch only the option lists the parent did not provide
   useEffect(() => {
@@ -120,6 +127,7 @@ const LeadModal = ({
         assigned_to: lead.assigned_to || '',
         deal_value: lead.deal_value || 0,
         lost_reason: lead.lost_reason || '',
+        lost_reason_ref: lead.lost_reason_ref || '',
         campaign: lead.campaign || '',
         custom_data: customDataMap
       });
@@ -188,7 +196,8 @@ const LeadModal = ({
         ...formData,
         stage: formData.stage === "" ? null : formData.stage,
         assigned_to: formData.assigned_to === "" ? null : formData.assigned_to,
-        campaign: formData.campaign === "" ? null : formData.campaign
+        campaign: formData.campaign === "" ? null : formData.campaign,
+        lost_reason_ref: formData.lost_reason_ref === "" ? null : formData.lost_reason_ref
       };
       // Only send what this user may change; never send masked contact values back
       if (contactMasked) { delete submissionData.phone; delete submissionData.email; }
@@ -196,7 +205,12 @@ const LeadModal = ({
       if (!canDealValue) delete submissionData.deal_value;
       if (!canChangeCampaign) delete submissionData.campaign;
       if (!canPickStage) delete submissionData.stage;
-      if (!isExitStage) delete submissionData.lost_reason;
+      if (!isExitStage) { delete submissionData.lost_reason; delete submissionData.lost_reason_ref; }
+      else if (isLostStage && lostReasons.length) {
+        if (!submissionData.lost_reason_ref) { toast.error('Choose a reason from the list.'); setSaving(false); return; }
+        // the server builds the stored reason from the list item + note
+        if (editLead && String(editLead.lost_reason_ref || '') === String(submissionData.lost_reason_ref)) delete submissionData.lost_reason;
+      } else { delete submissionData.lost_reason_ref; }
 
       if (editLead) {
         await api.patch(`leads/${editLead.id}/`, submissionData);
@@ -216,6 +230,7 @@ const LeadModal = ({
 
   const selectedStage = stages.find(s => String(s.id) === String(formData.stage));
   const isExitStage = Boolean(selectedStage && EXIT_KINDS.includes(selectedStage.kind));
+  const isLostStage = Boolean(selectedStage && selectedStage.kind === 'lost');
 
   const setField = (key, value) => setFormData(prev => ({ ...prev, [key]: value }));
   const setCustom = (fieldId, value) => setFormData(prev => ({ ...prev, custom_data: { ...prev.custom_data, [fieldId]: value } }));
@@ -386,15 +401,33 @@ const LeadModal = ({
 
         {isExitStage && (
           <div style={{ marginBottom: '16px' }}>
-            <label htmlFor="lead-lost-reason" style={labelStyle}>Status Reason <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
+            {isLostStage && lostReasons.length > 0 && (
+              <>
+                <label htmlFor="lead-lost-reason-ref" style={labelStyle}>Lost reason <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
+                <select
+                  id="lead-lost-reason-ref"
+                  required
+                  className="glass-input"
+                  style={{ width: '100%', marginBottom: '10px' }}
+                  value={formData.lost_reason_ref}
+                  onChange={e => setField('lost_reason_ref', e.target.value)}
+                >
+                  <option value="">Choose a reason…</option>
+                  {lostReasons.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </>
+            )}
+            <label htmlFor="lead-lost-reason" style={labelStyle}>
+              {isLostStage && lostReasons.length > 0 ? 'Note' : 'Status Reason'}{!(isLostStage && lostReasons.length > 0) && <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}> *</span>}
+            </label>
             <textarea
               id="lead-lost-reason"
-              required
+              required={!(isLostStage && lostReasons.length > 0)}
               className="glass-input"
               style={{ minHeight: '80px', width: '100%', resize: 'vertical' }}
               value={formData.lost_reason}
               onChange={e => setField('lost_reason', e.target.value)}
-              placeholder="Reason for moving to this stage..."
+              placeholder={isLostStage && lostReasons.length > 0 ? 'Details (required for "Other")' : 'Reason for moving to this stage...'}
             />
           </div>
         )}

@@ -7,7 +7,7 @@ import api from '../api/client';
 import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
-import { promptDialog } from '../components/ui/confirm';
+import { askExitReason } from '../api/lostReasons';
 
 const PHONE_MAX = 768;      // below this, stages stack vertically
 const SHELL_COMPACT = 1024; // at/below this the app shell shows the mobile header instead of the desktop top bar
@@ -209,20 +209,12 @@ const Pipeline = () => {
     const isExit = EXIT_KINDS.includes(targetStage.kind);
     const payload = { stage: targetStage.id };
     if (isExit) {
-      const reason = await promptDialog({
-        title: `Move to ${targetStage.name}`,
-        message: `A reason is mandatory when moving "${currentLead.name || 'this lead'}" to this stage.`,
-        label: 'Reason',
-        placeholder: 'Why is this lead moving to this stage?',
-        required: true,
-        multiline: true,
-        confirmText: 'Move lead',
-      });
-      if (reason === null || reason.trim() === '') {
+      const answer = await askExitReason(targetStage, { leadName: currentLead.name });
+      if (!answer) {
         toast.error('A reason is required for this stage.');
         return;
       }
-      payload.lost_reason = reason.trim();
+      Object.assign(payload, answer);
     }
 
     const previousStage = currentLead.stage;

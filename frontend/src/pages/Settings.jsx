@@ -90,6 +90,13 @@ const CARDS = [
     to: '/settings/stages',
   },
   {
+    perm: 'settings.lost_reasons',
+    icon: Globe,
+    title: 'Lost Reasons',
+    description: 'Edit the standard list of reasons staff choose when a lead is marked Lost.',
+    to: '/settings/lost-reasons',
+  },
+  {
     perm: 'settings.workflows',
     icon: Zap,
     title: 'Automation',

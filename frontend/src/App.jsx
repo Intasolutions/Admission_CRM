@@ -28,6 +28,8 @@ const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
+const LostVault = lazy(() => import('./pages/LostVault'));
+const LostReasonSettings = lazy(() => import('./pages/LostReasonSettings'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
 
 const APP_NAME = 'Admission CRM';
@@ -92,7 +94,7 @@ const AccessDenied = () => (
 // Permission codes that open the Settings hub (spec §8).
 const SETTINGS_HUB_PERMS = [
   'settings.stages', 'settings.custom_fields', 'settings.workflows', 'settings.integrations',
-  'users.view', 'roles.view',
+  'settings.lost_reasons', 'users.view', 'roles.view',
 ];
 
 // Route guard: `perm` must be granted (or any of `anyOf`). Same checks the sidebar uses.
@@ -130,6 +132,7 @@ const NAV_GROUPS = [
       { to: '/leads', icon: Users, label: 'All Leads', perm: 'leads.view', match: (p) => p === '/leads' || /^\/leads\/\d+/.test(p) },
       { to: '/pipeline', icon: SquareKanban, label: 'Pipeline', perm: 'pipeline.view' },
       { to: '/archive', icon: Archive, label: 'Lost & Next Intake', perm: 'reports.lost' },
+      { to: '/lost-vault', icon: ShieldAlert, label: 'Lost Vault', perm: 'vault.view' },
       { to: '/leads/import', icon: Upload, label: 'Import Leads', perm: 'leads.import' },
     ],
   },
@@ -626,6 +629,12 @@ function App() {
           </Route>
           <Route element={<RequirePerm perm="reports.lost" />}>
             <Route path="archive" element={<LostTaskReport />} />
+          </Route>
+          <Route element={<RequirePerm perm="vault.view" />}>
+            <Route path="lost-vault" element={<LostVault />} />
+          </Route>
+          <Route element={<RequirePerm perm="settings.lost_reasons" />}>
+            <Route path="settings/lost-reasons" element={<LostReasonSettings />} />
           </Route>
           <Route element={<RequirePerm perm="campaigns.view" />}>
             <Route path="campaigns" element={<Campaigns />} />

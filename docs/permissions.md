@@ -183,3 +183,49 @@ report: holders of `users.view`, `leads.assign`, `tasks.assign_others`, `tasks.v
   `DELETE ?reassign_to=`), `GET|PATCH rbac/matrix/`, `GET rbac/audit/`,
   `GET users/{id}/effective_permissions/`, `GET users/me/` (includes `permissions`,
   `lead_scope`, `role`, `role_name`, `role_color`, `is_superuser`).
+
+
+## Pipelines, Lost Vault and proof (Phase 1)
+
+### Team pipelines
+Every stage has a **team**: *Sales*, *Paperwork* or *Not tied to a team*. Every role has a
+**team pipeline** setting next to its lead access:
+
+| Role setting | They can work leads in |
+|---|---|
+| **Every team** (default for all older roles, so nothing changed on upgrade) | any stage |
+| **Sales team only** | Sales stages and stages not tied to a team |
+| **Paperwork team only** | Paperwork stages and stages not tied to a team |
+
+A stage of type **Handoff to Paperwork** belongs to the Paperwork team. The moment a lead enters it,
+the Sales owner is released, a handoff record is written, and Sales-only roles lose access to the
+lead everywhere (lists, search, board, documents, calls, history, direct links). Only an Admin can
+send a lead back from Paperwork to Sales. A stage of type **Class started (closed)** locks the lead:
+only an Admin can still change it.
+
+### Lost leads
+- Marking a lead **Lost** needs a reason from the standard list (**Settings → Lost reasons**; "Other" needs a note) **and** proof.
+- Lost leads disappear from every non-Admin view, including their documents, calls, notes and follow-ups.
+- The **Lost Vault** (`vault.view`) lists them for Admin; **Restore** (`vault.restore`) needs a stage and a written reason and is recorded in the lead's history.
+
+### Proof
+Changing a stage or setting/changing a follow-up date needs fresh proof: a **call recording** (mp3, wav, m4a, ogg)
+or a **proof file** (jpg, png, pdf). Other documents can still be uploaded but do not open the gate, and 10th/12th certificates
+never count as proof. One upload approves one change. The lead history shows which files approved each change.
+
+### Certificates
+10th / 12th certificates are only listed and downloadable with *See 10th and 12th certificates*
+(`documents.view_certificates`): Paperwork and Admin by default.
+
+### New built-in roles
+| Role | Lead access | Team | Notes |
+|---|---|---|---|
+| **Paperwork Team** (`paperwork`) | all | Paperwork only | Sales Rep-like rights plus certificates |
+| **Finance Team** (`finance`) | none | every | Payment screens come in a later phase |
+| **B2B Partner** (`b2b_partner`) | none | every | *External*: portal only |
+| **Student** (`student`) | none | every | *External*: portal only |
+
+**External roles** can never use the staff screens or APIs; only portal endpoints that opt in can serve them.
+
+### New permissions
+`vault.view`, `vault.restore`, `documents.view_certificates`, `settings.lost_reasons` (Administrator only by default).

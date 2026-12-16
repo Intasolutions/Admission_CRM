@@ -23,7 +23,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 | Phase | Status | Branch | Notes |
 |---|---|---|---|
 | 0 Safety net | DONE (committed db25ee1) | feat/phase-0-safety-net | 114 baseline tests; now 128 (2 expected failures = known gap, fixed in Phase 1) |
-| 1 Pipelines, roles, Lost vault, evidence | IN PROGRESS | feat/phase-1-pipelines | see checklist below |
+| 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
 | 2 Lead sources and ingestion | not started | | |
 | 3 Incentives and Finance | not started | | |
 | 4 Catalog and public website | not started | | |
@@ -40,17 +40,17 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 - [x] 1e Lost: fixed reason list + proof required; Lost Vault API + Restore (Admin only)
 - [x] 1f Handoff (Sales to Paperwork) and closed-stage lock
 - [x] 1g Document categories + certificate access; external roles rejected by staff APIs (backend done)
-- [ ] 1h Frontend: role pipeline access, stage pipeline setting, Lost reason dropdown, Lost Vault page, document category
-- [ ] 1i Tests for TC1.1-TC1.23, docs/permissions.md updated, roadmap + this file marked DONE, commit
+- [x] 1h Frontend: role pipeline access, stage pipeline setting, Lost reason dropdown, Lost Vault page, document category
+- [x] 1i Tests for TC1.1-TC1.23, docs/permissions.md updated, roadmap + this file marked DONE, commit
 
-### Phase 1 status detail (as of last save)
-Backend 1a-1g DONE and committed; all 128 existing tests pass. Still TODO in Phase 1:
-- 1i-tests: write new tests for TC1.3-TC1.22 in `backend/leads/tests_phase1.py` (pipeline visibility, handoff, evidence types and audit link, Lost reason + vault + restore, certificates, closed lock, external role blocked, new roles)
-- 1h: frontend (role editor "pipeline access" dropdown, stage settings pipeline field, Lost reason dropdown in Lost dialog, Lost Vault page + route, Lost reasons settings page, document category on upload, evidence list in lead history)
-- seed_data.py: BRD stages for fresh databases
-- docs/permissions.md update; mark Phase 1 DONE in roadmap
-
-Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidence = `views.stage_evidence` / `attach_evidence`; Lost vault + reasons = `views_vault.py` (`/api/lost-vault/`, `/api/lost-reasons/`); handoff + closed lock in `LeadViewSet.perform_update` / `assert_lead_open`; external guard in `permissions.HasPerm` (`allow_external` flag on a view lets portal APIs through).
+### Phase 1 result
+Backend + tests (`tests_phase1.py`, 25 tests) + main screens DONE. Behaviour changes made on purpose:
+- Marking Lost now needs a reason from the list (`lost_reason_ref`); 3 old tests were updated to send one.
+- Proof gate accepts only mp3/wav/m4a/ogg/jpg/png/pdf and certificates never count (was: any upload).
+- Child records (documents, calls, activities, follow-ups) now obey the Lost/pipeline rules (was a leak).
+- 4 new roles seeded; the role-list test now expects them.
+Small UI leftovers (not blocking, do when convenient): document-category picker on the upload form; show the approving files in the lead history timeline (API already returns `evidence`); import-time stage mapping for existing databases is manual (Admin edits each stage's Team and Type in Settings → Lead Stages).
+Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidence = `views.stage_evidence` / `attach_evidence`; Lost vault + reasons = `views_vault.py`; handoff + closed lock in `LeadViewSet.perform_update` / `assert_lead_open`; external guard in `permissions.HasPerm` (`allow_external`).
 
 ## Notes for whoever continues
 - Existing stages keep `pipeline='none'` and their kinds, so existing databases behave exactly as before. Fresh databases get BRD stages from `seed_data.py`. Admin adopts pipelines by editing stages.

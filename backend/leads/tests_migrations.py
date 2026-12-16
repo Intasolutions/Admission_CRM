@@ -21,3 +21,19 @@ class RollbackRollforwardTests(MigrationTestCase):
         apps = self.migrate([LATEST])
         self.assertEqual(apps.get_model('leads', 'Lead').objects.count(), 3)
         self.assertFalse(apps.get_model('leads', 'Lead').objects.filter(stage__isnull=True).exists())
+
+
+class Phase1MigrationTests(MigrationTestCase):
+    """0032/0033: existing data is untouched; new roles and reasons are removed on rollback."""
+
+    def test_existing_roles_and_leads_unchanged_and_rollback_clean(self):
+        apps = self.migrate([('leads', '0033_seed_phase1_roles_and_reasons')])
+        Role, Reason = apps.get_model('leads', 'Role'), apps.get_model('leads', 'LostReason')
+        self.assertTrue(Role.objects.filter(key='paperwork', pipeline_access='paperwork').exists())
+        self.assertEqual(Role.objects.get(key='sales').pipeline_access, 'all')  # no behaviour change
+        self.assertTrue(Reason.objects.filter(name='Other', requires_note=True).exists())
+        apps = self.migrate([('leads', '0031_userprofile_role_fk')])
+        self.assertFalse(apps.get_model('leads', 'Role').objects.filter(key__in=['paperwork', 'finance', 'b2b_partner', 'student']).exists())
+        self.assertNotIn('vault.view', apps.get_model('leads', 'Role').objects.get(key='admin').permissions)
+        apps = self.migrate([('leads', '0033_seed_phase1_roles_and_reasons')])
+        self.assertTrue(apps.get_model('leads', 'Role').objects.filter(key='paperwork').exists())

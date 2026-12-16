@@ -55,8 +55,8 @@ class LostLeadIsolationTests(CRMTestCase):
 
     def test_cannot_write_child_records_on_it(self):
         c = self.as_user(self.sales1)
-        self.assertIn(c.post('/api/call-records/', {'lead': self.lost.id, 'duration': 5}, format='json').status_code, (400, 403))
-        self.assertIn(c.post('/api/activities/', {'lead': self.lost.id, 'activity_type': 'note', 'note': 'x'}, format='json').status_code, (400, 403))
+        self.assertEqual(c.post('/api/call-records/', {'lead': self.lost.id, 'duration': 5}, format='json').status_code, 403)
+        self.assertEqual(c.post('/api/activities/', {'lead': self.lost.id, 'activity_type': 'task', 'note': 'x'}, format='json').status_code, 403)
         self.assertEqual(Activity.objects.filter(lead=self.lost).count(), 1)
 
     def test_not_in_stats_or_export(self):
