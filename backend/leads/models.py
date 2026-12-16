@@ -24,8 +24,18 @@ class LeadStage(models.Model):
         ('lost', 'Lost'),
         ('next_intake', 'Next intake'),
         ('domestic', 'Domestic'),
+        ('handoff', 'Handoff to Paperwork'),
+        ('closed', 'Class started (closed)'),
     ]
     kind = models.CharField(max_length=20, choices=KIND_CHOICES, default='open')
+    # Which team works leads in this stage. 'none' = not tied to a team (visible to every role
+    # whose lead access covers the lead), which is what every stage was before pipelines existed.
+    PIPELINE_CHOICES = [
+        ('none', 'Not tied to a team'),
+        ('sales', 'Sales pipeline'),
+        ('paperwork', 'Paperwork pipeline'),
+    ]
+    pipeline = models.CharField(max_length=10, choices=PIPELINE_CHOICES, default='none')
 
     class Meta:
         ordering = ['order']
@@ -64,6 +74,7 @@ class Lead(models.Model):
     assigned_to = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='assigned_leads')
     stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, related_name='leads')
     lost_reason = models.TextField(null=True, blank=True)
+    lost_reason_ref = models.ForeignKey('LostReason', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
     deal_value = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     lead_score = models.IntegerField(default=0) # Calculated score
     ai_status_summary = models.TextField(null=True, blank=True) # AI generated status digest
@@ -133,6 +144,9 @@ class LeadAuditLog(models.Model):
     old_value = models.TextField(null=True, blank=True)
     new_value = models.TextField(null=True, blank=True)
     timestamp = models.DateTimeField(auto_now_add=True)
+    # The proof this change was approved with (kept even if the files are later hidden)
+    evidence_documents = models.ManyToManyField('LeadDocument', blank=True, related_name='audit_rows')
+    evidence_calls = models.ManyToManyField('CallRecord', blank=True, related_name='audit_rows')
 
     class Meta:
         ordering = ['-timestamp']
@@ -219,6 +233,15 @@ class Role(models.Model):
     is_system = models.BooleanField(default=False)  # seeded: cannot be deleted
     is_locked = models.BooleanField(default=False)  # admin: always everything, cannot be edited
     lead_scope = models.CharField(max_length=10, choices=SCOPE_CHOICES, default='own')
+    # Which team's pipeline stages the role can work in (on top of lead_scope)
+    PIPELINE_ACCESS_CHOICES = [
+        ('all', 'Every pipeline'),
+        ('sales', 'Sales pipeline only'),
+        ('paperwork', 'Paperwork pipeline only'),
+    ]
+    pipeline_access = models.CharField(max_length=10, choices=PIPELINE_ACCESS_CHOICES, default='all')
+    # Outside users (B2B partners, students): portal APIs only, never the staff APIs
+    is_external = models.BooleanField(default=False)
     permissions = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -271,6 +294,16 @@ class LeadDocument(models.Model):
     file_name = models.CharField(max_length=255)
     file_size = models.PositiveIntegerField() # in bytes
     uploaded_at = models.DateTimeField(auto_now_add=True)
+    CATEGORY_CHOICES = [
+        ('other', 'Other'),
+        ('proof', 'Proof (screenshot, receipt, slip)'),
+        ('call_recording', 'Call recording'),
+        ('cert_10th', '10th certificate'),
+        ('cert_12th', '12th certificate'),
+        ('offer_letter', 'Offer letter'),
+        ('fee_receipt', 'Fee receipt'),
+    ]
+    category = models.CharField(max_length=20, choices=CATEGORY_CHOICES, default='other')
 
     def __str__(self):
         return self.file_name
@@ -370,3 +403,29 @@ class InternalTask(models.Model):
         return self.title
 
 from .models_integrations import IntegrationSetting
+
+
+class LostReason(models.Model):
+    """The standard list of reasons a lead can be marked Lost (managed by Admin)."""
+    name = models.CharField(max_length=100, unique=True)
+    requires_note = models.BooleanField(default=False)  # e.g. "Other": a written note is mandatory
+    is_active = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.name
+
+
+class LeadHandoff(models.Model):
+    """Written when a lead moves from the Sales pipeline into Paperwork."""
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='handoffs')
+    from_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='handoffs_made')
+    from_stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    to_stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
