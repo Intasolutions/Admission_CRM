@@ -28,6 +28,7 @@ const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
+const BulkUpload = lazy(() => import('./pages/BulkUpload'));
 const LostVault = lazy(() => import('./pages/LostVault'));
 const LostReasonSettings = lazy(() => import('./pages/LostReasonSettings'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
@@ -38,6 +39,7 @@ const APP_NAME = 'Admission CRM';
 const ROUTE_TITLES = [
   ['/login', 'Sign in'],
   ['/leads/import', 'Import Leads'],
+  ['/leads/upload', 'Bulk Upload'],
   ['/leads/:id', 'Lead Details'],
   ['/leads', 'Leads'],
   ['/pipeline', 'Pipeline'],
@@ -133,6 +135,7 @@ const NAV_GROUPS = [
       { to: '/pipeline', icon: SquareKanban, label: 'Pipeline', perm: 'pipeline.view' },
       { to: '/archive', icon: Archive, label: 'Lost & Next Intake', perm: 'reports.lost' },
       { to: '/lost-vault', icon: ShieldAlert, label: 'Lost Vault', perm: 'vault.view' },
+      { to: '/leads/upload', icon: Upload, label: 'Bulk Upload', perm: 'leads.import' },
       { to: '/leads/import', icon: Upload, label: 'Import Leads', perm: 'leads.import' },
     ],
   },
@@ -614,6 +617,7 @@ function App() {
           </Route>
           <Route element={<RequirePerm perm="leads.import" />}>
             <Route path="leads/import" element={<ImportLeads />} />
+            <Route path="leads/upload" element={<BulkUpload />} />
           </Route>
           <Route element={<RequirePerm perm="pipeline.view" />}>
             <Route path="pipeline" element={<Pipeline />} />

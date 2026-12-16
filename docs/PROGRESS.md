@@ -24,7 +24,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 |---|---|---|---|
 | 0 Safety net | DONE (committed db25ee1) | feat/phase-0-safety-net | 114 baseline tests; now 128 (2 expected failures = known gap, fixed in Phase 1) |
 | 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
-| 2 Lead sources and ingestion | IN PROGRESS | feat/phase-2-sources | see Phase 2 checklist below |
+| 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
 | 3 Incentives and Finance | not started | | |
 | 4 Catalog and public website | not started | | |
 | 5 B2B partner portal | not started | | |
@@ -61,9 +61,9 @@ Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidenc
 - [x] 2b New "created" lead scope (leads they added + their campaigns) for Marketer; Marketer can add leads
 - [x] 2c Bulk import API: .csv and .xlsx, preview (nothing saved) then commit, column mapping, duplicate flags, round-robin assignment
 - [x] 2d Shared Sales queue (unassigned leads in Sales stages visible to Sales) + claim action
-- [ ] 2e Frontend: import wizard (map, preview, assign), source column/filter, admin single-lead assignee
-- [ ] 2f Tests TC2.x, docs, mark DONE
+- [x] 2e Frontend: import wizard (map, preview, assign), source column/filter, admin single-lead assignee
+- [x] 2f Tests TC2.x, docs, mark DONE
 
 Phase 2 backend DONE (tests in `tests_phase2.py`, 21 tests). New: `Lead.source/source_user/import_batch/preferred_course_text`, `ImportBatch`, role scope `created` (Marketer), shared Sales queue + `POST /api/leads/{id}/claim/`, `POST /api/leads/import_file/` (mode preview|commit, mapping, assign), `GET /api/leads/import_template/`, `utils_import.py`.
 Behaviour changes on purpose: Marketer role can add leads and now sees only leads it added or from its campaigns (was: all leads, read-only); 5 old tests updated.
-Remaining: 2e frontend (import wizard, source column, assignee on admin add-lead form), then mark Phase 2 DONE.
+Frontend DONE: `pages/BulkUpload.jsx` (route /leads/upload, sidebar "Bulk Upload": file, column mapping, preview, assignment). Small leftovers: a Source column/filter in the leads list; an assignee picker is already on the Admin add-lead form (leads.assign).

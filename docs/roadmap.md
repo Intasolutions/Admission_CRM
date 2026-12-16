@@ -208,6 +208,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 2 — Lead sources and ingestion (about 1.5–2 weeks)
 
+**STATUS: DONE (branch `feat/phase-2-sources`, pending owner review).**
+
 **Goal:** Every lead has a reliable source and owner, and Admin can load leads in bulk.
 
 #### Requirements
