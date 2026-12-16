@@ -14,8 +14,6 @@ Map of golden behaviours -> where they are tested
   TC0.14     bulk stage change                                    -> tests.BulkEndpointTests
   TC0.7, 0.15 Lost + scope on every lead-related endpoint         -> here
 """
-import unittest
-
 from .models import Activity, CallRecord, LeadDocument, Reminder
 from .testing import make_evidence
 from .tests import CRMTestCase, make_user
@@ -45,10 +43,6 @@ class LostLeadIsolationTests(CRMTestCase):
             body = c.get(f'/api/leads/{query}&no_pagination=true').json()
             self.assertNotIn(self.lost.id, {lead['id'] for lead in body}, query)
 
-    # KNOWN GAP (found in Phase 0): child endpoints scope by assignment only, so a rep assigned to
-    # a lead that later went Lost can still list its documents and log calls on it. BRD 4.3 requires
-    # a full lockout. Phase 1 (R1.6 / TC1.13) fixes it: REMOVE the decorator below then.
-    @unittest.expectedFailure
     def test_child_records_are_hidden(self):
         c = self.as_user(self.sales1)
         for url in ('documents', 'call-records', 'activities', 'reminders', 'audit-logs'):
@@ -59,10 +53,6 @@ class LostLeadIsolationTests(CRMTestCase):
             filtered = filtered.get('results', filtered) if isinstance(filtered, dict) else filtered
             self.assertEqual(filtered, [], url)
 
-    # KNOWN GAP (found in Phase 0): child endpoints scope by assignment only, so a rep assigned to
-    # a lead that later went Lost can still list its documents and log calls on it. BRD 4.3 requires
-    # a full lockout. Phase 1 (R1.6 / TC1.13) fixes it: REMOVE the decorator below then.
-    @unittest.expectedFailure
     def test_cannot_write_child_records_on_it(self):
         c = self.as_user(self.sales1)
         self.assertIn(c.post('/api/call-records/', {'lead': self.lost.id, 'duration': 5}, format='json').status_code, (400, 403))

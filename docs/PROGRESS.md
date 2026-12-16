@@ -34,8 +34,8 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 
 ## Phase 1 checklist (update as you go)
 - [x] 1a Models + migration 0032 (stage pipeline/kinds, role pipeline_access/is_external, LostReason, LeadHandoff, document category, audit evidence links)
-- [ ] 1b Data migration 0033: new roles (Paperwork, Finance, B2B Partner, Student), new permission codes, seed Lost reasons
-- [ ] 1c Visibility in ONE place (`rbac.lead_scope_q`/`can_work_on_lead`): pipeline access + Lost/closed rule for child records (removes the 2 expectedFailure markers in tests_regression.py)
+- [x] 1b Data migration 0033: new roles (Paperwork, Finance, B2B Partner, Student), new permission codes, seed Lost reasons
+- [x] 1c Visibility in ONE place (`rbac.lead_scope_q`/`can_work_on_lead`): pipeline access + Lost/closed rule for child records (removes the 2 expectedFailure markers in tests_regression.py)
 - [ ] 1d Evidence gate: BRD file types only, linked to the audit row (stage change and follow-up date)
 - [ ] 1e Lost: fixed reason list + proof required; Lost Vault API + Restore (Admin only)
 - [ ] 1f Handoff (Sales to Paperwork) and closed-stage lock

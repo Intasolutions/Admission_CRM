@@ -48,6 +48,11 @@ CATALOG = [
         ('documents.view', 'See and download documents', 'Open files attached to a lead.', ['leads.view'], False),
         ('documents.upload', 'Upload documents', 'Attach files such as certificates or call screenshots.', ['documents.view'], False),
         ('documents.delete', 'Delete documents', 'Remove files attached to a lead.', ['documents.view'], True),
+        ('documents.view_certificates', 'See 10th and 12th certificates', 'Open the 10th and 12th mark sheets. Without this, certificates are hidden from the document list.', ['documents.view'], False),
+    ]},
+    {'key': 'vault', 'label': 'Lost leads vault', 'description': 'The Admin-only place where Lost leads are kept and audited.', 'permissions': [
+        ('vault.view', 'Open the lost leads vault', 'See every lost lead with its reason and proof.', ['leads.view', 'leads.view_closed'], True),
+        ('vault.restore', 'Restore lost leads', 'Bring a lost lead back into the pipeline, with a written reason.', ['vault.view', 'leads.change_stage'], True),
     ]},
     {'key': 'calls', 'label': 'Calls', 'description': 'Records of phone calls with leads.', 'permissions': [
         ('calls.view', 'See call records', 'See logged calls and recordings.', ['leads.view'], False),
@@ -89,6 +94,7 @@ CATALOG = [
     ]},
     {'key': 'settings', 'label': 'Settings', 'description': 'How the CRM is set up.', 'permissions': [
         ('settings.stages', 'Manage pipeline stages', 'Add, rename and reorder stages.', [], False),
+        ('settings.lost_reasons', 'Manage lost reasons', 'Edit the standard list of reasons for marking a lead Lost.', [], False),
         ('settings.custom_fields', 'Manage custom fields', 'Add extra fields to lead records.', [], False),
         ('settings.workflows', 'Manage automations', 'Set up automatic actions, such as assigning or notifying.', [], False),
         ('settings.integrations', 'Manage integrations', 'Connect Google Sheets and other tools.', [], True),
@@ -102,6 +108,7 @@ SCOPES = [
     {'key': 'none', 'label': 'No leads', 'description': 'They cannot see any leads.'},
 ]
 SCOPE_KEYS = [s['key'] for s in SCOPES]
+PIPELINE_KEYS = ['all', 'sales', 'paperwork']
 
 ALL_CODES = [p[0] for module in CATALOG for p in module['permissions']]
 CODE_ORDER = {code: i for i, code in enumerate(ALL_CODES)}
@@ -196,7 +203,8 @@ def resolve(user, profile=None, include_inactive=False):
     """Compute the effective permission breakdown for ``user`` (no caching). ``profile`` may
     be passed in when it was just loaded (e.g. select_related in a list). A deactivated user
     has no permissions, unless ``include_inactive`` (for showing what they would have)."""
-    empty = {'role': None, 'from_role': [], 'granted': [], 'revoked': [], 'permissions': [], 'lead_scope': 'none'}
+    empty = {'role': None, 'from_role': [], 'granted': [], 'revoked': [], 'permissions': [], 'lead_scope': 'none',
+             'pipeline_access': 'all', 'is_external': False}
     if user is None or not getattr(user, 'is_authenticated', False):
         return empty
     if not user.is_active and not include_inactive:
@@ -206,7 +214,8 @@ def resolve(user, profile=None, include_inactive=False):
     role = profile.role if profile else None
     if user.is_superuser or (role is not None and role.is_locked):
         return {'role': role, 'profile': profile, 'from_role': list(ALL_CODES), 'granted': [], 'revoked': [],
-                'permissions': list(ALL_CODES), 'lead_scope': 'all'}
+                'permissions': list(ALL_CODES), 'lead_scope': 'all', 'pipeline_access': 'all',
+                'is_external': False}
     if role is None:
         return empty
     overrides = profile.permission_overrides or {}
@@ -223,6 +232,8 @@ def resolve(user, profile=None, include_inactive=False):
         'revoked': sort_codes(c for c in revoke if c in from_role or c in grant),
         'permissions': effective,
         'lead_scope': role.lead_scope if role.lead_scope in SCOPE_KEYS else 'none',
+        'pipeline_access': role.pipeline_access if role.pipeline_access in PIPELINE_KEYS else 'all',
+        'is_external': bool(role.is_external),
     }
 
 
@@ -259,6 +270,24 @@ def lead_scope(user):
     return _cached(user)['lead_scope'] if user is not None else 'none'
 
 
+def pipeline_access(user):
+    return _cached(user)['pipeline_access'] if user is not None else 'all'
+
+
+def is_external(user):
+    return bool(user is not None and getattr(user, 'is_authenticated', False) and _cached(user)['is_external'])
+
+
+def is_admin(user):
+    """Superusers and holders of the locked Administrator role."""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser:
+        return True
+    role = _cached(user).get('role')
+    return bool(role is not None and role.is_locked)
+
+
 def has_perm(user, code):
     if user is None or not getattr(user, 'is_authenticated', False):
         return False
@@ -289,24 +318,52 @@ def own_scope_q(user, prefix=''):
 
 
 def lead_scope_q(user, prefix=''):
+    """THE single definition of "which leads may this user see". Every lead query (lists, search,
+    pipeline, reports, exports, and child records such as documents, calls, activities and
+    follow-ups via ``prefix='lead__'``) goes through here, so a rule added here cannot be bypassed:
+
+    1. the role's lead access (all / team / own / none);
+    2. Lost, Next-intake and Domestic leads only with ``leads.view_closed``;
+    3. a Sales-only or Paperwork-only role never sees leads sitting in the other team's stages.
+    """
     scope = lead_scope(user)
-    if scope == 'all':
-        return Q()
+    if scope == 'none':
+        return Q(**{f'{prefix}pk__in': []})
     if scope == 'team':
-        return team_scope_q(user, prefix)
-    if scope == 'own':
-        return own_scope_q(user, prefix)
-    return Q(**{f'{prefix}pk__in': []})
+        q = team_scope_q(user, prefix)
+    elif scope == 'own':
+        q = own_scope_q(user, prefix)
+    else:
+        q = Q()
+    if not has_perm(user, 'leads.view_closed'):
+        q &= ~Q(**{f'{prefix}stage__kind__in': EXIT_KINDS})
+    access = pipeline_access(user)
+    if access != 'all':
+        q &= (Q(**{f'{prefix}stage__isnull': True})
+              | Q(**{f'{prefix}stage__pipeline__in': [access, 'none']}))
+    return q
+
+
+def lead_is_visible(user, lead):
+    """Python twin of the Lost and pipeline parts of ``lead_scope_q`` for one lead."""
+    stage = lead.stage
+    if stage is not None:
+        if stage.kind in EXIT_KINDS and not has_perm(user, 'leads.view_closed'):
+            return False
+        access = pipeline_access(user)
+        if access != 'all' and stage.pipeline not in (access, 'none'):
+            return False
+    return True
 
 
 def can_work_on_lead(user, lead):
     if lead is None:
         return False
     scope = lead_scope(user)
+    if scope == 'none' or not lead_is_visible(user, lead):
+        return False
     if scope == 'all':
         return True
-    if scope == 'none':
-        return False
     if lead.assigned_to_id == user.id:
         return True
     if lead.assigned_to_id is None and lead.created_by_id == user.id:

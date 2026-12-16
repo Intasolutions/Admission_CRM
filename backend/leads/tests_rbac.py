@@ -62,7 +62,9 @@ class CatalogTests(CRMTestCase):
 
 class SeededRoleTests(CRMTestCase):
     EXPECTED_SCOPES = {'admin': 'all', 'manager': 'all', 'sales': 'team', 'agent': 'team',
-                       'marketer': 'all', 'developer': 'all'}
+                       'marketer': 'all', 'developer': 'all',
+                       # added in Phase 1 (migration 0033)
+                       'paperwork': 'all', 'finance': 'none', 'b2b_partner': 'none', 'student': 'none'}
 
     def test_seeded_roles(self):
         roles = {r.key: r for r in Role.objects.all()}
