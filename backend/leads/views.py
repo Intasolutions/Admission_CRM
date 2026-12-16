@@ -27,7 +27,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
-    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch,
+    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course,
 )
 from .models_integrations import IntegrationSetting
 from . import rbac
@@ -678,8 +678,15 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         batch = ImportBatch.objects.create(
             user=request.user, file_name=upload.name[:255], assign_mode=assign['mode'], total_rows=len(raw_rows))
         leads_data = []
+        # A typed course name that matches exactly ONE real course is linked to it (so its fee/commission is known)
+        by_name = {}
+        for course_id, course_name in Course.objects.filter(is_active=True).values_list('id', 'name'):
+            by_name.setdefault(course_name.strip().lower(), []).append(course_id)
         for i, row in enumerate(new_rows):
             data = {'name': row['name'], 'phone': row['phone'], 'preferred_course_text': row['preferred_course']}
+            matches = by_name.get(row['preferred_course'].strip().lower(), [])
+            if len(matches) == 1:
+                data['course'] = matches[0]
             for key in ('email', 'place', 'qualification', 'company'):
                 if row.get(key):
                     data[key] = row[key]

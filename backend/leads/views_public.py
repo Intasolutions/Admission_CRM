@@ -37,8 +37,10 @@ def public_brochures():
         Q(course__status='active', course__college__status='active')).select_related('college', 'course')
 
 
-def _cacheable(response, seconds=60):
-    response['Cache-Control'] = f'public, max-age={seconds}'
+def _cacheable(response):
+    # Changes made by Admin must show on the website at once, so browsers and proxies may keep a copy
+    # but must ask again every time (a cheap 304-style check), never serve a stale list.
+    response['Cache-Control'] = 'public, max-age=0, must-revalidate'
     return response
 
 

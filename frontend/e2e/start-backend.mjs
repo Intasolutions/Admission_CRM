@@ -14,7 +14,7 @@ if (existsSync(db)) rmSync(db);
 
 const env = {
   ...process.env, DJANGO_DEBUG: 'True', DJANGO_DB_PATH: db, DJANGO_MEDIA_ROOT: path.join(tmp, 'media'), PYTHONIOENCODING: 'utf-8',
-  DJANGO_LOGIN_RATE: '10000/min', DJANGO_CORS_ALLOWED_ORIGINS: 'http://localhost:5183,http://127.0.0.1:5183',
+  DJANGO_LOGIN_RATE: '10000/min', DJANGO_INQUIRY_RATE: '1000/min', DJANGO_CORS_ALLOWED_ORIGINS: 'http://localhost:5183,http://127.0.0.1:5183',
 };
 delete env.DB_PASSWORD;
 for (const args of [['manage.py', 'migrate', '--noinput', '-v', '0'], ['e2e_seed.py']]) {

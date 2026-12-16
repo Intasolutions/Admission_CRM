@@ -35,7 +35,7 @@ My Earnings never counted shares waiting for Admin.
 | 1 Pipelines, roles, Lost vault, evidence | DONE (needs owner review) | feat/phase-1-pipelines | 154 backend tests pass; lint + build pass. Small UI leftovers listed below |
 | 2 Lead sources and ingestion | DONE (needs owner review) | feat/phase-2-sources | 175 backend tests pass; lint + build pass |
 | 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
-| 4 Catalog and public website | IN PROGRESS | feat/e2e-and-phase-4 (branch test/e2e-suite) | backend done (models 0038/0039, staff API, public API, inquiry, 31 tests). Remaining: staff catalog screens, public site pages, import->course link, browser tests, docs |
+| 4 Catalog and public website | DONE (needs owner review) | test/e2e-suite | 244 backend tests, 17 browser tests (05-catalog-website), lint + build pass |
 | 5 B2B partner portal | not started | | |
 | 6 Student portal | not started | | |
 | 7 Dashboards and hardening | not started | | |
@@ -88,3 +88,15 @@ Design chosen (so a new chat can continue): course amount x split rule -> `Incen
 
 Phase 3 backend DONE: engine `incentives.py`, API `views_incentives.py` (`/api/courses/`, `/api/split-rules/`, `/api/incentives/{my,master,pending,needs-allocation,allocate,settle,ledger,reverse,calculate}/` and `/api/incentives/{id}/statement/`), tests `tests_phase3.py` (36). Notes: money in JSON is always a 2-place string; Admin users are never counted as contributors; deleting a lead/user with paid records returns a clear 400. Behaviour change: converting a Paperwork-pipeline lead needs a `fee_receipt` document; `perform_update` is now atomic.
 Phase 3 is DONE. Not yet covered by browser testing (only lint, build and API tests ran): please click through Incentives, My Earnings and Finance once. Next: Phase 4 (catalog and public website). Small leftovers: document-category picker on upload, evidence files in the history timeline, Source column/filter in the leads list.
+
+
+## Phase 4 checklist (catalog + public website) - DONE
+- [x] Models `College`, `CourseIntake`, `Brochure`, `Course` extended (migrations 0038, 0039; existing courses start as drafts and get slugs)
+- [x] Staff API `/api/colleges/`, `/api/course-intakes/`, `/api/brochures/`, `/api/courses/{id}/archive/` (permission `catalog.manage`, Admin only)
+- [x] Public API `/api/public/{colleges,courses,compare,cities,brochures/<id>/download,sitemap.xml,inquiries}/` in `views_public.py` (no login, hand-written serializers, never stale)
+- [x] Inquiry form: honeypot, throttle (`DJANGO_INQUIRY_RATE`, default 20/min), dedupe by normalised phone with identical reply, 20 KB body limit; lead source Website, in the shared Sales queue
+- [x] Bulk upload links a typed course name to a real course when exactly one matches
+- [x] Staff screen `/settings/catalog` (`pages/Catalog.jsx`); public site under `/site` (`pages/public/*`): home, colleges, college page, courses with filters, course page, compare, inquiry form, Student/Partner login links, page titles and descriptions
+- [x] Browser tests `frontend/e2e/05-catalog-website.spec.js`
+Notes: public pages live under `/site` (the CRM keeps `/`). `Course.is_active` = usable in the CRM; `Course.status` = published on the website.
+Not done on purpose: hostel fees and scholarships in the catalog (owner has not answered); the Login page ignores `?portal=` until Phases 5/6.

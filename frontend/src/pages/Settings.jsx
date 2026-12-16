@@ -97,6 +97,13 @@ const CARDS = [
     to: '/settings/lost-reasons',
   },
   {
+    perm: 'catalog.manage',
+    icon: Globe,
+    title: 'Colleges, Courses and Website',
+    description: 'Add colleges, courses, fees and brochures. Active items appear on the public website at once.',
+    to: '/settings/catalog',
+  },
+  {
     perm: 'incentives.view_all',
     icon: Globe,
     title: 'Incentives',

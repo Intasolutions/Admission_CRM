@@ -241,3 +241,10 @@ never count as proof. One upload approves one change. The lead history shows whi
 | `finance.view_ledger` | Finance, Administrator | Payment history and statements |
 
 Paid records are permanent: they cannot be edited or deleted, and a lead or user with paid records cannot be deleted.
+
+## Catalog and public website (Phase 4)
+| Permission | Who has it by default | What it allows |
+|---|---|---|
+| `catalog.manage` | Administrator | Add, edit, publish and archive colleges, courses, intakes and brochures |
+
+The public website (`/site`) and its API (`/api/public/`) need no login and show only items marked **Active**. They never show commission amounts, split rules, staff names or lead data.

@@ -136,6 +136,12 @@ class PublicApiTests(CatalogBase):
                                        'fee_structure', 'intakes', 'brochures'})
         self.assertEqual(detail['fee_total'], '150000.00')
 
+    def test_responses_are_never_served_stale(self):                                         # R4.3 "immediately"
+        for path in ('courses/', 'colleges/', f'courses/{self.course.slug}/', 'cities/'):
+            header = self.public(path)['Cache-Control']
+            self.assertIn('max-age=0', header)
+            self.assertIn('must-revalidate', header)
+
     def test_public_api_needs_no_login_and_ignores_a_bad_token(self):
         from rest_framework.test import APIClient
         c = APIClient()
@@ -281,6 +287,26 @@ class InquiryTests(CatalogBase):
     def test_only_post_is_allowed(self):
         from rest_framework.test import APIClient
         self.assertEqual(APIClient().get('/api/public/inquiries/').status_code, 405)
+
+
+class ImportLinksCoursesTests(CatalogBase):
+    def upload(self, rows):
+        header = 'Student name,Phone,Preferred course\n'
+        body = header + '\n'.join(rows)
+        f = SimpleUploadedFile('l.csv', body.encode(), content_type='text/csv')
+        return self.as_user(self.admin).post('/api/leads/import_file/', {'file': f, 'mode': 'commit'}, format='multipart')
+
+    def test_a_typed_course_name_is_linked_to_the_real_course_only_when_it_is_unambiguous(self):   # T4.8
+        Course.objects.create(name='MBA', college=self.college)
+        other = College.objects.create(name='Other College')
+        Course.objects.create(name='MBA', college=other)                      # same name twice: cannot guess which
+        r = self.upload(['Ravi,9811111111,b.sc nursing ', 'Sita,9811111112,MBA', 'Gita,9811111113,Astrology'])
+        self.assertEqual(r.json()['created'], 3, r.content)
+        got = {l.name: l for l in Lead.objects.filter(phone__startswith='98111111')}
+        self.assertEqual(got['Ravi'].course_id, self.course.id)
+        self.assertIsNone(got['Sita'].course_id)
+        self.assertIsNone(got['Gita'].course_id)
+        self.assertEqual(got['Gita'].preferred_course_text, 'Astrology')       # the typed text is always kept
 
 
 class Phase4MigrationTests(MigrationTestCase):

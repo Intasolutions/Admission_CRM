@@ -35,6 +35,14 @@ const Incentives = lazy(() => import('./pages/Incentives'));
 const MyEarnings = lazy(() => import('./pages/MyEarnings'));
 const Finance = lazy(() => import('./pages/Finance'));
 const RolesPermissions = lazy(() => import('./pages/RolesPermissions'));
+const Catalog = lazy(() => import('./pages/Catalog'));
+const PublicLayout = lazy(() => import('./pages/public/PublicLayout'));
+const SiteHome = lazy(() => import('./pages/public/SiteHome'));
+const SiteColleges = lazy(() => import('./pages/public/SiteColleges'));
+const SiteCollege = lazy(() => import('./pages/public/SiteCollege'));
+const SiteCourses = lazy(() => import('./pages/public/SiteCourses'));
+const SiteCourse = lazy(() => import('./pages/public/SiteCourse'));
+const SiteCompare = lazy(() => import('./pages/public/SiteCompare'));
 
 const APP_NAME = 'Admission CRM';
 
@@ -66,6 +74,7 @@ const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navig
 const useDocumentTitle = () => {
   const { pathname } = useLocation();
   useEffect(() => {
+    if (pathname.startsWith('/site')) return; // the public website sets its own titles
     const match = ROUTE_TITLES.find(([pattern]) => matchPath({ path: pattern, end: true }, pathname));
     document.title = match ? `${match[1]} · ${APP_NAME}` : `Page not found · ${APP_NAME}`;
   }, [pathname]);
@@ -613,6 +622,14 @@ function App() {
       <Toaster position="top-right" />
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/site" element={<Suspense fallback={<PageLoader />}><PublicLayout /></Suspense>}>
+          <Route index element={<SiteHome />} />
+          <Route path="colleges" element={<SiteColleges />} />
+          <Route path="colleges/:slug" element={<SiteCollege />} />
+          <Route path="courses" element={<SiteCourses />} />
+          <Route path="courses/:slug" element={<SiteCourse />} />
+          <Route path="compare" element={<SiteCompare />} />
+        </Route>
         <Route element={<ProtectedLayout />}>
           <Route index element={<RootDashboard />} />
 
@@ -650,6 +667,9 @@ function App() {
           </Route>
           <Route element={<RequirePerm perm="incentives.view_all" />}>
             <Route path="settings/incentives" element={<Incentives />} />
+          </Route>
+          <Route element={<RequirePerm perm="catalog.manage" />}>
+            <Route path="settings/catalog" element={<Catalog />} />
           </Route>
           <Route element={<RequirePerm perm="settings.lost_reasons" />}>
             <Route path="settings/lost-reasons" element={<LostReasonSettings />} />

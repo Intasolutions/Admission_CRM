@@ -333,6 +333,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 4 — Catalog CMS and public website (about 3 weeks)
 
+**STATUS: DONE (pending owner review).**
+
 **Goal:** Admin publishes colleges, courses, fees and brochures; a public site shows them and captures inquiries.
 
 #### Requirements
