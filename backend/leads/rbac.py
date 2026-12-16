@@ -357,6 +357,10 @@ def lead_scope_q(user, prefix=''):
     if access != 'all':
         q &= (Q(**{f'{prefix}stage__isnull': True})
               | Q(**{f'{prefix}stage__pipeline__in': [access, 'none']}))
+    if access == 'sales' and scope in ('team', 'own'):
+        # The shared Sales queue: nobody owns it yet, so every Sales user can see and claim it
+        q |= (Q(**{f'{prefix}assigned_to__isnull': True, f'{prefix}stage__pipeline': 'sales'})
+              & ~Q(**{f'{prefix}stage__kind__in': EXIT_KINDS}))
     return q
 
 
@@ -380,6 +384,9 @@ def can_work_on_lead(user, lead):
         return False
     if scope == 'all':
         return True
+    if (pipeline_access(user) == 'sales' and scope in ('team', 'own') and lead.assigned_to_id is None
+            and lead.stage is not None and lead.stage.pipeline == 'sales'):
+        return True  # shared Sales queue
     if scope == 'created':
         return bool(lead.created_by_id == user.id
                     or (lead.campaign_id and lead.campaign.assigned_users.filter(pk=user.pk).exists()))

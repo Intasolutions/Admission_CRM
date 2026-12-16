@@ -313,6 +313,8 @@ class LeadSerializer(serializers.ModelSerializer):
     stage_name = serializers.ReadOnlyField(source='stage.name')
     stage_kind = serializers.ReadOnlyField(source='stage.kind', default=None)
     campaign_name = serializers.ReadOnlyField(source='campaign.name')
+    source_label = serializers.CharField(source='get_source_display', read_only=True, default=None)
+    source_user_name = serializers.ReadOnlyField(source='source_user.username', default=None)
     lost_reason_ref = serializers.PrimaryKeyRelatedField(
         queryset=LostReason.objects.filter(is_active=True), required=False, allow_null=True)
     is_final = serializers.ReadOnlyField(source='stage.is_final')
@@ -341,8 +343,9 @@ class LeadSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
             'created_by', 'created_by_name', 'custom_values', 'custom_data', 'call_records',
             'has_pending_reminder', 'is_at_risk', 'collect_demographics',
+            'source', 'source_label', 'source_user', 'source_user_name', 'preferred_course_text',
         ]
-        read_only_fields = ['created_by', 'created_at', 'updated_at']
+        read_only_fields = ['created_by', 'created_at', 'updated_at', 'source', 'source_user']
         extra_kwargs = {
             'phone': {'validators': []},
         }

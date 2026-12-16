@@ -57,9 +57,13 @@ Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidenc
 - Existing roles get `pipeline_access='all'` (no change).
 
 ## Phase 2 checklist (update as you go)
-- [ ] 2a Lead.source / source_user / ImportBatch / preferred_course_text + backfill migration; auto-tag source on create (marketer, admin single, bulk, sheet intake)
-- [ ] 2b New "created" lead scope (leads they added + their campaigns) for Marketer; Marketer can add leads
-- [ ] 2c Bulk import API: .csv and .xlsx, preview (nothing saved) then commit, column mapping, duplicate flags, round-robin assignment
-- [ ] 2d Shared Sales queue (unassigned leads in Sales stages visible to Sales) + claim action
+- [x] 2a Lead.source / source_user / ImportBatch / preferred_course_text + backfill migration; auto-tag source on create (marketer, admin single, bulk, sheet intake)
+- [x] 2b New "created" lead scope (leads they added + their campaigns) for Marketer; Marketer can add leads
+- [x] 2c Bulk import API: .csv and .xlsx, preview (nothing saved) then commit, column mapping, duplicate flags, round-robin assignment
+- [x] 2d Shared Sales queue (unassigned leads in Sales stages visible to Sales) + claim action
 - [ ] 2e Frontend: import wizard (map, preview, assign), source column/filter, admin single-lead assignee
 - [ ] 2f Tests TC2.x, docs, mark DONE
+
+Phase 2 backend DONE (tests in `tests_phase2.py`, 21 tests). New: `Lead.source/source_user/import_batch/preferred_course_text`, `ImportBatch`, role scope `created` (Marketer), shared Sales queue + `POST /api/leads/{id}/claim/`, `POST /api/leads/import_file/` (mode preview|commit, mapping, assign), `GET /api/leads/import_template/`, `utils_import.py`.
+Behaviour changes on purpose: Marketer role can add leads and now sees only leads it added or from its campaigns (was: all leads, read-only); 5 old tests updated.
+Remaining: 2e frontend (import wizard, source column, assignee on admin add-lead form), then mark Phase 2 DONE.

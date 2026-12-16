@@ -1,4 +1,5 @@
 import csv
+import json
 import logging
 import os
 import secrets
@@ -14,6 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, permissions, viewsets
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny
@@ -24,7 +26,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
-    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff,
+    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch,
 )
 from .models_integrations import IntegrationSetting
 from . import rbac
@@ -42,6 +44,7 @@ from .utils_automation import matching_workflows, process_workflows, summarize_l
 from .utils_documents import (
     GATE_EXTENSIONS, INLINE_EXTENSIONS, NON_PROOF_CATEGORIES, extension_of, token_is_valid,
 )
+from . import utils_import
 from .utils_phone import InvalidPhone, normalize_phone
 from .utils_tasks import PRIORITY_RANK, rollover_tasks
 
@@ -155,6 +158,17 @@ def has_stage_evidence(lead):
     return bool(documents or calls)
 
 
+def lead_source_for(user):
+    """``(source, source_user)`` for a lead created by hand. A Marketer's leads earn them the
+    lead-source share; Admin entries have no source owner (company pool)."""
+    role = rbac.breakdown(user).get('role')
+    if role is not None and role.key == 'marketer':
+        return 'marketer', user
+    if is_admin(user) or has_perm(user, 'leads.assign'):
+        return 'admin_single', None
+    return 'other', None
+
+
 def assert_lead_open(user, lead):
     """A lead whose classes have started is closed: only Admin can still change it."""
     if lead is not None and lead.stage_id and lead.stage.kind == 'closed' and not is_admin(user):
@@ -215,6 +229,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'marketer_analytics': 'reports.marketing',
         'check_phone': AnyOf('leads.create', 'leads.edit'),
         'bulk_import': 'leads.import',
+        'import_file': 'leads.import',
+        'import_template': 'leads.import',
+        'claim': AnyOf('leads.edit', 'leads.change_stage'),
         'pipeline_stats': AnyOf('dashboard.view', 'pipeline.view', 'reports.view'),
         'audit_logs': 'leads.view',
         'export_csv': 'leads.export',
@@ -354,10 +371,11 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
         # Without leads.assign a new lead stays unassigned and goes to an admin for assignment
+        source, source_user = lead_source_for(user)
         if not has_perm(user, 'leads.assign'):
-            lead = serializer.save(assigned_to=None, created_by=user)
+            lead = serializer.save(assigned_to=None, created_by=user, source=source, source_user=source_user)
         else:
-            lead = serializer.save(created_by=user)
+            lead = serializer.save(created_by=user, source=source, source_user=source_user)
         LeadAuditLog.objects.create(lead=lead, user=user, action="Lead Created", new_value=f"Lead {lead.name} created")
         process_workflows(lead, trigger_type='lead_created', user=user)
 
@@ -576,6 +594,168 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 'errors': results['errors'],
             }, status=500)
 
+    # ── Admin bulk upload from a .csv / .xlsx file (BRD 4.2) ─────────────────
+    @action(detail=False, methods=['get'], url_path='import_template')
+    def import_template(self, request):
+        """The standard columns, as a CSV the Admin can fill in."""
+        import csv as _csv
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="lead_import_template.csv"'
+        writer = _csv.writer(response)
+        writer.writerow([t['label'] for t in utils_import.TARGETS])
+        writer.writerow(['Asha Nair', '9876543210', 'B.Sc Nursing', 'asha@example.com', 'Kochi', '12th', '18', ''])
+        return response
+
+    @action(detail=True, methods=['post'])
+    def claim(self, request, pk=None):
+        """Take a lead from the shared Sales queue (nobody owns it yet)."""
+        lead = self.get_object()
+        if lead.assigned_to_id is not None:
+            raise ValidationError('Someone already owns this lead.')
+        lead._audit_user = request.user
+        lead.assigned_to = request.user
+        lead.save(update_fields=['assigned_to'])
+        return Response(LeadSerializer(lead, context=self.get_serializer_context()).data)
+
+    @action(detail=False, methods=['post'], url_path='import_file', parser_classes=[MultiPartParser, FormParser])
+    def import_file(self, request):
+        """Preview (``mode=preview``, saves nothing) or commit (``mode=commit``) a lead file.
+
+        Form fields: ``file``; ``mode``; ``mapping`` (JSON {field: column}, guessed when empty);
+        ``assign`` (JSON {"mode": "none|user|round_robin", "user_ids": [...]})."""
+        upload = request.FILES.get('file')
+        if upload is None:
+            raise ValidationError({'file': 'Choose a .csv or .xlsx file.'})
+        mode = request.data.get('mode', 'preview')
+        if mode not in ('preview', 'commit'):
+            raise ValidationError({'mode': 'Use preview or commit.'})
+        try:
+            headers, raw_rows = utils_import.read_rows(upload, MAX_IMPORT_ROWS)
+        except utils_import.FileProblem as exc:
+            raise ValidationError({'file': str(exc)})
+
+        mapping = self._json_field(request, 'mapping') or utils_import.guess_mapping(headers)
+        if not isinstance(mapping, dict):
+            raise ValidationError({'mapping': 'Send the mapping as a JSON object.'})
+        mapping = {k: v for k, v in mapping.items() if v in headers}
+        missing = [t['label'] for t in utils_import.TARGETS if t['required'] and t['key'] not in mapping]
+        classified = self._classify_rows(utils_import.apply_mapping(raw_rows, mapping)) if not missing else None
+
+        if mode == 'preview' or missing:
+            return Response({
+                'headers': headers, 'mapping': mapping, 'targets': utils_import.TARGETS,
+                'missing_columns': missing, 'total': len(raw_rows),
+                **(self._preview_payload(classified) if classified else {}),
+            })
+
+        assign = self._assign_plan(request)
+        new_rows = [r for r in classified if r['status'] == 'ok']
+        batch = ImportBatch.objects.create(
+            user=request.user, file_name=upload.name[:255], assign_mode=assign['mode'], total_rows=len(raw_rows))
+        leads_data = []
+        for i, row in enumerate(new_rows):
+            data = {'name': row['name'], 'phone': row['phone'], 'preferred_course_text': row['preferred_course']}
+            for key in ('email', 'place', 'qualification', 'company'):
+                if row.get(key):
+                    data[key] = row[key]
+            if row.get('age', '').isdigit():
+                data['age'] = int(row['age'])
+            if assign['user_ids']:
+                data['assigned_to'] = assign['user_ids'][i % len(assign['user_ids'])]
+            leads_data.append(data)
+
+        results = {'created': 0, 'updated': 0, 'skipped': 0, 'error_count': 0, 'errors': []}
+        self._import_defaults = {'source': 'admin_bulk', 'import_batch': batch}
+        try:
+            self._resync_sqlite_sequence()
+            self._run_import(leads_data, 'skip', results)
+        finally:
+            self._import_defaults = {}
+        skipped_in_preview = len([r for r in classified if r['status'] != 'ok'])
+        batch.created_count = results['created']
+        batch.skipped_count = results['skipped'] + skipped_in_preview - len([r for r in classified if r['status'] == 'invalid'])
+        batch.error_count = results['error_count'] + len([r for r in classified if r['status'] == 'invalid'])
+        batch.save(update_fields=['created_count', 'skipped_count', 'error_count'])
+        return Response({
+            'batch': batch.id, 'created': results['created'], 'skipped': batch.skipped_count,
+            'error_count': batch.error_count, 'errors': results['errors'][:50],
+            'invalid': [r for r in classified if r['status'] == 'invalid'][:50],
+        })
+
+    @staticmethod
+    def _json_field(request, name):
+        raw = request.data.get(name)
+        if not raw:
+            return None
+        if isinstance(raw, (dict, list)):
+            return raw
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            raise ValidationError({name: 'This must be valid JSON.'})
+
+    def _assign_plan(self, request):
+        plan = self._json_field(request, 'assign') or {}
+        mode = plan.get('mode', 'none')
+        if mode not in ('none', 'user', 'round_robin'):
+            raise ValidationError({'assign': 'Unknown assignment mode.'})
+        ids = []
+        if mode != 'none':
+            ids = id_list(plan.get('user_ids'))
+            if not ids or (mode == 'user' and len(ids) != 1):
+                raise ValidationError({'assign': 'Choose who the leads go to.'})
+            valid = set(User.objects.filter(id__in=ids, is_active=True, profile__role__is_external=False)
+                        .values_list('id', flat=True))
+            if set(ids) - valid:
+                raise ValidationError({'assign': 'Some chosen users are inactive or not staff.'})
+        return {'mode': mode, 'user_ids': ids}
+
+    @staticmethod
+    def _classify_rows(rows):
+        """Each mapped row gets a status: ok, invalid (with reasons), duplicate_db or duplicate_file."""
+        cleaned = []
+        for index, row in enumerate(rows):
+            item = {'row': index + 2, **{k: (v or '').strip() for k, v in row.items()}, 'status': 'ok', 'problems': []}
+            if not item.get('name'):
+                item['problems'].append('Student name is missing.')
+            if not item.get('preferred_course'):
+                item['problems'].append('Preferred course is missing.')
+            try:
+                item['phone'] = normalize_phone(item.get('phone'), strict=True)
+                if not item['phone']:
+                    item['problems'].append('Phone number is missing.')
+            except InvalidPhone as exc:
+                item['problems'].append(str(exc))
+            if item['problems']:
+                item['status'] = 'invalid'
+            cleaned.append(item)
+        phones = sorted({r['phone'] for r in cleaned if r['status'] == 'ok'})
+        existing = set()
+        for chunk in chunked(phones, IMPORT_CHUNK):
+            existing.update(Lead.objects.filter(phone__in=chunk).values_list('phone', flat=True))
+        seen = set()
+        for item in cleaned:
+            if item['status'] != 'ok':
+                continue
+            if item['phone'] in existing:
+                item['status'] = 'duplicate_db'
+            elif item['phone'] in seen:
+                item['status'] = 'duplicate_file'
+            seen.add(item['phone'])
+        return cleaned
+
+    @staticmethod
+    def _preview_payload(classified):
+        counts = {s: 0 for s in ('ok', 'invalid', 'duplicate_db', 'duplicate_file')}
+        for item in classified:
+            counts[item['status']] += 1
+        return {
+            'counts': {'will_import': counts['ok'], 'invalid': counts['invalid'],
+                       'duplicate_in_crm': counts['duplicate_db'], 'duplicate_in_file': counts['duplicate_file']},
+            'sample': classified[:30],
+            'problems': [r for r in classified if r['status'] != 'ok'][:100],
+        }
+
     @staticmethod
     def _resync_sqlite_sequence():
         """SQLite only: resync the auto-increment counter (e.g. after a restored database)."""
@@ -684,7 +864,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 continue
             validated = dict(serializer.validated_data)
             custom_data = validated.pop('custom_data', {}) or {}
-            lead = Lead(**validated, created_by=user)
+            lead = Lead(**validated, created_by=user, **getattr(self, '_import_defaults', {}))
             lead.lead_score = lead.calculate_score()  # bulk_create skips Lead.save()
             to_create.append((index, lead, custom_data, notes, data))
 
@@ -1384,7 +1564,7 @@ class SheetImportView(APIView):
                     name=name[:255],
                     phone=phone or None,
                     email=email or None,
-                    lead_source='Google Sheets / Meta Ads',
+                    lead_source='Google Sheets / Meta Ads', source='integration',
                     stage=stage,
                     assigned_to=None,  # Left for admin to assign
                     age=age,
