@@ -39,7 +39,9 @@ from .serializers import (
     WorkflowSerializer, WorkflowLogSerializer, CallRecordSerializer, InternalTaskSerializer,
 )
 from .utils_automation import matching_workflows, process_workflows, summarize_lead_activities
-from .utils_documents import INLINE_EXTENSIONS, extension_of, token_is_valid
+from .utils_documents import (
+    GATE_EXTENSIONS, INLINE_EXTENSIONS, NON_PROOF_CATEGORIES, extension_of, token_is_valid,
+)
 from .utils_phone import InvalidPhone, normalize_phone
 from .utils_tasks import PRIORITY_RANK, rollover_tasks
 
@@ -131,16 +133,41 @@ def chunked(items, size):
         yield items[start:start + size]
 
 
-def has_stage_evidence(lead):
-    """True if a document/recording or a real call record was added since the lead's last
-    stage change (or since creation). Required before reps change stage or set follow-ups."""
+def stage_evidence(lead):
+    """The proof that opens the stage / follow-up gate: ``(documents, calls)`` added since the
+    lead's last stage change (or creation). Only BRD proof types count (recordings mp3/wav/m4a/ogg,
+    proof jpg/png/pdf), and student certificates do not. Calls count only with a real recording
+    or provider call id."""
     last_change = LeadAuditLog.objects.filter(lead=lead, action="Stage Changed").order_by('-timestamp').first()
     cutoff = last_change.timestamp if last_change else lead.created_at
-    if LeadDocument.objects.filter(lead=lead, uploaded_at__gte=cutoff).exists():
-        return True
-    # Only calls with an actual recording or provider call id count as evidence
+    candidates = (LeadDocument.objects.filter(lead=lead, uploaded_at__gte=cutoff)
+                  .exclude(category__in=NON_PROOF_CATEGORIES))
+    documents = [d for d in candidates if extension_of(d.file.name) in GATE_EXTENSIONS]
     real_call = (Q(recording_url__isnull=False) & ~Q(recording_url='')) | (Q(sid__isnull=False) & ~Q(sid=''))
-    return CallRecord.objects.filter(lead=lead, timestamp__gte=cutoff).filter(real_call).exists()
+    calls = list(CallRecord.objects.filter(lead=lead, timestamp__gte=cutoff).filter(real_call))
+    return documents, calls
+
+
+def has_stage_evidence(lead):
+    """True if valid proof was added since the lead's last stage change. Required before reps
+    change stage or set follow-ups."""
+    documents, calls = stage_evidence(lead)
+    return bool(documents or calls)
+
+
+def log_follow_up(lead, user, old_when, new_when):
+    """Audit row for a follow-up date set or changed, with the proof available at that moment."""
+    row = LeadAuditLog.objects.create(
+        lead=lead, user=user, action="Follow-up Date Set" if old_when is None else "Follow-up Date Changed",
+        old_value=old_when.isoformat() if old_when else None, new_value=new_when.isoformat() if new_when else None)
+    attach_evidence(row, *stage_evidence(lead))
+
+
+def attach_evidence(audit_row, documents, calls):
+    """Remember which proof a change was approved with, on the change's audit row."""
+    if audit_row is not None:
+        audit_row.evidence_documents.add(*documents)
+        audit_row.evidence_calls.add(*calls)
 
 
 class ThrottledTokenObtainPairView(TokenObtainPairView):
@@ -366,16 +393,21 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                         f"Next allowed stage is Order {old_stage.order + 1}."
                     )
         # Mandatory call/screenshot upload for every stage change
+        evidence_documents, evidence_calls = stage_evidence(old_instance) if stage_changes else ([], [])
         if stage_changes and not skip_rules:
-            if not has_stage_evidence(old_instance):
+            if not (evidence_documents or evidence_calls):
                 raise ValidationError(
-                    f"Mandatory: You must upload a call record or screenshot/document in the current stage '{old_stage.name}' before moving to '{new_stage_obj.name}'."
+                    f"Mandatory: You must upload a call recording (mp3, wav, m4a, ogg) or proof file (jpg, png, pdf) in the current stage '{old_stage.name}' before moving to '{new_stage_obj.name}'."
                 )
 
         # The pre_save signal writes the audit trail (stage / deal value / assignment) with this user
         old_instance._audit_user = user
         new_instance = serializer.save()
         new_stage = new_instance.stage
+        if stage_changes:
+            attach_evidence(
+                LeadAuditLog.objects.filter(lead=new_instance, action="Stage Changed").order_by('-timestamp', '-id').first(),
+                evidence_documents, evidence_calls)
 
         if old_stage != new_stage:
             # When moving to Lost or Next intake, automatically delete all pending reminders for this lead
@@ -397,7 +429,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if not isinstance(request.data, dict):
             raise ValidationError({'detail': 'Send a JSON object.'})
         ids = id_list(request.data.get('ids'))
-        payload = {key: request.data[key] for key in ('stage', 'assigned_to', 'lost_reason') if key in request.data}
+        payload = {key: request.data[key] for key in ('stage', 'assigned_to', 'lost_reason', 'lost_reason_ref') if key in request.data}
         if not payload:
             raise ValidationError({'detail': 'Nothing to update: send stage, assigned_to and/or lost_reason.'})
         if 'assigned_to' in payload and not has_perm(request.user, 'leads.assign'):
@@ -842,14 +874,16 @@ class ReminderViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
             # Mandatory check: Must upload doc/call before scheduling any follow-up date
             if not has_stage_evidence(lead):
                 raise ValidationError(
-                    f"Mandatory: You must upload a call record or screenshot/document for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before scheduling a follow-up date."
+                    f"Mandatory: You must upload a call recording (mp3, wav, m4a, ogg) or proof file (jpg, png, pdf) for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before scheduling a follow-up date."
                 )
 
-        serializer.save(user=user)
+        reminder = serializer.save(user=user)
+        log_follow_up(lead, user, None, reminder.scheduled_at)
 
     def perform_update(self, serializer):
         user = self.request.user
         lead = serializer.instance.lead  # `lead` is read-only on update
+        old_when = serializer.instance.scheduled_at
 
         works_closed = has_perm(user, 'leads.view_closed')
         skip_rules = has_perm(user, 'leads.skip_stage_rules')
@@ -864,10 +898,12 @@ class ReminderViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
 
         if not skip_rules and not works_closed and not has_stage_evidence(lead):
             raise ValidationError(
-                f"Mandatory: You must upload a call record or screenshot/document for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before modifying a follow-up date."
+                f"Mandatory: You must upload a call recording (mp3, wav, m4a, ogg) or proof file (jpg, png, pdf) for the current stage '{lead.stage.name if lead.stage else 'New Lead'}' before modifying a follow-up date."
             )
 
-        serializer.save()
+        reminder = serializer.save()
+        if reminder.scheduled_at != old_when:
+            log_follow_up(lead, user, old_when, reminder.scheduled_at)
 
 
 class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
@@ -1237,7 +1273,7 @@ class LeadAuditLogViewSet(RBACViewMixin, LeadChildViewSetMixin, mixins.ListModel
         instance.delete()
 
     def get_queryset(self):
-        return self.scoped(LeadAuditLog).select_related('user')
+        return self.scoped(LeadAuditLog).select_related('user').prefetch_related('evidence_documents', 'evidence_calls')
 
 
 # ─── Google Sheets Auto-Import Endpoint ───────────────────────────────────────

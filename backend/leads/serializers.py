@@ -10,13 +10,13 @@ from rest_framework import serializers
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue,
     Activity, Reminder, Campaign, LeadDocument, LeadAuditLog,
-    Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile,
+    Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile, LostReason,
 )
 from .models_integrations import IntegrationSetting
 from . import rbac
 from .rbac import has_perm, can_work_on_lead, EXIT_KINDS, CLOSED_KINDS
 from .utils_documents import (
-    ALLOWED_EXTENSIONS, BLOCKED_CONTENT_TYPES, document_url, extension_of, max_upload_bytes,
+    ALLOWED_EXTENSIONS, BLOCKED_CONTENT_TYPES, GATE_RECORDING_EXTENSIONS, document_url, extension_of, max_upload_bytes,
 )
 from .utils_phone import normalize_phone, InvalidPhone
 
@@ -257,10 +257,25 @@ class LeadCustomFieldValueSerializer(serializers.ModelSerializer):
 
 class LeadAuditLogSerializer(serializers.ModelSerializer):
     user_name = serializers.ReadOnlyField(source='user.username')
+    evidence = serializers.SerializerMethodField()
 
     class Meta:
         model = LeadAuditLog
-        fields = '__all__'
+        fields = ['id', 'lead', 'user', 'user_name', 'action', 'old_value', 'new_value', 'timestamp', 'evidence']
+
+    def get_evidence(self, obj):
+        """The proof this change was approved with (files only for users who may open documents)."""
+        request = self.context.get('request')
+        out = []
+        if request is not None and has_perm(request.user, 'documents.view'):
+            show_certs = has_perm(request.user, 'documents.view_certificates')
+            for doc in obj.evidence_documents.all():
+                if doc.category in ('cert_10th', 'cert_12th') and not show_certs:
+                    continue
+                out.append({'type': 'document', 'id': doc.id, 'name': doc.file_name, 'url': document_url(doc, request)})
+        for call in obj.evidence_calls.all():
+            out.append({'type': 'call', 'id': call.id, 'name': 'Call recording', 'url': call.recording_url or None})
+        return out
 
 
 class CallRecordSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
@@ -293,11 +308,13 @@ class LeadSerializer(serializers.ModelSerializer):
     # Need leads.assign; without it these are read-only (silently ignored)
     ASSIGN_FIELDS = ('assigned_to', 'external_id', 'last_contacted_at', 'last_contacted_by')
     # Writable with leads.change_stage even without leads.edit
-    STAGE_FIELDS = ('stage', 'lost_reason')
+    STAGE_FIELDS = ('stage', 'lost_reason', 'lost_reason_ref')
 
     stage_name = serializers.ReadOnlyField(source='stage.name')
     stage_kind = serializers.ReadOnlyField(source='stage.kind', default=None)
     campaign_name = serializers.ReadOnlyField(source='campaign.name')
+    lost_reason_ref = serializers.PrimaryKeyRelatedField(
+        queryset=LostReason.objects.filter(is_active=True), required=False, allow_null=True)
     is_final = serializers.ReadOnlyField(source='stage.is_final')
     assigned_to_name = serializers.ReadOnlyField(source='assigned_to.username')
     assigned_to_is_lst = serializers.SerializerMethodField()
@@ -319,7 +336,7 @@ class LeadSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'email', 'phone', 'company', 'lead_source', 'campaign', 'campaign_name',
             'assigned_to', 'assigned_to_name', 'assigned_to_is_lst', 'stage', 'stage_name', 'stage_kind', 'is_final',
-            'probability', 'lost_reason', 'deal_value', 'forecasted_value', 'lead_score',
+            'probability', 'lost_reason', 'lost_reason_ref', 'deal_value', 'forecasted_value', 'lead_score',
             'ai_status_summary', 'last_contacted_at', 'last_contacted_by', 'last_contacted_by_name',
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
             'created_by', 'created_by_name', 'custom_values', 'custom_data', 'call_records',
@@ -350,6 +367,7 @@ class LeadSerializer(serializers.ModelSerializer):
                 fields['stage'].read_only = True
                 if not has_perm(user, 'leads.edit'):
                     fields['lost_reason'].read_only = True
+                    fields['lost_reason_ref'].read_only = True
             if not has_perm(user, 'leads.view_contact'):
                 # They only ever saw masked values: never write those back
                 fields['phone'].read_only = True
@@ -453,6 +471,19 @@ class LeadSerializer(serializers.ModelSerializer):
         if not lost_reason and self.instance:
             lost_reason = data.get('lost_reason', self.instance.lost_reason)
 
+        # Lost uses the standard reason list (Admin-managed); a note is the free text beside it.
+        reason_ref = data.get('lost_reason_ref')
+        becomes_lost = bool(stage and stage.kind == 'lost' and (
+            self.instance is None or self.instance.stage_id != stage.id))
+        if becomes_lost and LostReason.objects.filter(is_active=True).exists():
+            if reason_ref is None:
+                raise serializers.ValidationError({"lost_reason_ref": "Choose a reason from the list when marking a lead Lost."})
+        if reason_ref is not None:
+            note = str(data.get('lost_reason') or '').strip()
+            if reason_ref.requires_note and not note:
+                raise serializers.ValidationError({"lost_reason": f"Please write a note for the reason '{reason_ref.name}'."})
+            lost_reason = data['lost_reason'] = f"{reason_ref.name}: {note}" if note else reason_ref.name
+
         if stage and stage.kind in EXIT_KINDS:
             if not lost_reason or not str(lost_reason).strip():
                 raise serializers.ValidationError({"lost_reason": "A reason must be provided when moving to this stage."})
@@ -538,6 +569,8 @@ class LeadDocumentSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer
         if upload is not None:
             data['file_size'] = upload.size  # measured on the server, never trusted from the client
             data['file_name'] = (data.get('file_name') or upload.name or 'document')[:255]
+            if 'category' not in data:  # sensible default when the uploader did not choose one
+                data['category'] = 'call_recording' if extension_of(upload.name) in GATE_RECORDING_EXTENSIONS else 'proof'
         return data
 
     def to_representation(self, instance):

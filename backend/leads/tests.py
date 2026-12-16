@@ -13,12 +13,17 @@ from rest_framework.test import APITestCase
 
 from .models import (
     Lead, LeadStage, Reminder, Activity, LeadAuditLog, LeadDocument, UserProfile,
-    Campaign, IntegrationSetting, CallRecord, Role,
+    Campaign, IntegrationSetting, CallRecord, Role, LostReason,
 )
 from .views import SheetImportView
 
 
 LST_GRANT = ['leads.view_closed', 'reports.lost']
+
+
+def reason_id(name='Not interested'):
+    """A standard Lost reason (seeded by migration 0033). Marking Lost needs one from the list."""
+    return LostReason.objects.get(name=name).id
 
 
 def make_user(username, role, lst=False, grant=(), revoke=(), **extra):
@@ -233,7 +238,7 @@ class StageRuleTests(CRMTestCase):
         self.upload(self.sales1, self.lead)
         Reminder.objects.create(lead=self.lead, user=self.sales1, scheduled_at=timezone.now() + timedelta(days=1))
         self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id).status_code, 400)
-        self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id, lost_reason='Budget').status_code, 200)
+        self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id, lost_reason_ref=reason_id()).status_code, 200)
         self.assertFalse(Reminder.objects.filter(lead=self.lead, status='pending').exists())
         self.assertEqual(self.as_user(self.sales1).get(f'/api/leads/{self.lead.id}/').status_code, 404)
 
@@ -556,7 +561,7 @@ class BulkEndpointTests(CRMTestCase):
         r = self.bulk(self.admin, ids=[self.a.id], stage=self.st['Closed Lost'].id).json()
         self.assertEqual(r['updated'], 0)
         self.assertIn('lost_reason', r['errors'][0]['error'])
-        r = self.bulk(self.admin, ids=[self.a.id, self.b.id], stage=self.st['Closed Lost'].id, lost_reason='Budget').json()
+        r = self.bulk(self.admin, ids=[self.a.id, self.b.id], stage=self.st['Closed Lost'].id, lost_reason_ref=reason_id()).json()
         self.assertEqual(r['updated'], 2)
         self.assertEqual(self.bulk(self.sales1, ids=[self.a.id], assigned_to=self.sales2.id).status_code, 403)
         r = self.bulk(self.manager, ids=[self.a.id, self.other.id], assigned_to=self.sales2.id).json()

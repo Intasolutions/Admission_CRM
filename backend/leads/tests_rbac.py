@@ -15,7 +15,7 @@ from . import rbac
 from .models import (
     Campaign, InternalTask, Lead, LeadAuditLog, Reminder, Role, RoleAuditLog, UserProfile,
 )
-from .tests import CRMTestCase, make_user
+from .tests import CRMTestCase, make_user, reason_id
 from .urls import router
 
 seed_migration = importlib.import_module('leads.migrations.0030_seed_roles_and_stage_kinds')
@@ -508,7 +508,7 @@ class StageRulePermissionTests(CRMTestCase):
         # the renamed lost stage still needs a reason and hides the lead from reps
         self.upload(self.sales1, self.lead)
         self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id).status_code, 400)
-        self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id, lost_reason='Budget').status_code, 200)
+        self.assertEqual(self.patch(self.sales1, stage=self.st['Closed Lost'].id, lost_reason_ref=reason_id()).status_code, 200)
         self.assertEqual(self.as_user(self.sales1).get(f'/api/leads/{self.lead.id}/').status_code, 404)
         archived = {l['id'] for l in self.as_user(self.admin).get('/api/leads/?no_pagination=true&archived=true').json()}
         self.assertIn(self.lead.id, archived)

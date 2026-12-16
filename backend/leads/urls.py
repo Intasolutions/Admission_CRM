@@ -8,6 +8,7 @@ from .views import (
 )
 from rest_framework.routers import DefaultRouter
 from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSet
+from .views_vault import LostReasonViewSet, LostVaultViewSet
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
@@ -25,6 +26,8 @@ router.register(r'call-records', CallRecordViewSet, basename='call-record')
 router.register(r'internal-tasks', InternalTaskViewSet, basename='internal-task')
 router.register(r'audit-logs', LeadAuditLogViewSet, basename='audit-log')
 router.register(r'roles', RoleViewSet, basename='role')
+router.register(r'lost-reasons', LostReasonViewSet, basename='lost-reason')
+router.register(r'lost-vault', LostVaultViewSet, basename='lost-vault')
 router.register(r'rbac/audit', RoleAuditLogViewSet, basename='rbac-audit')
 
 # Explicit paths must come BEFORE the router: otherwise `leads/<pk>/` swallows

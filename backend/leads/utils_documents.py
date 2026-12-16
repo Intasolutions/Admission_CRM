@@ -25,6 +25,14 @@ ALLOWED_EXTENSIONS = {
     # video
     '.mp4', '.mov',
 }
+# What counts as proof for the stage / follow-up gate (BRD 4.3): a call recording or documentary
+# proof. General uploads may be wider (above), but only these open the gate.
+GATE_RECORDING_EXTENSIONS = {'.mp3', '.wav', '.m4a', '.ogg'}
+GATE_PROOF_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.pdf'}
+GATE_EXTENSIONS = GATE_RECORDING_EXTENSIONS | GATE_PROOF_EXTENSIONS
+# Certificates are student records, not proof of an interaction
+NON_PROOF_CATEGORIES = ('cert_10th', 'cert_12th')
+
 # Types a browser would execute or render as an active page
 BLOCKED_CONTENT_TYPES = {
     'text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/javascript',
