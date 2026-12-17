@@ -226,6 +226,12 @@ class LeadStageSerializer(serializers.ModelSerializer):
         model = LeadStage
         fields = '__all__'
 
+    def validate_student_step(self, value):
+        from .portal import STUDENT_STEPS
+        if value is not None and not 1 <= value <= len(STUDENT_STEPS):
+            raise serializers.ValidationError(f'Choose a step from 1 to {len(STUDENT_STEPS)}, or leave it automatic.')
+        return value
+
 
 class CampaignSerializer(serializers.ModelSerializer):
     assigned_users_details = UserSerializer(source='assigned_users', many=True, read_only=True)
@@ -333,6 +339,7 @@ class LeadSerializer(serializers.ModelSerializer):
     is_at_risk = serializers.BooleanField(read_only=True)
     collect_demographics = serializers.ReadOnlyField(source='campaign.collect_demographics', default=True)
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
+    has_student_login = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
@@ -345,7 +352,7 @@ class LeadSerializer(serializers.ModelSerializer):
             'created_by', 'created_by_name', 'custom_values', 'custom_data', 'call_records',
             'has_pending_reminder', 'is_at_risk', 'collect_demographics',
             'source', 'source_label', 'source_user', 'source_user_name', 'preferred_course_text',
-            'course', 'course_name', 'b2b_partner', 'b2b_tier',
+            'course', 'course_name', 'b2b_partner', 'b2b_tier', 'pending_action_note', 'has_student_login',
         ]
         read_only_fields = ['created_by', 'created_at', 'updated_at', 'source', 'source_user', 'b2b_partner', 'b2b_tier']
         extra_kwargs = {
@@ -398,6 +405,13 @@ class LeadSerializer(serializers.ModelSerializer):
             data['email'] = mask_email(data.get('email'))
         data['contact_masked'] = masked
         return data
+
+    def get_has_student_login(self, obj):
+        # Only on the single-lead page (the list would need an extra query per row)
+        view = self.context.get('view')
+        if getattr(view, 'action', None) not in ('retrieve', 'partial_update', 'update'):
+            return None
+        return hasattr(obj, 'student_account')
 
     def get_assigned_to_is_lst(self, obj):
         """Whether the assignee may work closed leads (leads.view_closed). Cached per response."""

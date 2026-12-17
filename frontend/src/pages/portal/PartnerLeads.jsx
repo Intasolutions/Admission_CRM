@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { partnerApi } from '../../api/partner';
+import { money } from '../../api/incentives';
 import { apiErrorMessage } from '../../api/errors';
 
 const STEPS = ['In Sales Counseling', 'Under Paperwork', 'Seat Converted'];
@@ -36,8 +37,8 @@ const AddCertificates = ({ lead, onDone }) => {
   };
   return (
     <form onSubmit={submit} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 8 }}>
-      {!lead.certificates.tenth && <label>10th certificate<br /><input type="file" aria-label={`10th certificate for ${lead.name}`} accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTenth(e.target.files?.[0] || null)} /></label>}
-      {!lead.certificates.twelfth && <label>12th certificate<br /><input type="file" aria-label={`12th certificate for ${lead.name}`} accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTwelfth(e.target.files?.[0] || null)} /></label>}
+      {!lead.certificates.tenth && <label style={{ maxWidth: '100%', minWidth: 0 }}>10th certificate<br /><input style={{ maxWidth: '100%' }} type="file" aria-label={`10th certificate for ${lead.name}`} accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTenth(e.target.files?.[0] || null)} /></label>}
+      {!lead.certificates.twelfth && <label style={{ maxWidth: '100%', minWidth: 0 }}>12th certificate<br /><input style={{ maxWidth: '100%' }} type="file" aria-label={`12th certificate for ${lead.name}`} accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTwelfth(e.target.files?.[0] || null)} /></label>}
       <button type="submit" className="btn-secondary" disabled={busy}>{busy ? 'Uploading…' : 'Upload'}</button>
     </form>
   );
@@ -45,6 +46,8 @@ const AddCertificates = ({ lead, onDone }) => {
 
 const PartnerLeads = () => {
   const [leads, setLeads] = useState(null);
+  const [earnings, setEarnings] = useState(null);
+  useEffect(() => { partnerApi.earnings().then(setEarnings).catch(() => {}); }, []);
   const load = useCallback(() => partnerApi.leads().then(setLeads).catch((err) => toast.error(apiErrorMessage(err, 'Could not load your referrals'))), []);
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
 
@@ -55,8 +58,16 @@ const PartnerLeads = () => {
         <Link to="/partner/submit" className="btn-primary">Refer a student</Link>
       </div>
       <p style={{ color: 'var(--text-secondary)' }}>Students you referred and where they are now. A student disappears from this list after your commission has been paid.</p>
+      {leads && (
+        <div role="group" aria-label="Summary" style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', margin: '12px 0' }}>
+          <div className="glass-card" style={{ padding: 14 }}><div className="ui-label">Active referrals</div><strong style={{ fontSize: 24 }}>{leads.length}</strong></div>
+          <div className="glass-card" style={{ padding: 14 }}><div className="ui-label">Seats converted</div><strong style={{ fontSize: 24 }}>{leads.filter((l) => l.status === 'Seat Converted').length}</strong></div>
+          <div className="glass-card" style={{ padding: 14 }}><div className="ui-label">Need certificates (Tier 1)</div><strong style={{ fontSize: 24 }}>{leads.filter((l) => l.tier === 1).length}</strong></div>
+          {earnings && <Link to="/partner/earnings" className="glass-card" style={{ padding: 14, textDecoration: 'none', color: 'inherit' }}><div className="ui-label">Commission waiting</div><strong style={{ fontSize: 24 }}>{money(earnings.payable)}</strong></Link>}
+        </div>
+      )}
       {leads && leads.length === 0 && <div className="glass-card" style={{ padding: 20 }}>You have no active referrals. Use “Refer a student” to add one.</div>}
-      <div style={{ display: 'grid', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
         {(leads || []).map((l) => (
           <article key={l.id} className="glass-card" style={{ padding: 16 }} aria-label={`Referral ${l.name}`}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>

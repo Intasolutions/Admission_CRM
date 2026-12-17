@@ -24,6 +24,10 @@ test.describe('Admin sets up incentives (UI)', () => {
   test('a split rule must total exactly 100 and each save is a new version', async ({ page }) => {
     await loginUI(page, 'admin');
     await page.goto('/settings/incentives');
+    // the form starts from the rule in force, so changing one number never wipes the others
+    await expect(page.getByLabel('Partner tier 1 %')).toHaveValue('10');
+    await expect(page.getByLabel('Partner tier 2 %')).toHaveValue('20');
+    await expect(page.getByLabel('Sales %')).toHaveValue('30');
     await page.getByLabel('Marketer %').fill('20');
     await page.getByLabel('Sales %').fill('30');
     await page.getByLabel('Paperwork %').fill('20');
@@ -38,6 +42,9 @@ test.describe('Admin sets up incentives (UI)', () => {
     const admin = await client('admin');
     const rules = (await admin.get('split-rules/?active=true')).body;
     expect(rules.filter((r) => r.course === null)).toHaveLength(1);       // only one live default rule
+    const live = rules.find((r) => r.course === null);
+    expect([Number(live.b2b_tier1_pct), Number(live.b2b_tier2_pct)]).toEqual([10, 20]);   // partner rates survived the save
+    await expect(page.getByRole('row', { name: /All courses.*10\.00%.*20\.00%/ }).first()).toBeVisible();
     await admin.dispose();
   });
 

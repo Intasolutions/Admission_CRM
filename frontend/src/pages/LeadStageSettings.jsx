@@ -60,6 +60,9 @@ const StagePipelineField = ({ id, value, onChange }) => (
     </div>
 );
 
+// The seven steps a student sees (Phase 6). Must match STUDENT_STEPS in backend/leads/portal.py.
+const STUDENT_STEP_NAMES = ['Counseling', 'Course & College', 'Documents', 'Application', 'Offer Letter', 'Fee / Seat Confirmed', 'Classes Started'];
+
 const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open', pipeline: 'none' };
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
@@ -137,7 +140,7 @@ const LeadStageSettings = () => {
         if (saving) return;
         setSaving(true);
         try {
-            await api.patch(`stages/${editingStage}/`, { ...editFormData, probability: normaliseProbability(editFormData.probability) });
+            await api.patch(`stages/${editingStage}/`, { ...editFormData, student_step: editFormData.student_step ? Number(editFormData.student_step) : null, probability: normaliseProbability(editFormData.probability) });
             toast.success('Stage updated');
             setEditingStage(null);
             fetchStages();
@@ -159,7 +162,8 @@ const LeadStageSettings = () => {
             kind: stage.kind || 'open',
             pipeline: stage.pipeline || 'none',
             partner_label: stage.partner_label || '',
-            student_label: stage.student_label || ''
+            student_label: stage.student_label || '',
+            student_step: stage.student_step || ''
         });
     };
 
@@ -365,6 +369,13 @@ const LeadStageSettings = () => {
                                                 <div>
                                                     <label htmlFor={`edit-slabel-${stage.id}`} className="ui-label">Words students see</label>
                                                     <input id={`edit-slabel-${stage.id}`} className="glass-input" maxLength={60} placeholder="blank = automatic" value={editFormData.student_label} onChange={e => setEditFormData({ ...editFormData, student_label: e.target.value })} />
+                                                </div>
+                                                <div>
+                                                    <label htmlFor={`edit-sstep-${stage.id}`} className="ui-label">Student tracker step</label>
+                                                    <select id={`edit-sstep-${stage.id}`} className="glass-input" value={editFormData.student_step} onChange={e => setEditFormData({ ...editFormData, student_step: e.target.value })}>
+                                                        <option value="">Automatic</option>
+                                                        {STUDENT_STEP_NAMES.map((name, i) => <option key={name} value={i + 1}>{i + 1}. {name}</option>)}
+                                                    </select>
                                                 </div>
                                             </div>
 

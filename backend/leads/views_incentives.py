@@ -100,6 +100,13 @@ class SplitRuleSerializer(serializers.ModelSerializer):
         read_only_fields = ['version', 'is_active', 'created_at']
 
     def validate(self, data):
+        # A new version is a copy of the live rule with changes: a percentage the caller leaves out keeps its
+        # current value instead of silently becoming 0 (which would, for example, stop paying partners)
+        live = (SplitRule.objects.filter(course=data.get('course'), is_active=True).first()
+                or SplitRule.objects.filter(course__isnull=True, is_active=True).first())
+        for field in PCT_FIELDS:
+            if field not in data and live is not None:
+                data[field] = getattr(live, field)
         values = {f: data.get(f, 0) for f in PCT_FIELDS}
         incentives.validate_rule_percentages(values)
         return data
@@ -177,9 +184,9 @@ class IncentiveViewSet(viewsets.ViewSet):
         payable = entries.filter(status='payable').aggregate(t=Sum('amount'))['t'] or Decimal('0')
         paid = entries.filter(status='settled').aggregate(t=Sum('amount'))['t'] or Decimal('0')
         # Shares Admin still has to decide have no owner yet: count the ones this person helped earn
-        waiting = sum(
-            1 for e in IncentiveEntry.objects.filter(status='awaiting_allocation').select_related('lead')
-            if any(p['user'].id == user.id for p in incentives.contributors(e.lead, e.role)))
+        awaiting = list(IncentiveEntry.objects.filter(status='awaiting_allocation').values_list('lead_id', 'role'))
+        found = incentives.contributors_for(awaiting)
+        waiting = sum(1 for pair in awaiting if any(p['user'].id == user.id for p in found[pair]))
         receipts = Settlement.objects.filter(beneficiary=user).select_related('beneficiary', 'finance_user')[:50]
         return Response({'payable': m(payable), 'paid': m(paid), 'waiting_for_allocation': waiting,
                          'entries': [_entry_row(e) for e in entries[:200]],
@@ -218,8 +225,10 @@ class IncentiveViewSet(viewsets.ViewSet):
         rows = []
         waiting = (IncentiveEntry.objects.filter(status='awaiting_allocation').select_related('lead')
                    .order_by('lead_id', 'role'))
+        waiting = list(waiting)
+        found = incentives.contributors_for([(e.lead_id, e.role) for e in waiting])
         for e in waiting:
-            people = incentives.contributors(e.lead, e.role)
+            people = found[(e.lead_id, e.role)]
             rows.append({
                 'lead': e.lead_id, 'lead_name': e.lead.name, 'team': e.role, 'share_amount': m(e.amount), 'share_percent': str(e.percent),
                 'contributors': [{'user': p['user'].id, 'username': p['user'].username, 'stage_changes': p['stage_changes'],

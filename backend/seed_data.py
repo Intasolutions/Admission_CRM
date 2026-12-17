@@ -41,9 +41,14 @@ def seed():
         ('Next Intake', '#eab308', 13, True, 0, 'next_intake', 'none'),
         ('Domestic', '#0ea5e9', 14, True, 0, 'domestic', 'none'),
     ]
+    # The student's 7-step tracker (Counseling, Course & College, Documents, Application, Offer Letter, Fee / Seat, Classes)
+    steps = {'New Lead': 1, 'Contact Initiated': 1, 'Counseling Done': 1, 'Course & College Selected': 2,
+             'Handoff to Paperwork': 3, 'Document Collection': 3, '10th & 12th Verification': 3,
+             'Application Submitted': 4, 'Offer Letter Received': 5, 'Fee Paid & Seat Converted': 6,
+             'Class Started (Closed)': 7}
     for name, color, order, is_final, probability, kind, pipeline in stages:
         LeadStage.objects.create(name=name, color=color, order=order, is_final=is_final,
-                                 probability=probability, kind=kind, pipeline=pipeline)
+                                 probability=probability, kind=kind, pipeline=pipeline, student_step=steps.get(name))
     # Pipelines only separate the teams when the Sales role is limited to the Sales stages
     # (Paperwork's role is already limited to Paperwork by migration 0033).
     Role.objects.filter(key='sales').update(pipeline_access='sales')

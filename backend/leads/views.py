@@ -27,7 +27,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
-    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course,
+    LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course, StudentAccount, Role, UserProfile,
 )
 from .models_integrations import IntegrationSetting
 from . import rbac
@@ -234,6 +234,8 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'import_file': 'leads.import',
         'import_template': 'leads.import',
         'claim': AnyOf('leads.edit', 'leads.change_stage'),
+        'create_student_login': 'students.manage',
+        'confirm_class_start': 'students.confirm_class_start',
         'pipeline_stats': AnyOf('dashboard.view', 'pipeline.view', 'reports.view'),
         'audit_logs': 'leads.view',
         'export_csv': 'leads.export',
@@ -642,6 +644,66 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         lead.save(update_fields=['assigned_to'])
         return Response(LeadSerializer(lead, context=self.get_serializer_context()).data)
 
+    @action(detail=True, methods=['post'], url_path='create_student_login')
+    def create_student_login(self, request, pk=None):
+        """Give the student a login: username = their phone number, password set now (or generated and shown once)."""
+        lead = self.get_object()
+        if not can_work_on_lead(request.user, lead):
+            raise PermissionDenied('You cannot work on this lead.')
+        if hasattr(lead, 'student_account'):
+            raise ValidationError('This student already has a login.')
+        phone = normalize_phone(lead.phone) if lead.phone else None
+        if not phone or not phone.isdigit():
+            raise ValidationError('This lead has no usable phone number. The login is the phone number.')
+        if User.objects.filter(username=phone).exists():
+            raise ValidationError('That phone number is already used by another login.')
+        password = str(request.data.get('password') or '').strip()
+        generated = not password
+        if generated:
+            password = secrets.token_urlsafe(9)
+        else:
+            from django.contrib.auth.password_validation import validate_password
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            try:
+                validate_password(password)
+            except DjangoValidationError as exc:
+                raise ValidationError({'password': list(exc.messages)})
+        with transaction.atomic():
+            user = User.objects.create_user(username=phone, password=password, first_name=lead.name[:150])
+            UserProfile.objects.update_or_create(user=user, defaults={'role': Role.objects.get(key='student')})
+            StudentAccount.objects.create(user=user, lead=lead, created_by=request.user)
+            LeadAuditLog.objects.create(lead=lead, user=request.user, action='Student Login Created', new_value=f'Login: {phone}')
+        return Response({'username': phone, 'password': password if generated else None, 'generated': generated}, status=201)
+
+    @action(detail=True, methods=['post'], url_path='confirm_class_start', parser_classes=[MultiPartParser, FormParser])
+    def confirm_class_start(self, request, pk=None):
+        """Classes have started: needs proof. Moves the lead to the closed stage and locks it for everyone but Admin."""
+        lead = self.get_object()
+        if not can_work_on_lead(request.user, lead):
+            raise PermissionDenied('You cannot work on this lead.')
+        if lead.stage is None or lead.stage.kind != 'won':
+            raise ValidationError('Only an admission whose seat is converted can be marked as "classes started".')
+        upload = request.FILES.get('evidence')
+        if upload is None:
+            raise ValidationError({'evidence': 'Attach proof that classes have started (PDF, JPG or PNG).'})
+        from .portal import validate_certificate
+        validate_certificate(upload, 'evidence')
+        target = LeadStage.objects.filter(kind='closed').order_by('order').first()
+        if target is None:
+            raise ValidationError('Add a "Class started" stage (kind: closed) in Settings first.')
+        with transaction.atomic():
+            doc = LeadDocument.objects.create(lead=lead, user=request.user, file=upload, file_name=(upload.name or 'proof')[:255],
+                                              file_size=upload.size, category='proof')
+            old_stage = lead.stage
+            lead._audit_user = request.user
+            lead.stage = target
+            lead.save(update_fields=['stage', 'updated_at'])
+            attach_evidence(LeadAuditLog.objects.filter(lead=lead, action='Stage Changed').order_by('-timestamp', '-id').first(), [doc], [])
+            note = str(request.data.get('note') or '').strip()
+            Activity.objects.create(lead=lead, user=request.user, activity_type='task',
+                                    note=f'Classes started. Moved from {old_stage.name} to {target.name}.' + (f' {note}' if note else ''))
+        return Response(LeadSerializer(Lead.objects.get(pk=lead.pk), context=self.get_serializer_context()).data)
+
     @action(detail=False, methods=['post'], url_path='import_file', parser_classes=[MultiPartParser, FormParser])
     def import_file(self, request):
         """Preview (``mode=preview``, saves nothing) or commit (``mode=commit``) a lead file.
@@ -983,8 +1045,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['get'])
     def audit_logs(self, request, pk=None):
         lead = self.get_object()
-        logs = lead.audit_logs.select_related('user')
-        return Response(LeadAuditLogSerializer(logs, many=True).data)
+        logs = lead.audit_logs.select_related('user').prefetch_related('evidence_documents', 'evidence_calls')
+        # The request goes in so the proof files show up (for people who may open documents).
+        return Response(LeadAuditLogSerializer(logs, many=True, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['get'])
     def export_csv(self, request):
@@ -1161,10 +1224,10 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
     ROLE_FIELDS = ('_role', 'permission_overrides')
 
     def retrieve(self, request, *args, **kwargs):
-        target = self.get_object()
-        if target != request.user and not self.LIST_USERS.check(request.user):
+        # Permission first, lookup second: otherwise 404 vs 403 tells anyone which user ids exist
+        if str(kwargs.get('pk')) != str(request.user.pk) and not self.LIST_USERS.check(request.user):
             raise PermissionDenied('You do not have permission to view other users.')
-        return Response(self.get_serializer(target).data)
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=False, methods=['get'])
     def me(self, request):
@@ -1174,9 +1237,9 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def effective_permissions(self, request, pk=None):
-        target = self.get_object()
-        if target != request.user and not has_perm(request.user, 'users.view'):
+        if str(pk) != str(request.user.pk) and not has_perm(request.user, 'users.view'):
             raise PermissionDenied('You do not have permission to view this.')
+        target = self.get_object()
         breakdown = rbac.resolve(target, include_inactive=True)
         role = breakdown['role']
         return Response({

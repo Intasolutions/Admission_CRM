@@ -1,0 +1,60 @@
+# Operating guide: who does what, day to day
+
+Written for the people who use the CRM, not for developers. Each team has one page of "what you do, in order".
+What each role may open is decided by Admin in **Settings → Roles & Permissions**; this guide describes the standard roles.
+
+## Admin (founder and administrator are the same person)
+**Once, when you set up**
+1. **Settings → Pipeline Stages**: check each stage's *team* (Sales or Paperwork) and *type* (open, converted, lost…). Fill "Words partners see" and "Words students see" if you want friendlier wording. "Student tracker step" decides which of the seven steps a student sees at that stage (leave it on *Automatic* unless you have a reason).
+2. **Settings → Colleges, Courses and Website**: add colleges, courses, intakes and brochures. Nothing shows on the public website until you set it to **Active**.
+3. **Settings → Incentives**: set the commissionable amount per course and the split rule (Marketer + Sales + Paperwork + Admin = 100). The form starts from the current rule, so change only what you mean to change. Partner Tier 1 and Tier 2 percentages are part of the same rule.
+4. **Settings → Users**: create the people and give each a role. Partners and students are created differently (below).
+
+**Every day**
+- **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload.
+- **Incentives → Shares waiting for your decision**: when several people worked on a lead, you choose who earns the Sales or Paperwork share. Nothing can be paid until you decide.
+- **Insights** (left menu): funnel per team, which sources bring students, why leads are lost, what was paid, and how many stage changes had proof.
+- **Lost Vault**: only you can bring a lost lead back, and you must write why.
+
+## Sales team
+1. Open **Dashboard**: your open leads, the **shared queue** (leads nobody owns yet: website inquiries, partner referrals) and overdue follow-ups.
+2. Open a queue lead and press **Claim this lead**. It is now yours.
+3. Work the lead. **Before every stage change attach proof** (a call recording or screenshot). Without it the move is refused.
+4. Pick the **course** on the lead; the commission is calculated from it.
+5. Moving a lead to **Handoff to Paperwork** passes it to the Paperwork team. You can no longer see it.
+6. To mark a lead **Lost**, choose a reason from the list and attach proof. Only Admin can bring it back.
+7. **My Earnings** shows what you are owed and what was paid.
+
+## Paperwork team
+1. You only see leads that Sales has handed over.
+2. Collect the 10th and 12th certificates (upload them with the right *category*; they are visible to Paperwork and Admin only), then move the lead step by step. Every move needs proof.
+3. Before **Fee Paid & Seat Converted**, upload the **fee receipt** (category *Fee receipt*). Converting creates the commission entries.
+4. After conversion, open the lead and use the **Student portal** box:
+   - **Create student login**: the student signs in with their phone number. Leave the password empty to have one generated; it is shown once, so copy it and give it to the student.
+   - **Pending action for the student**: a short note such as "Please upload your marksheet by Friday". The student sees it on their page.
+   - **Confirm classes started**: attach proof that classes began. This closes the admission, shows the student the journey as **Completed**, and locks the lead for everyone except Admin.
+
+## Marketer
+- **Dashboard** shows the leads you brought and your own earnings. **Marketing Analytics** shows age, place and qualification of your leads.
+- You can add leads (they are tagged as yours). You see only leads you added or from your campaigns.
+
+## Finance
+1. **Dashboard** shows what is payable now, how many people are owed, and what was paid recently.
+2. **Finance** lists the balance per person. Press **Settle**, enter the payment reference and date. The balance returns to zero and a permanent receipt is written. Paid records can never be edited or deleted.
+3. **Insights → Payouts** shows what was paid per month and per person. Statements can be printed from Finance.
+
+## Referral partners (outside the company)
+- Open the website's **Partner login** link. Your account is created by Admin.
+- **Refer a student**: name and phone are enough (Tier 1). Adding both the 10th and 12th certificates (now or later) makes it **Tier 2**, which pays more.
+- **My referrals** shows where each student is: *In Sales Counseling*, *Under Paperwork*, *Seat Converted*. You never see staff names or other partners' students. After your commission is paid, the student leaves your list.
+- **My earnings** shows what is waiting and what was paid.
+
+## Students (outside the company)
+- Open the website's **Student login**. Your username is your phone number; your counselor gives you the password.
+- You see a seven-step journey (Counseling → Course & College → Documents → Application → Offer Letter → Fee / Seat Confirmed → Classes Started), any note about what you must do next, and the brochures for your course. If your admission is on hold you see "Please contact your counselor for the next steps."
+
+## Rules that never change (the system enforces them)
+- Proof before every stage change; one proof covers one change.
+- A lost lead disappears from everyone except Admin (and people Admin gave the right to).
+- Paid money is permanent.
+- Partners and students can only reach their own page.

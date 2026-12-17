@@ -10,6 +10,11 @@ const PCT = [
   ['marketer_pct', 'Marketer %'], ['sales_pct', 'Sales %'], ['paperwork_pct', 'Paperwork %'], ['admin_pct', 'Admin / company %'],
   ['b2b_tier1_pct', 'Partner tier 1 %'], ['b2b_tier2_pct', 'Partner tier 2 %'],
 ];
+// The rule currently in force for a course, or the default rule when that course has none of its own
+const ruleFor = (rules, course) => rules.find((r) => String(r.course ?? '') === String(course ?? '')) || rules.find((r) => r.course == null) || null;
+// Start the form from the live rule so changing one percentage never silently zeroes the others (partner rates included)
+const startFrom = (form, rule) => (rule ? { ...form, ...Object.fromEntries(PCT.map(([key]) => [key, String(Number(rule[key]))])) } : form);
+
 const blankRule = { course: '', marketer_pct: '0', sales_pct: '0', paperwork_pct: '0', admin_pct: '0', b2b_tier1_pct: '0', b2b_tier2_pct: '0' };
 
 const Summary = () => {
@@ -85,7 +90,10 @@ const Rules = () => {
   const [courses, setCourses] = useState([]);
   const [form, setForm] = useState(blankRule);
   const load = useCallback(() => {
-    incentivesApi.rules().then(setRules).catch(() => toast.error('Could not load the split rules'));
+    incentivesApi.rules().then((data) => {
+      setRules(data);
+      setForm((current) => startFrom(current, ruleFor(data, current.course)));
+    }).catch(() => toast.error('Could not load the split rules'));
     incentivesApi.courses().then(setCourses).catch(() => {});
   }, []);
   useEffect(() => { const t = setTimeout(load, 0); return () => clearTimeout(t); }, [load]);
@@ -108,7 +116,7 @@ const Rules = () => {
       <form onSubmit={save} className="glass-card" style={{ padding: 16, display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
         <div>
           <label htmlFor="rule-course" className="ui-label">Applies to</label>
-          <select id="rule-course" className="glass-input" value={form.course} onChange={(e) => setForm({ ...form, course: e.target.value })}>
+          <select id="rule-course" className="glass-input" value={form.course} onChange={(e) => setForm(startFrom({ ...form, course: e.target.value }, ruleFor(rules, e.target.value)))}>
             <option value="">All courses (default)</option>
             {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
@@ -126,12 +134,12 @@ const Rules = () => {
       </form>
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden', marginTop: 12 }}>
         <div className="table-container" style={{ border: 'none', borderRadius: 0, boxShadow: 'none' }}>
-          <table className="data-table" style={{ minWidth: 640 }}>
-            <thead><tr><th>Applies to</th><th>Version</th><th>Marketer</th><th>Sales</th><th>Paperwork</th><th>Admin</th></tr></thead>
+          <table className="data-table" style={{ minWidth: 760 }}>
+            <thead><tr><th>Applies to</th><th>Version</th><th>Marketer</th><th>Sales</th><th>Paperwork</th><th>Admin</th><th>Partner T1</th><th>Partner T2</th></tr></thead>
             <tbody>
-              {rules.length === 0 && <tr><td colSpan={6} style={{ textAlign: 'center', padding: 20 }}>No rule saved yet. Conversions need one.</td></tr>}
+              {rules.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', padding: 20 }}>No rule saved yet. Conversions need one.</td></tr>}
               {rules.map((r) => (
-                <tr key={r.id}><td>{r.course_name || 'All courses'}</td><td>v{r.version}</td><td>{r.marketer_pct}%</td><td>{r.sales_pct}%</td><td>{r.paperwork_pct}%</td><td>{r.admin_pct}%</td></tr>
+                <tr key={r.id}><td>{r.course_name || 'All courses'}</td><td>v{r.version}</td><td>{r.marketer_pct}%</td><td>{r.sales_pct}%</td><td>{r.paperwork_pct}%</td><td>{r.admin_pct}%</td><td>{r.b2b_tier1_pct}%</td><td>{r.b2b_tier2_pct}%</td></tr>
               ))}
             </tbody>
           </table>

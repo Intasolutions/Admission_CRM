@@ -2,8 +2,6 @@
 import { test, expect } from '@playwright/test';
 import { loginUI, client, makeLead, stageId, uniq, phone, png, advance, SALES_STAGES } from './helpers.js';
 
-const toast = (page) => page.locator('[role="status"], [aria-live]').filter({ hasText: /.+/ });
-
 async function uploadProofOnPage(page) {
   await page.locator('input[type="file"]').last().setInputFiles({ name: 'proof.png', mimeType: 'image/png', buffer: png.buffer });
   await expect(page.getByText('proof.png').first()).toBeVisible();

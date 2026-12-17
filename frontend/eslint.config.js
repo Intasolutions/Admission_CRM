@@ -32,4 +32,9 @@ export default defineConfig([
       }],
     },
   },
+  {
+    // Browser-test harness: runs in Node (Buffer, process), not in the browser
+    files: ['e2e/**/*.{js,mjs}', 'playwright.config.js'],
+    languageOptions: { globals: { ...globals.node } },
+  },
 ])

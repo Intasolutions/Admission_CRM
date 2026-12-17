@@ -71,6 +71,12 @@ class RuleTests(FinanceBase):
         self.assertEqual(self.post_rule(self.admin, b2b_tier2_pct=60).status_code, 400)  # more than marketer + admin
         self.assertEqual(self.post_rule(self.admin).status_code, 201)
 
+    def test_a_percentage_left_out_keeps_its_current_value(self):
+        r = self.as_user(self.admin).post('/api/split-rules/', {'marketer_pct': 20, 'sales_pct': 35, 'paperwork_pct': 20, 'admin_pct': 25}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        live = SplitRule.objects.get(course__isnull=True, is_active=True)
+        self.assertEqual((live.sales_pct, live.b2b_tier1_pct, live.b2b_tier2_pct), (D('35'), D('10'), D('20')))   # partner rates survive
+
     def test_editing_makes_a_new_version_and_retires_the_old(self):
         r = self.post_rule(self.admin, sales_pct=35, admin_pct=25)
         self.assertEqual(r.status_code, 201, r.content)

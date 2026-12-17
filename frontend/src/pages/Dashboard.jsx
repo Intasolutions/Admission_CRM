@@ -9,6 +9,7 @@ import {
 } from 'recharts';
 import api from '../api/client';
 import LeadModal from '../components/LeadModal';
+import RoleOverview from '../components/RoleOverview';
 
 const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
@@ -254,6 +255,16 @@ const Dashboard = () => {
     return `${Math.min(100, Math.max(0, pct))}%`;
   };
 
+  // People who work no leads (Finance) get the money overview only, not a wall of empty lead cards
+  if (!can('leads.view')) {
+    return (
+      <div className="page-container">
+        <h1 style={{ fontSize: 'var(--font-3xl)', fontWeight: '700', marginBottom: '16px' }}>Dashboard</h1>
+        <RoleOverview />
+      </div>
+    );
+  }
+
   return (
     <div className="page-container">
       <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
@@ -275,6 +286,7 @@ const Dashboard = () => {
           </button>
         )}
       </header>
+      <RoleOverview />
 
       <LeadModal
         isOpen={isLeadModalOpen}

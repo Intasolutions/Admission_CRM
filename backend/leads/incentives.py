@@ -82,33 +82,68 @@ def split_among(share, percents):
 def contributors(lead, team):
     """People who worked ``lead`` in ``team``'s part of the journey, with what they did.
     Sales = before the handoff to Paperwork (or all of it when there was none); Paperwork = after."""
-    handoff = LeadHandoff.objects.filter(lead=lead).order_by('created_at').first()
-    cutoff = handoff.created_at if handoff else None
+    return contributors_for([(lead.id, team)])[(lead.id, team)]
 
-    def in_team(ts):
+
+CHUNK = 500   # ids per query: stays far below every database's limit on query parameters
+
+
+def _chunks(values):
+    values = list(values)
+    for i in range(0, len(values), CHUNK):
+        yield values[i:i + CHUNK]
+
+
+def contributors_for(pairs):
+    """``contributors`` for many (lead id, team) pairs at once, in a fixed number of queries.
+    Returns {(lead_id, team): [{'user', 'stage_changes', 'uploads', 'calls', 'notes'}]}."""
+    pairs = list(dict.fromkeys(pairs))
+    if not pairs:
+        return {}
+    teams_by_lead = defaultdict(set)
+    for lead_id, team in pairs:
+        teams_by_lead[lead_id].add(team)
+    lead_ids = list(teams_by_lead)
+
+    cutoffs = {}
+    for ids in _chunks(lead_ids):
+        for lead_id, created in LeadHandoff.objects.filter(lead_id__in=ids).order_by('created_at').values_list('lead_id', 'created_at'):
+            cutoffs.setdefault(lead_id, created)
+
+    def in_team(lead_id, team, ts):
+        cutoff = cutoffs.get(lead_id)
         if cutoff is None:
             return team == 'sales'
         return ts < cutoff if team == 'sales' else ts >= cutoff
 
-    people = defaultdict(lambda: {'stage_changes': 0, 'uploads': 0, 'calls': 0, 'notes': 0})
-    for row in LeadAuditLog.objects.filter(lead=lead, user__isnull=False,
-                                           action__in=['Stage Changed', 'Follow-up Date Set', 'Follow-up Date Changed']):
-        if in_team(row.timestamp):
-            people[row.user_id]['stage_changes'] += 1
-    for doc in LeadDocument.objects.filter(lead=lead):
-        if in_team(doc.uploaded_at):
-            people[doc.user_id]['uploads'] += 1
-    for call in CallRecord.objects.filter(lead=lead):
-        if in_team(call.timestamp):
-            people[call.user_id]['calls'] += 1
-    for act in Activity.objects.filter(lead=lead):
-        if in_team(act.timestamp):
-            people[act.user_id]['notes'] += 1
+    people = defaultdict(lambda: defaultdict(lambda: {'stage_changes': 0, 'uploads': 0, 'calls': 0, 'notes': 0}))
+
+    def count(rows, kind):
+        for lead_id, user_id, ts in rows:
+            for team in teams_by_lead[lead_id]:
+                if in_team(lead_id, team, ts):
+                    people[(lead_id, team)][user_id][kind] += 1
+
+    audit_actions = ['Stage Changed', 'Follow-up Date Set', 'Follow-up Date Changed']
+    for ids in _chunks(lead_ids):
+        count(LeadAuditLog.objects.filter(lead_id__in=ids, user__isnull=False, action__in=audit_actions)
+              .values_list('lead_id', 'user_id', 'timestamp'), 'stage_changes')
+    for ids in _chunks(lead_ids):
+        count(LeadDocument.objects.filter(lead_id__in=ids).values_list('lead_id', 'user_id', 'uploaded_at'), 'uploads')
+    for ids in _chunks(lead_ids):
+        count(CallRecord.objects.filter(lead_id__in=ids).values_list('lead_id', 'user_id', 'timestamp'), 'calls')
+    for ids in _chunks(lead_ids):
+        count(Activity.objects.filter(lead_id__in=ids).values_list('lead_id', 'user_id', 'timestamp'), 'notes')
+
     # Admin's own clicks (confirming a conversion, moving a stage for someone) are administration,
     # not work on the lead, so Admin is never counted as a contributor.
-    users = {u.id: u for u in User.objects.filter(id__in=people, is_active=True)
-             .select_related('profile__role') if not _is_external(u) and not _is_admin(u)}
-    return [{'user': users[uid], **stats} for uid, stats in people.items() if uid in users]
+    user_ids = {uid for per_user in people.values() for uid in per_user if uid is not None}
+    users = {}
+    for ids in _chunks(user_ids):
+        for u in User.objects.filter(id__in=ids, is_active=True).select_related('profile__role'):
+            if not _is_external(u) and not _is_admin(u):
+                users[u.id] = u
+    return {pair: [{'user': users[uid], **stats} for uid, stats in people.get(pair, {}).items() if uid in users] for pair in pairs}
 
 
 def _is_admin(user):

@@ -39,6 +39,8 @@ class LeadStage(models.Model):
     # Plain words shown to outside users instead of the internal stage name. Empty = a sensible default.
     partner_label = models.CharField(max_length=60, blank=True, default='')
     student_label = models.CharField(max_length=60, blank=True, default='')
+    # Which of the student's 7 tracker steps this stage shows (1-7). Empty = worked out from the stage's team and kind.
+    student_step = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ['order']
@@ -112,6 +114,8 @@ class Lead(models.Model):
     b2b_partner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='referred_leads')
     b2b_tier = models.PositiveSmallIntegerField(null=True, blank=True)
     incentive_settled_at = models.DateTimeField(null=True, blank=True)
+    # What the student still has to do (documents needed, fee due): written by staff, read-only for the student
+    pending_action_note = models.TextField(blank=True, default='')
 
     def __str__(self):
         return self.name
@@ -240,7 +244,12 @@ class Reminder(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        indexes = [models.Index(fields=['status', 'scheduled_at'], name='reminder_status_sched_idx')]
+        indexes = [
+            models.Index(fields=['status', 'scheduled_at'], name='reminder_status_sched_idx'),
+            # The lead list asks, per lead, for "its next pending reminder". Without this index the database
+            # walks every pending reminder for every lead (12 s for the first page at 50,000 leads).
+            models.Index(fields=['lead', 'status', 'scheduled_at'], name='reminder_lead_status_idx'),
+        ]
 
 
 class Role(models.Model):
@@ -703,3 +712,11 @@ class LedgerEntry(AppendOnlyModel):
 
     class Meta:
         ordering = ['-created_at', '-id']
+
+
+class StudentAccount(models.Model):
+    """A student's own login (username = their phone number), linked to exactly one lead."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='student_account')
+    lead = models.OneToOneField(Lead, on_delete=models.CASCADE, related_name='student_account')
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)

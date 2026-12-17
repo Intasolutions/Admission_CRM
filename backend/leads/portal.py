@@ -55,3 +55,34 @@ def validate_certificate(upload, field):
     upload.seek(0)
     if not any(head.startswith(m) for m in MAGIC[ext]):
         raise ValidationError({field: 'This file is not a real PDF, JPG or PNG.'})
+
+
+# ── Student tracker ──────────────────────────────────────────────────────────
+STUDENT_STEPS = ['Counseling', 'Course & College', 'Documents', 'Application', 'Offer Letter',
+                 'Fee / Seat Confirmed', 'Classes Started']
+AUTO_STEP = {'sales': 1, 'paperwork': 3, 'won': 6, 'closed': 7}
+
+
+def student_tracker(stage):
+    """The read-only journey a student sees. Nothing internal: only step names and a state per step."""
+    key = stage_key(stage)
+    if key == 'ended':
+        return {'on_hold': True, 'completed': False, 'current': None, 'label': student_label(stage),
+                'message': 'Please contact your counselor for the next steps.',
+                'steps': [{'name': n, 'state': 'upcoming'} for n in STUDENT_STEPS]}
+    step = (stage.student_step if stage is not None and stage.student_step else AUTO_STEP[key])
+    step = max(1, min(int(step), len(STUDENT_STEPS)))
+    kind = stage.kind if stage is not None else 'open'
+    completed = kind == 'closed' or step >= len(STUDENT_STEPS)
+    if kind == 'won':
+        done_up_to, current = 6, 7                    # the seat is confirmed; classes are next
+    elif completed:
+        done_up_to, current = len(STUDENT_STEPS), None
+    else:
+        done_up_to, current = step - 1, step
+    steps = []
+    for number, name in enumerate(STUDENT_STEPS, start=1):
+        state = 'done' if number <= done_up_to else ('current' if number == current else 'upcoming')
+        steps.append({'name': name, 'state': state})
+    return {'on_hold': False, 'completed': completed, 'current': current, 'label': student_label(stage),
+            'message': 'Your admission journey is complete. Welcome to your classes!' if completed else '', 'steps': steps}

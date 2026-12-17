@@ -66,7 +66,7 @@ const Login = () => {
           />
           <h1 style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>Sign in</h1>
           <p style={{ color: '#475569' }}>
-            {{ partner: 'Referral partner login', student: 'Student login' }[searchParams.get('portal')] || 'Welcome back, please log in to continue'}
+            {{ partner: 'Referral partner login', student: 'Student login: your username is your phone number' }[searchParams.get('portal')] || 'Welcome back, please log in to continue'}
           </p>
         </div>
 

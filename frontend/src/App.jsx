@@ -4,7 +4,7 @@ import { useAuth } from './context/AuthContext';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
-  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark, TrendingUp
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
@@ -26,6 +26,7 @@ const WorkflowSettings = lazy(() => import('./pages/WorkflowSettings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
+const Insights = lazy(() => import('./pages/Insights'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
 const BulkUpload = lazy(() => import('./pages/BulkUpload'));
@@ -40,6 +41,7 @@ const PortalShell = lazy(() => import('./pages/portal/PortalShell'));
 const PartnerLeads = lazy(() => import('./pages/portal/PartnerLeads'));
 const PartnerSubmit = lazy(() => import('./pages/portal/PartnerSubmit'));
 const PartnerEarnings = lazy(() => import('./pages/portal/PartnerEarnings'));
+const StudentHome = lazy(() => import('./pages/portal/StudentHome'));
 const PublicLayout = lazy(() => import('./pages/public/PublicLayout'));
 const SiteHome = lazy(() => import('./pages/public/SiteHome'));
 const SiteColleges = lazy(() => import('./pages/public/SiteColleges'));
@@ -53,9 +55,11 @@ const APP_NAME = 'Admission CRM';
 // Most specific patterns first.
 const ROUTE_TITLES = [
   ['/login', 'Sign in'],
+  ['/reports/insights', 'Insights'],
   ['/partner', 'My referrals'],
   ['/partner/submit', 'Refer a student'],
   ['/partner/earnings', 'My earnings'],
+  ['/student', 'My admission journey'],
   ['/settings/catalog', 'Colleges, Courses and Website'],
   ['/leads/import', 'Import Leads'],
   ['/leads/upload', 'Bulk Upload'],
@@ -165,7 +169,8 @@ const NAV_GROUPS = [
     id: 'growth',
     label: 'Marketing & Reports',
     items: [
-      { to: '/reports', icon: ChartColumn, label: 'Reports', perm: 'reports.view' },
+      { to: '/reports', icon: ChartColumn, label: 'Reports', perm: 'reports.view', match: (p) => p === '/reports' },
+      { to: '/reports/insights', icon: TrendingUp, label: 'Insights', perm: 'reports.view', anyOf: ['reports.view', 'finance.view_ledger'] },
       { to: '/campaigns', icon: Megaphone, label: 'Campaigns', perm: 'campaigns.view' },
       { to: '/marketing', icon: PieChart, label: 'Marketing Analytics', perm: 'reports.marketing' },
     ],
@@ -209,7 +214,7 @@ const SidebarLink = ({ item, active }) => {
 };
 
 const SidebarNav = ({ onNavigate }) => {
-  const { can } = useAuth();
+  const { can, canAny } = useAuth();
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
@@ -224,7 +229,7 @@ const SidebarNav = ({ onNavigate }) => {
   return (
     <nav aria-label="Primary" style={{ flex: 1, padding: '8px 0' }} onClick={onNavigate}>
       {NAV_GROUPS.map((group) => {
-        const items = group.items.filter((item) => can(item.perm));
+        const items = group.items.filter((item) => (item.anyOf ? canAny(item.anyOf) : can(item.perm)));
         if (items.length === 0) return null;
         const hasActive = items.some((item) => isItemActive(item, pathname));
         // A group that holds the current page always stays open.
@@ -603,6 +608,10 @@ const PORTALS = {
     base: '/partner', title: 'Partner Portal',
     links: [{ to: '/partner', label: 'My referrals', end: true }, { to: '/partner/submit', label: 'Refer a student' }, { to: '/partner/earnings', label: 'My earnings' }],
   },
+  student: {
+    base: '/student', title: 'Student Portal',
+    links: [{ to: '/student', label: 'My journey', end: true }],
+  },
 };
 
 const ProtectedLayout = () => {
@@ -678,6 +687,9 @@ function App() {
           <Route element={<RequirePerm perm="reports.view" />}>
             <Route path="reports" element={<Reports />} />
           </Route>
+          <Route element={<RequirePerm anyOf={['reports.view', 'finance.view_ledger']} />}>
+            <Route path="reports/insights" element={<Insights />} />
+          </Route>
           <Route element={<RequirePerm perm="reports.marketing" />}>
             <Route path="marketing" element={<MarketerDashboard />} />
           </Route>
@@ -703,6 +715,9 @@ function App() {
             <Route path="partner" element={<PartnerLeads />} />
             <Route path="partner/submit" element={<PartnerSubmit />} />
             <Route path="partner/earnings" element={<PartnerEarnings />} />
+          </Route>
+          <Route element={<RequireRole role="student" />}>
+            <Route path="student" element={<StudentHome />} />
           </Route>
           <Route element={<RequirePerm perm="catalog.manage" />}>
             <Route path="settings/catalog" element={<Catalog />} />

@@ -11,7 +11,7 @@ from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSe
 from .views_vault import LostReasonViewSet, LostVaultViewSet
 from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
-from . import views_public, views_partner
+from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
@@ -60,5 +60,15 @@ urlpatterns = [
     path('partner/leads/<int:pk>/', views_partner.PartnerLeadDetail.as_view(), name='partner-lead'),
     path('partner/leads/<int:pk>/certificates/', views_partner.PartnerCertificates.as_view(), name='partner-certificates'),
     path('partner/earnings/', views_partner.PartnerEarnings.as_view(), name='partner-earnings'),
+    # Role dashboards and reports (server-side, same visibility rule as every lead query)
+    path('dashboard/overview/', views_reports.Overview.as_view(), name='dashboard-overview'),
+    path('reports/funnel/', views_reports.Funnel.as_view(), name='report-funnel'),
+    path('reports/sources/', views_reports.Sources.as_view(), name='report-sources'),
+    path('reports/lost-reasons/', views_reports.LostReasons.as_view(), name='report-lost-reasons'),
+    path('reports/payouts/', views_reports.Payouts.as_view(), name='report-payouts'),
+    path('reports/evidence/', views_reports.Evidence.as_view(), name='report-evidence'),
+    # Student portal (outside users: their own journey only)
+    path('student/me/', views_student.StudentMe.as_view(), name='student-me'),
+    path('student/brochures/<int:pk>/download/', views_student.StudentBrochureDownload.as_view(), name='student-brochure'),
 ] + router.urls
 

@@ -41,11 +41,11 @@ const PartnerSubmit = () => {
     <>
       <h1>Refer a student</h1>
       <p style={{ color: 'var(--text-secondary)' }}>Name and phone are enough (Tier 1). Add <strong>both</strong> the 10th and 12th certificates to make it Tier 2, which earns a higher commission.</p>
-      <form onSubmit={submit} className="glass-card" style={{ padding: 20, display: 'grid', gap: 12, maxWidth: 520 }} noValidate>
+      <form onSubmit={submit} className="glass-card" style={{ padding: 20, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, maxWidth: 520 }} noValidate>
         <div><label htmlFor="p-name" className="ui-label">Student name *</label><input id="p-name" className="glass-input" value={name} onChange={(e) => setName(e.target.value)} />{err('name')}</div>
         <div><label htmlFor="p-phone" className="ui-label">Student phone *</label><input id="p-phone" type="tel" className="glass-input" value={phone} onChange={(e) => setPhone(e.target.value)} />{err('phone')}</div>
-        <div><label htmlFor="p-10" className="ui-label">10th certificate (optional)</label><input id="p-10" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTenth(e.target.files?.[0] || null)} />{err('certificate_10th')}</div>
-        <div><label htmlFor="p-12" className="ui-label">12th certificate (optional)</label><input id="p-12" type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTwelfth(e.target.files?.[0] || null)} />{err('certificate_12th')}</div>
+        <div><label htmlFor="p-10" className="ui-label">10th certificate (optional)</label><input id="p-10" style={{ maxWidth: '100%' }} type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTenth(e.target.files?.[0] || null)} />{err('certificate_10th')}</div>
+        <div><label htmlFor="p-12" className="ui-label">12th certificate (optional)</label><input id="p-12" style={{ maxWidth: '100%' }} type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setTwelfth(e.target.files?.[0] || null)} />{err('certificate_12th')}</div>
         {err('form')}{err('detail')}{err('non_field_errors')}
         <button className="btn-primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Submit referral'}</button>
       </form>

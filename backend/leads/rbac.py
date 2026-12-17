@@ -85,6 +85,10 @@ CATALOG = [
         ('incentives.configure', 'Set course amounts and split percentages', 'Choose the commissionable amount per course and how it is shared.', [], True),
         ('incentives.allocate', 'Decide who earns shared commissions', 'When several people worked a lead, choose who gets the Sales and Paperwork shares.', ['leads.view'], True),
     ]},
+    {'key': 'students', 'label': 'Student portal', 'description': 'Student logins and the end of the admission journey.', 'permissions': [
+        ('students.manage', 'Create student logins', "Give a student a login for the student portal (their phone number + a password).", ['leads.view'], False),
+        ('students.confirm_class_start', 'Confirm that classes have started', 'Close a converted admission with proof that the student started classes. Locks the lead for everyone but Admin.', ['leads.view', 'leads.change_stage'], True),
+    ]},
     {'key': 'catalog', 'label': 'Course catalog and website', 'description': 'Colleges, courses, fees and brochures shown on the public website.', 'permissions': [
         ('catalog.manage', 'Manage colleges, courses and brochures', 'Create, edit, publish and archive what the public website shows.', [], True),
     ]},

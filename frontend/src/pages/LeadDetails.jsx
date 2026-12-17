@@ -15,6 +15,7 @@ import api from '../api/client';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import Dialog from '../components/ui/Dialog';
+import StudentPanel from '../components/StudentPanel';
 import { confirmDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
 
@@ -1128,6 +1129,8 @@ const LeadDetails = () => {
             </div>
           </div>
 
+          <StudentPanel key={`${lead.id}-${lead.pending_action_note || ''}`} lead={lead} stageKind={leadKind} onChanged={fetchData} />
+
           <div className="glass-card" style={{ padding: '24px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
               <h3 style={{ fontSize: '13px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1497,6 +1500,16 @@ const LeadDetails = () => {
                                 <span style={{ fontWeight: '700', overflowWrap: 'anywhere' }}>{log.new_value}</span>
                               </div>
                             </div>
+                            {log.evidence?.length > 0 && (
+                              <div style={{ marginTop: '12px', fontSize: '13px' }}>
+                                <span style={{ fontWeight: '700', marginRight: '8px' }}>Proof:</span>
+                                {log.evidence.map((ev) => (
+                                  ev.url
+                                    ? <a key={`${ev.type}-${ev.id}`} href={ev.url} target="_blank" rel="noreferrer" style={{ marginRight: '12px', color: 'var(--brand-blue)' }}>{ev.name}</a>
+                                    : <span key={`${ev.type}-${ev.id}`} style={{ marginRight: '12px' }}>{ev.name}</span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         </div>
                       ))

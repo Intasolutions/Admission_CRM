@@ -249,5 +249,31 @@ Paid records are permanent: they cannot be edited or deleted, and a lead or user
 
 The public website (`/site`) and its API (`/api/public/`) need no login and show only items marked **Active**. They never show commission amounts, split rules, staff names or lead data.
 
+## Student accounts and closing the admission (Phase 6)
+| Permission | Who has it by default | What it allows |
+|---|---|---|
+| `students.manage` | Paperwork, Administrator | Create a student's login (username = their phone number; the password is typed in or generated and shown once) |
+| `students.confirm_class_start` | Paperwork, Administrator | Confirm that classes have started. Needs a PDF/JPG/PNG proof, moves the lead to the closed stage and locks it for everyone except Admin |
+
+Writing the "what to do next" note a student sees needs only `leads.edit`. The student sees the note read-only.
+
+## Dashboards and reports (Phase 7)
+No new permission was added. Each number is worked out on the server **inside the same visibility rule as the lead list**, so nobody sees a total that includes leads they cannot open.
+
+| Endpoint | Permission | What it returns |
+|---|---|---|
+| `GET /api/dashboard/overview/` | `dashboard.view` | Counts for the signed-in person: leads in view, open, converted, shared queue, own open leads, by stage. Extra blocks appear only with the matching permission: follow-ups (`reminders.view`), own earnings (`incentives.view_own`), money (`incentives.view_all`), team workload (`reports.view` and see-all scope), partner referrals (Admin only) |
+| `GET /api/reports/funnel/?pipeline=sales` (or `paperwork`) | `reports.view` | How many leads reached each stage; scoped to the leads the person can see |
+| `GET /api/reports/sources/` | `reports.view` | Leads, converted and conversion rate per source |
+| `GET /api/reports/lost-reasons/` | `reports.lost` | Lost leads per reason (Admin and Manager; Lost leads are hidden from everyone else) |
+| `GET /api/reports/payouts/` | `finance.view_ledger` | Money paid per month and per person (Finance and Admin) |
+| `GET /api/reports/evidence/?days=` | `audit.view` | Which people made stage changes without proof. It names people, so it is limited to Admin and Manager |
+
+The dashboard is picked by what the person can do, not by role name: Admin and Manager get the company overview, Sales and Paperwork their own work and queue, Marketer their own leads and earnings, Finance the payments overview, and Partners a summary on their referrals page.
+
+**Route sweep (`PermissionSweepTests`):** the test reads the real URL table. Anonymous callers must get 401 on every route except the declared public ones; a role with no permissions must get 403 except a short declared list of pick-lists; partners and students may reach only their own portal. A new route that breaks one of these rules fails the build until its rule is written down.
+
 ## Outside users: partners and students (Phase 5 and 6)
-Roles flagged *external* (B2B Partner, Student) never use the staff app or any staff API. The only staff endpoint they may call is `GET /api/users/me/` (their own profile). Each portal has its own API (`/api/partner/`, later `/api/student/`) with its own strict serializers. A staff member who types `/partner` sees "Access denied".
+Roles flagged *external* (B2B Partner, Student) never use the staff app or any staff API. The only staff endpoint they may call is `GET /api/users/me/` (their own profile). Each portal has its own API (`/api/partner/`, `/api/student/`) with its own strict serializers. A staff member who types `/partner` sees "Access denied".
+
+**What a student sees** (`GET /api/student/me/`): their name, their course and college, the seven-step journey, the "what to do next" note and the brochures of their own course and college. Never: other people's phone numbers, staff names, internal notes, Lost reasons or any money. A student whose lead is Lost, Next Intake or Domestic sees only "Please contact your counselor for the next steps." Deleting the lead switches the login off.

@@ -431,6 +431,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 
 ### Phase 6 — Student portal and lifecycle closure (about 1.5 weeks)
 
+**STATUS: DONE (pending owner review).** TC6.2 note: a student has no lead ids to ask for (`/api/student/me/` is the only lead view), and every staff lead URL answers 403 for them whatever the id, so nothing can be enumerated.
+
 **Goal:** Students see their own progress; the pipeline closes when classes start.
 
 #### Requirements
@@ -467,6 +469,8 @@ Legend: **REQ** = requirement, **T** = developer task, **TC** = test case.
 ### Phase 7 — Dashboards, reports, hardening (about 1.5–2 weeks)
 
 **Goal:** Role dashboards and the final compliance sweep across everything.
+
+**STATUS: DONE (pending owner review).** Notes: T7.1 dashboards are chosen by what a person can do (Admin/Manager company overview, Sales, Paperwork, Marketer, Finance, Partner summary). T7.2 adds a new "Insights" screen (Funnel, Lead sources, Lost reasons, Payouts, Proof completeness). T7.3 is `PermissionSweepTests` and `RoleMatrixTests` in `tests_phase7.py`. T7.4: dashboards and reports run a fixed number of queries (tested), the "My earnings" and "needs allocation" N+1 was fixed, and `backend/perf_check.py` measures a 50,000-lead database; see `docs/PROGRESS.md` for the figures. T7.5: all new screens pass a 360 px phone-width check in the browser suite. T7.6 is `docs/security-review.md`. T7.7 is `docs/permissions.md` and `docs/operating-guide.md`. TC7.4 runs twice, as API tests (`FullJourneyTests`) and through the real screens in a browser (`08-dashboards-reports.spec.js`).
 
 | ID | Task |
 |---|---|

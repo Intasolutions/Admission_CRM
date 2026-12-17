@@ -17,6 +17,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 
 ## How to run tests
 `cd backend && DJANGO_DEBUG=True .venv/Scripts/python.exe manage.py test leads`
+Scale check at 50,000 leads (slow, uses a throw-away database): `cd backend && DJANGO_DB_PATH=<new file>.sqlite3 DJANGO_DEBUG=True .venv/Scripts/python.exe perf_check.py --leads 50000`
 (`npm test` from the repo root also builds the frontend.) Every phase must keep ALL old tests green.
 
 ## Browser (end-to-end) tests: NEW, run them after every phase
@@ -24,6 +25,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 Specs live in `frontend/e2e/NN-*.spec.js`, one per phase; helpers in `e2e/helpers.js`; seeded logins in `backend/e2e_seed.py`
 (password `E2e-pass-123`: e2e_admin, e2e_manager, e2e_sales1/2, e2e_pw, e2e_fin, e2e_mkt, later e2e_partner, e2e_student).
 Owner asked (Dec 2026): after each phase run the full backend + browser flows, and keep doing it for all finished phases.
+The full browser run takes about 10 to 17 minutes (it runs one test at a time). If the computer sleeps during a run, Playwright reports a test that took hours and skips the rest of its file: just run that spec again (`npx playwright test 07-student`).
 Bugs the browser tests found and fixed: no Sales-queue Claim button (added), duplicate form id, fresh databases left the Sales
 role able to see Paperwork leads (seed now limits it), Sales rep who handed off was counted as a Paperwork contributor,
 My Earnings never counted shares waiting for Admin.
@@ -37,8 +39,8 @@ My Earnings never counted shares waiting for Admin.
 | 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
 | 4 Catalog and public website | DONE (needs owner review) | test/e2e-suite | 244 backend tests, 17 browser tests (05-catalog-website), lint + build pass |
 | 5 B2B partner portal | DONE (needs owner review) | test/e2e-suite | 264 backend tests, 15 browser tests (06-partner-portal), lint + build pass |
-| 6 Student portal | not started | | |
-| 7 Dashboards and hardening | not started | | |
+| 6 Student portal | DONE (needs owner review) | test/e2e-suite | 296 backend tests (tests_phase6.py, 32), 20 browser tests (07-student-portal), lint + build pass |
+| 7 Dashboards, reports and hardening | DONE (needs owner review) | test/e2e-suite | 354 backend tests (tests_phase7.py, 57), 118 browser tests in 8 specs (08-dashboards-reports has 20), lint + build pass, `npm audit` 0 vulnerabilities |
 | 8 WhatsApp and AI | not started (needs outside accounts) | | |
 
 ## Phase 1 checklist (update as you go)
@@ -111,3 +113,42 @@ Not done on purpose: hostel fees and scholarships in the catalog (owner has not 
 - [x] Frontend: portal shell for outside users (`ProtectedLayout` sends `b2b_partner` to `/partner`, never the staff app), pages `pages/portal/Partner*.jsx`, Admin stage form has "Words partners/students see", Login shows which portal when opened from the website
 - [x] Browser tests `frontend/e2e/06-partner-portal.spec.js`
 Notes: seeded browser-test users now include e2e_partner, e2e_partner2, e2e_student. A partner's commission uses the Tier 1/Tier 2 percentages of the split rule (Phase 3).
+
+
+## Phase 6 checklist (student portal + lifecycle closure) - DONE
+- [x] Migrations 0041 (`StudentAccount`, `LeadStage.student_step`, `Lead.pending_action_note`) and 0042 (permissions `students.manage`, `students.confirm_class_start`; BRD stages get their tracker step)
+- [x] Staff API on leads: `POST /api/leads/{id}/create_student_login/` (username = normalised phone; password given or generated and shown once) and `POST /api/leads/{id}/confirm_class_start/` (multipart `evidence` required; lead must be in a `won` stage; moves to the first `closed` stage, stores the proof, links it to the Stage Changed audit row)
+- [x] Student API `views_student.py`: `/api/student/me/` and `/api/student/brochures/<id>/download/` (own course/college only, else 404). `portal.student_tracker(stage)` builds the 7 steps; lost/next intake/domestic = neutral on-hold message
+- [x] A stage's tracker step is automatic (from team and kind) or set by Admin in Settings, Lead Stages ("Student tracker step", 1 to 7)
+- [x] Deleting a lead switches the student login off (signal on `StudentAccount`)
+- [x] Frontend: `pages/portal/StudentHome.jsx` (`/student`), `api/student.js` (brochures are fetched with the student's token), `components/StudentPanel.jsx` on the lead page (create login, "Pending action for the student" note, "Confirm classes started" with proof), stage form field
+- [x] Bug found by the browser test and fixed: the lead's `audit_logs` endpoint never returned the proof files (serializer had no request). The Audit tab now shows "Proof: file" links (signed URLs, only for people who may open documents). This also closes the Phase 1 leftover "evidence in the history timeline"
+- [x] Browser tests `frontend/e2e/07-student-portal.spec.js`
+Notes: the seeded `e2e_student` user has no lead, so it correctly gets 403 from `/api/student/me/`. OTP login is a later option (R6.1). Students are not asked for a password change on first login (not in the BRD).
+
+
+## Phase 7 checklist (dashboards, reports, hardening) - DONE
+- [x] Dashboards: `GET /api/dashboard/overview/` (`views_reports.py`) picks the view by what the person can do; `components/RoleOverview.jsx` is shown on the Dashboard (Admin/Manager company overview, Sales, Paperwork, Marketer, Finance, plus a Summary on the Partner page). Every number is computed inside `rbac.lead_scope_q`
+- [x] Reports on the new **Insights** screen (`/reports/insights`): Funnel (per pipeline), Lead sources, Lost reasons, Payouts, Proof completeness (`/api/reports/{funnel,sources,lost-reasons,payouts,evidence}/`). Permissions in `docs/permissions.md`
+- [x] Permission sweep (T7.3, TC7.1): `PermissionSweepTests` walks the real URL table (anonymous = 401, zero-permission role = 403, outside users reach only their own portal) and `RoleMatrixTests` holds a hand-written route x role table. A new route with no rule fails the build
+- [x] Compliance through every door (TC7.3): `LostAndProofThroughEveryDoorTests` checks Lost isolation and the proof rule through list, search, detail, export, bulk update, reports, documents, calls, activities and reminders
+- [x] Full scenario (TC7.4), twice: API (`FullJourneyTests`) and through the real screens (`e2e/08-dashboards-reports.spec.js`): website inquiry, Sales queue, claim, proof at each stage, handoff, seat, split, settle, partner lead hidden, student login, class start, Completed. Second scenario: Lost branch, hidden from Sales, found in the Vault, restored by Admin
+- [x] Scale (T7.4, TC7.2): `backend/perf_check.py --leads 50000` (needs a NEW `DJANGO_DB_PATH`). Query counts are fixed (2 to 11 per endpoint) and `QueryCountTests` proves they do not grow with the number of leads. Results below
+- [x] Phone screens (T7.5): spec 08 opens every new screen at 360 px wide and fails on sideways scrolling
+- [x] Security review (T7.6): `docs/security-review.md`. Operating guide per team (T7.7): `docs/operating-guide.md`
+
+**Scale results, 50,000 leads on SQLite** (seconds; queries in brackets): lead list page 1 Admin 0.41 (5), Sales 0.08 (5); searched 0.06; filtered by stage 0.05; pipeline stats 0.14 (6); dashboard overview Admin 0.27 (11), Sales 0.06 (5); funnel 0.02; sources 0.09 (2); evidence 0.07 (6); Lost reasons 0.02 (3); CSV export of all 50,000 leads 3.8 s (2 queries, 4.8 MB).
+
+**Real bugs this phase found and fixed (none were visible before the new tests):**
+1. **Partner commissions were silently zeroed** when an Admin saved a new split rule: the form started blank and the API treated a missing percentage as 0. The form now starts from the live rule, the API keeps what is left out, and the rules table shows the partner rates (browser spec 06 caught it)
+2. **The default lead list took 12 s for Admin at 50,000 leads.** Sorting by "next pending reminder" made the database scan every pending reminder for every lead. New migration `0043_reminder_lead_status_index` (11.7 s down to 0.4 s); `ReminderIndexTests` keeps it
+3. **My Earnings and the Admin "needs allocation" list ran about 6 queries per waiting share** (`incentives.contributors_for` now answers in a fixed number)
+4. **The lead history never returned proof files** (no request context in the serializer); now shown in the Audit tab
+5. **User ids could be enumerated** (404 vs 403 on `/api/users/<id>/`); permission is now checked first
+6. **Partner pages overflowed a phone screen** (`/partner`, `/partner/submit`): CSS grids with an implicit column grew to the width of file inputs
+7. `npm audit`: 5 production + 15 build-tool vulnerabilities, all fixed within the allowed version ranges (axios 1.22.0, react-router-dom 7.18.8, vite 8.4.4)
+
+**Open questions for the owner:** (a) SLA hours for the shared Sales queue (not set, nothing escalates automatically); (b) a partner whose account is deactivated before payment is currently still paid; (c) hostel fees and scholarships in the course catalog (unanswered since Phase 4).
+**Recommendations, not changed without you:** the leads "download everything" mode (`no_pagination`) is unbounded and is still used by Pipeline, Reports and Lost screens (fine today, move them to server-side totals at tens of thousands of leads); lock accounts after repeated login failures (the throttle is per address); turn on refresh-token rotation in production; run `pip-audit` before release (not installed here).
+**Phase 8 (WhatsApp and AI) is not started**: it needs outside accounts (Meta, an OCR/AI provider) and your cost approval. Small leftovers from Phase 1/2: document-category picker on upload, Source column/filter in the leads list.
+
