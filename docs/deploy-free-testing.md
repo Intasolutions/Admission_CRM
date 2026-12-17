@@ -37,7 +37,9 @@ I did not check Neon's or Cloudinary's terms for commercial use, and free plans 
 | `frontend/vercel.json` | Makes page addresses such as `/leads` open the app instead of a 404 |
 | `seed_data.py`, `seed_demo_data.py` | Read `SEED_ADMIN_PASSWORD` / `DEMO_PASSWORD` when set, so the public site does not use `admin123` / `Demo@12345`. Unset (local runs) they behave as before |
 
-Environment variables (all set in Render; the first three are the ones you type in):
+Environment variables (all set in Render; the first three are the ones you type in). A complete commented template with every
+variable the code reads is in `backend/.env.example` (the API) and `frontend/.env.example` (the website); the CRM does not read a
+`.env` file, so the values go into Render's Environment tab and Vercel's Environment Variables page.
 
 | Variable | Value |
 |---|---|

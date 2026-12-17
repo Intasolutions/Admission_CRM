@@ -37,7 +37,7 @@ npm test        # backend test suite + frontend production build
 
 ## Environment variables (production)
 
-Template: `backend/.env.example`. Local runs need none of these: `npm run dev` sets
+Templates: `backend/.env.example` (API) and `frontend/.env.example` (website). The backend does not read a `.env` file: set the values on the host. Local runs need none of these: `npm run dev` sets
 `DJANGO_DEBUG=True`. Running `manage.py` by hand locally needs `DJANGO_DEBUG=True` too, because
 without it Django refuses to start unless `DJANGO_SECRET_KEY` is set.
 
