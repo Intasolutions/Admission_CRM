@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import { Download, FileSpreadsheet, Upload } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
 
-const asList = (data) => (Array.isArray(data) ? data : data?.results || []);
 const STATUS_LABEL = { ok: 'Will import', invalid: 'Needs fixing', duplicate_db: 'Already in CRM', duplicate_file: 'Repeated in file' };
 
 const BulkUpload = () => {

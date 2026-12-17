@@ -3,10 +3,10 @@ import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
 import Dialog from '../components/ui/Dialog';
 
-const asList = (d) => (Array.isArray(d) ? d : d?.results || []);
 const STATUS = { draft: 'Draft (hidden)', active: 'Active (on website)', archived: 'Archived' };
 const COLLEGE_BLANK = { name: '', city: '', state: '', country: 'India', description: '', accreditation: '', website: '', status: 'draft' };
 const COURSE_BLANK = { name: '', college: '', duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft' };

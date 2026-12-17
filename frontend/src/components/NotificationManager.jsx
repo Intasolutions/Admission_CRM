@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 import { Bell, X } from 'lucide-react';
 import api from '../api/client';
+import { CLOSED_KINDS } from '../constants/stageKinds';
 import { useNavigate } from 'react-router-dom';
 
 const POLL_INTERVAL_MS = 60 * 1000;
@@ -10,9 +11,8 @@ const DUE_WINDOW_MS = 60 * 60 * 1000;
 
 const REMINDERS_ENDPOINT = 'reminders/?pending_only=true&no_pagination=true';
 
-// Stage kinds whose leads are "closed" (spec §7). Reminders on them only pop up for users
-// who may work closed leads (leads.view_closed); the API already hides them from others.
-const CLOSED_KINDS = ['lost', 'next_intake'];
+// Reminders on closed leads (see CLOSED_KINDS) only pop up for users who may work closed leads
+// (leads.view_closed); the API already hides them from others.
 
 const isActionableReminder = (rem, canViewClosed) => {
   if (rem.status !== 'pending') return false;

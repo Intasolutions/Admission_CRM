@@ -7,6 +7,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
@@ -38,12 +39,6 @@ const StatusBadge = ({ isAtRisk, lastContacted, isFinal }) => {
     </div>
   );
 };
-
-
-// Stage kinds (spec §7). Exit kinds require a reason; closed kinds are hidden from users
-// without leads.view_closed. Never infer these from stage names.
-const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
-const CLOSED_KINDS = ['lost', 'next_intake'];
 
 const reportBulkResult = (res, verb) => {
   const updated = res?.data?.updated ?? res?.data?.deleted ?? 0;

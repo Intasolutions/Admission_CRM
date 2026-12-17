@@ -1,8 +1,7 @@
 // Thin wrapper around the RBAC endpoints (see the Roles & Permissions spec, section 6).
 import api from './client';
+import { asList } from './lists';
 
-// DRF list endpoints may or may not be paginated; always hand back an array.
-export const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 export const rbacApi = {
   // Catalog of modules/permissions/scopes - any authenticated user

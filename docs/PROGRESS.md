@@ -26,6 +26,7 @@ Specs live in `frontend/e2e/NN-*.spec.js`, one per phase; helpers in `e2e/helper
 (password `E2e-pass-123`: e2e_admin, e2e_manager, e2e_sales1/2, e2e_pw, e2e_fin, e2e_mkt, later e2e_partner, e2e_student).
 Owner asked (Dec 2026): after each phase run the full backend + browser flows, and keep doing it for all finished phases.
 The full browser run takes about 10 to 17 minutes (it runs one test at a time). If the computer sleeps during a run, Playwright reports a test that took hours and skips the rest of its file: just run that spec again (`npx playwright test 07-student`).
+If your own dev server is running (`npm run dev`, port 5173), `npm run e2e` stops at once with "Found another Vite dev process for this project". The tests use their own ports (5183, 8010) and database, so they cannot clash; Vite just refuses a second server. Either stop the dev server first, or add `--bypass-lock` to the `npx vite --port 5183 --strictPort` command in `frontend/playwright.config.js` (not changed yet: your call).
 Bugs the browser tests found and fixed: no Sales-queue Claim button (added), duplicate form id, fresh databases left the Sales
 role able to see Paperwork leads (seed now limits it), Sales rep who handed off was counted as a Paperwork contributor,
 My Earnings never counted shares waiting for Admin.
@@ -44,6 +45,7 @@ Backend test files are named by feature, and match the browser spec of the same 
 | 6 | `tests_student_portal.py` | `07-student-portal` |
 | 7 | `tests_dashboards_reports.py` | `08-dashboards-reports` |
 
+Repetition audit (17 Dec 2026, `docs/repetition-audit.md`): removed 300 dead lines (`IntegrationModal.jsx`) and the copied helpers (`asList` x10 -> `api/lists.js`, `EXIT_KINDS`/`CLOSED_KINDS` x6 -> `constants/stageKinds.js`, `FOCUSABLE` x2 -> `components/ui/focusable.js`). Screen-level repetition (two import screens, Dashboard numbers shown twice, funnel in three places, Reports vs Insights) is waiting for the owner's decision in section 3 of that file.
 Open naming decisions for the owner (screen labels that differ between sidebar, page heading and guides; two import screens): `docs/naming-report.md` sections 2 and 3. Nothing user-visible was renamed without your say-so.
 Also found while renaming: migration tests only passed in one file order (a test wiped the seeded roles); `MigrationTestCase` now restores them (`serialized_rollback`).
 

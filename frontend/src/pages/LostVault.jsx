@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom';
 import { Archive, RotateCcw, Search } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
 import { fetchLostReasons } from '../api/lostReasons';
 import Dialog from '../components/ui/Dialog';
 
-const asList = (data) => (Array.isArray(data) ? data : data?.results || []);
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
 const RestoreDialog = ({ lead, stages, onClose, onDone }) => {

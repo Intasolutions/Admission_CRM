@@ -8,14 +8,11 @@ import {
   PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts';
 import api from '../api/client';
+import { asList } from '../api/lists';
+import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import LeadModal from '../components/LeadModal';
 import RoleOverview from '../components/RoleOverview';
 
-const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
-
-// Stage kinds (see RBAC spec §7): open | won | lost | next_intake | domestic
-const CLOSED_KINDS = new Set(['lost', 'next_intake']);
-const EXIT_KINDS = new Set(['lost', 'next_intake', 'domestic']);
 
 // Prefer the lead payload's stage_kind; fall back to the stage's kind by id.
 const leadStageKind = (lead, stageKindById) =>
@@ -24,7 +21,7 @@ const leadStageKind = (lead, stageKindById) =>
 // Reminders for leads in closed (Lost / Next intake) stages are not actionable
 const filterActiveReminders = (list, leadKindById) => asList(list).filter(r => {
   const kind = r.lead_stage_kind || leadKindById.get(String(r.lead));
-  return !CLOSED_KINDS.has(kind);
+  return !CLOSED_KINDS.includes(kind);
 });
 
 const TREND_TONES = {
@@ -99,7 +96,7 @@ const Dashboard = () => {
     return leads.filter(l => {
       if (l.is_final) return false;
       if (!l.is_at_risk) return false;
-      return !EXIT_KINDS.has(leadStageKind(l, stageKindById));
+      return !EXIT_KINDS.includes(leadStageKind(l, stageKindById));
     });
   }, [leads, stageKindById]);
 

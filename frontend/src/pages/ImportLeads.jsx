@@ -8,11 +8,11 @@ import { useNavigate } from 'react-router-dom';
 import Papa from 'papaparse';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { useAuth } from '../context/AuthContext';
 
 const STORAGE_KEYS = ['import_csv_data', 'import_csv_headers', 'import_mapping'];
 const clearImportSession = () => STORAGE_KEYS.forEach(k => sessionStorage.removeItem(k));
-const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const STEPS = [
   'Upload CSV',

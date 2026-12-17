@@ -4,6 +4,7 @@ import { Plus, Trash2, Save, X, ArrowLeft, Edit2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { confirmDialog } from '../components/ui/confirm';
 import { useAuth } from '../context/AuthContext';
 
@@ -65,7 +66,6 @@ const STUDENT_STEP_NAMES = ['Counseling', 'Course & College', 'Documents', 'Appl
 
 const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open', pipeline: 'none' };
 
-const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const errorMessage = (err, fallback) => {
     const data = err?.response?.data;

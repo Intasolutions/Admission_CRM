@@ -12,18 +12,14 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
+import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import Dialog from '../components/ui/Dialog';
 import StudentPanel from '../components/StudentPanel';
 import { confirmDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
-
-// Stage kinds (spec §7). Rules are never inferred from stage names.
-// Exit kinds need a reason and block follow-ups for users without leads.view_closed.
-const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
-// Closed kinds are hidden from users without leads.view_closed.
-const CLOSED_KINDS = ['lost', 'next_intake'];
 
 const LeadDetails = () => {
   const { id } = useParams();
@@ -172,7 +168,6 @@ const LeadDetails = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
   const fetchData = async () => {
     // allSettled: only the lead itself is critical. A failing side request (documents,

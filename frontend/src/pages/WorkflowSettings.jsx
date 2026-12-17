@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Zap, Trash2, Edit3, ChevronRight } from 'lucide-react';
 import api from '../api/client';
+import { asList } from '../api/lists';
 import { toast } from 'react-hot-toast';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
 import { useAuth } from '../context/AuthContext';
 
-const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const emptyForm = () => ({
   name: '',

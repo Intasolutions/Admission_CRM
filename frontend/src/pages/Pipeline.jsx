@@ -4,6 +4,7 @@ import { Plus, List as ListIcon, Search, Filter } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
+import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
@@ -19,11 +20,6 @@ const VH = supportsDvh ? 'dvh' : 'vh';
 
 const isCoarsePointer = () =>
   typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-
-// Stage kinds (spec §7): exit kinds require a reason; closed kinds are Lost / Next intake.
-const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
-const CLOSED_KINDS = ['lost', 'next_intake'];
-
 
 const Pipeline = () => {
   const [stages, setStages] = useState([]);

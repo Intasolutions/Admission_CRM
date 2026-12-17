@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { asList } from '../api/lists';
+import { EXIT_KINDS } from '../constants/stageKinds';
 import { useAuth } from '../context/AuthContext';
 import Dialog from './ui/Dialog';
 import { fetchLostReasons } from '../api/lostReasons';
@@ -21,11 +23,6 @@ const EMPTY_FORM = {
   course: '',
   custom_data: {}
 };
-
-// Exit stage kinds (spec §7) require a reason. Never inferred from stage names.
-const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
-
-const asList = (data) => (Array.isArray(data) ? data : (data?.results || []));
 
 const labelStyle = { display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px' };
 const gridStyle = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' };
