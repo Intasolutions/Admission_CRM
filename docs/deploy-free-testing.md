@@ -30,10 +30,10 @@ I did not check Neon's or Cloudinary's terms for commercial use, and free plans 
 |---|---|
 | `render.yaml` | Tells Render how to build and start the API, with generated secrets and passwords |
 | `backend/requirements-deploy.txt` | The small set of packages the code really uses, plus web server, PostgreSQL driver and WhiteNoise |
-| `backend/deploy_boot.py` | End of the build: checks the Cloudinary keys, adds the admin login, lead stages and demo data **only if missing** |
+| `backend/deploy_boot.py` | End of the build: stops it if debug is on or no hosted database is set, checks the Cloudinary keys, adds the admin login, lead stages and demo data **only if missing** |
 | `backend/core/deploy_config.py`, `backend/core/settings.py` | Read `DATABASE_URL` (Neon) and `CLOUDINARY_URL`; trust the Render address automatically; `DJANGO_SERVE_STATIC=True` styles the Django admin |
 | `backend/leads/storage.py` | The private Cloudinary file storage |
-| `backend/leads/tests_hosting.py` | 18 tests: the database address, the storage, and the real upload, download and delete endpoints with Cloudinary as the disk |
+| `backend/leads/tests_hosting.py` | 23 tests: the database address, the storage, the real upload, download and delete endpoints with Cloudinary as the disk, and the Render build guard |
 | `frontend/vercel.json` | Makes page addresses such as `/leads` open the app instead of a 404 |
 | `seed_data.py`, `seed_demo_data.py` | Read `SEED_ADMIN_PASSWORD` / `DEMO_PASSWORD` when set, so the public site does not use `admin123` / `Demo@12345`. Unset (local runs) they behave as before |
 
@@ -93,6 +93,8 @@ Open the Vercel address, sign in as `admin` with `SEED_ADMIN_PASSWORD`, open a l
 | Build stops with "password authentication failed" or "could not translate host name" | `DATABASE_URL` is wrong: copy it again from Neon > Connect |
 | A file uploads but opening it says "not found", and the Render log has `Cloudinary answered 401` | Cloudinary is refusing to hand out that file type. Some accounts block PDF/ZIP delivery by default: look under Cloudinary **Settings > Security** for a PDF/ZIP delivery option. I could not confirm this from Cloudinary's documentation, so check your account |
 | Upload says the file is larger than 10 MB | Cloudinary's free limit; use a smaller file |
+| Build sits on "Building wheel for numpy / pandas", or fails at `python-bidi` ("Rust", "read-only file system") | The service was made by hand (**New > Web Service**) instead of from the Blueprint, so it used Python 3.14 and the full `requirements.txt`. The repo has a `.python-version` (3.12) that fixes the Python version once pushed; also set **Build Command** to `pip install -r requirements-deploy.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput && python deploy_boot.py` and **Start Command** to `gunicorn core.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120`, add `PYTHON_VERSION` = `3.12.8`, then **Manual Deploy > Clear build cache & deploy**. (`.python-version` is read from the repo root only; `PYTHON_VERSION` needs a full number such as `3.12.8`.) |
+| Build stops: "Fix these settings in Render > Environment" | `deploy_boot.py` found `DJANGO_DEBUG` on, or no `DATABASE_URL`, so the site would have run on a SQLite file that Render erases at every restart. Fix the value it names and deploy again |
 
 ## Good to know
 - **Starting over:** in Neon's SQL editor run `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, then redeploy on Render: the build recreates the tables and the demo data. Files already in Cloudinary stay (unused); delete the `admission-crm` folder in its Media Library if you want them gone.

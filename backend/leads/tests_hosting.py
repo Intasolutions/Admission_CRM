@@ -239,3 +239,41 @@ class CloudinaryBrochureTests(FakeCloudMixin, CatalogBase):
             d = public.get(f"/api/public/brochures/{response.json()['id']}/download/")
             self.assertEqual(d.status_code, 200)
             self.assertEqual(b''.join(d.streaming_content), expected)
+
+
+class HostedBuildGuardTests(SimpleTestCase):
+    """deploy_boot.check_hosted_settings: a Render build must not finish on a throw-away database."""
+
+    @staticmethod
+    def fake_settings(debug=False, engine='django.db.backends.postgresql', storage='leads.storage.CloudinaryPrivateStorage'):
+        from types import SimpleNamespace
+        return SimpleNamespace(DEBUG=debug, DATABASES={'default': {'ENGINE': engine}}, STORAGES={'default': {'BACKEND': storage}})
+
+    @staticmethod
+    def guard():
+        import deploy_boot
+        return deploy_boot.check_hosted_settings
+
+    def test_nothing_is_checked_outside_render(self):
+        self.guard()(self.fake_settings(debug=True, engine='django.db.backends.sqlite3'), {})
+
+    def test_a_complete_render_setup_passes_quietly(self):
+        self.guard()(self.fake_settings(), {'RENDER': 'true'})
+
+    def test_render_without_a_hosted_database_stops_the_build(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.guard()(self.fake_settings(engine='django.db.backends.sqlite3'), {'RENDER': 'true'})
+        self.assertIn('DATABASE_URL', str(stop.exception))
+
+    def test_render_with_debug_on_stops_the_build_and_says_why(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.guard()(self.fake_settings(debug=True, engine='django.db.backends.sqlite3'), {'RENDER': 'true'})
+        self.assertIn('DJANGO_DEBUG', str(stop.exception))
+
+    def test_render_without_cloudinary_only_warns(self):
+        import io
+        from contextlib import redirect_stdout
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.guard()(self.fake_settings(storage='django.core.files.storage.FileSystemStorage'), {'RENDER': 'true'})
+        self.assertIn('CLOUDINARY_URL', out.getvalue())

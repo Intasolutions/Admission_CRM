@@ -9,6 +9,7 @@ right after `migrate`:
 setting fails the deploy with a message instead of leaving a half-working site.)
 
 It is safe to repeat on every deploy:
+  * on Render (RENDER is set) it stops the build when DJANGO_DEBUG is on or no hosted database is configured;
   * with CLOUDINARY_URL set it first checks the Cloudinary keys and stops with a plain message if they are wrong;
   * the admin login and the lead stages are added only when missing (`seed_data.seed`);
   * with SEED_DEMO_DATA=true the demo data (docs/demo-data.md) is added only when it is not there yet
@@ -34,6 +35,28 @@ import seed_demo_data  # noqa: E402
 from seed_data import seed  # noqa: E402
 
 
+def check_hosted_settings(settings_obj=settings, environ=os.environ):
+    """On Render, stop the build when the site would quietly run on throw-away storage.
+
+    Without DATABASE_URL (or with DJANGO_DEBUG=True, which makes the app ignore it) Django falls back to a
+    SQLite file on Render's wiped disk: the build "succeeds" and every login disappears at the next restart.
+    Outside Render (RENDER is not set) this does nothing, so local runs are not affected.
+    """
+    if not environ.get('RENDER'):
+        return
+    problems = []
+    if settings_obj.DEBUG:
+        problems.append('DJANGO_DEBUG is on. Set DJANGO_DEBUG=False; while it is on, DATABASE_URL and CLOUDINARY_URL are ignored.')
+    if settings_obj.DATABASES['default']['ENGINE'].endswith('sqlite3'):
+        problems.append('No hosted database is in use. Set DATABASE_URL to the Neon connection string '
+                        '(postgresql://...?sslmode=require); a SQLite file on Render is erased at every restart.')
+    if problems:
+        raise SystemExit('Fix these settings in Render > Environment, then deploy again:\n  - ' + '\n  - '.join(problems))
+    if not settings_obj.STORAGES['default']['BACKEND'].endswith('CloudinaryPrivateStorage'):
+        print('WARNING: CLOUDINARY_URL is not set, so uploaded files are kept on Render\'s disk and are lost at every '
+              'restart. Fine for a quick look; set CLOUDINARY_URL to keep them.')
+
+
 def check_cloudinary():
     """Stop early, in plain words, when the Cloudinary keys do not work."""
     if not settings.STORAGES['default']['BACKEND'].endswith('CloudinaryPrivateStorage'):
@@ -49,6 +72,7 @@ def check_cloudinary():
 
 
 def main():
+    check_hosted_settings()
     check_cloudinary()
     if os.environ.get('SEED_DEMO_DATA', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
         seed()
