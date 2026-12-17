@@ -316,7 +316,7 @@ const Integrations = () => {
           <div style={{ padding: '10px', background: 'var(--brand-blue)', borderRadius: '12px', color: 'white' }}>
             <Zap size={24} aria-hidden="true" />
           </div>
-          <h1 style={{ fontSize: '32px', fontWeight: '800' }}>Apps & Integrations</h1>
+          <h1 style={{ fontSize: '32px', fontWeight: '800' }}>Integrations</h1>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '16px', maxWidth: '640px' }}>
           Connect the tools your team uses. Google Sheets import is available today; the others are planned and marked "Coming soon".

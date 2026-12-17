@@ -1,4 +1,4 @@
-// Phase 7: role dashboards, reports (Insights), phone-sized screens and the full journey from website to completed admission.
+// Phase 7: role dashboards, reports, phone-sized screens and the full journey from website to completed admission.
 import { test, expect } from '@playwright/test';
 import { loginUI, client, makeLead, stageId, uniq, phone, courseId, convertSeat, png, advance, SALES_STAGES, PASSWORD, userId, USERS } from './helpers.js';
 
@@ -40,6 +40,30 @@ test.describe('dashboards by role', () => {
     await expect(card(page, 'Active partner referrals')).toBeVisible();
     await expect(page.getByRole('table').filter({ hasText: 'Team workload' })).toBeVisible();
     await expect(page.getByRole('list', { name: 'Leads by stage' })).toContainText('Fee Paid & Seat Converted');
+  });
+
+  test('the Dashboard shows each fact once: no second set of cards or stage funnel under the overview', async ({ page }) => {
+    await loginUI(page, 'admin');
+    await expect(page.getByRole('heading', { name: 'Company overview' })).toBeVisible();
+    for (const repeated of ['Total Leads', 'Due Follow-ups', 'Lead Conversion Funnel']) {
+      await expect(page.getByText(repeated, { exact: true }), repeated).toHaveCount(0);
+    }
+    await expect(page.getByText(/total pipeline value/)).toBeVisible();                       // kept: shown with the forecast
+    await expect(page.getByRole('link', { name: 'Full source report' })).toHaveAttribute('href', '/reports?tab=sources');
+  });
+
+  test('the Dashboard only asks for what the person may open (no refused requests in the browser)', async ({ browser }) => {
+    test.slow();
+    for (const who of ['pw', 'fin', 'mkt', 'sales1']) {
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      const refused = [];
+      page.on('response', (r) => { if (r.status() === 403 && r.url().includes('/api/')) refused.push(r.url()); });
+      await loginUI(page, who);
+      await page.waitForLoadState('networkidle');
+      expect(refused, who).toEqual([]);
+      await ctx.close();
+    }
   });
 
   test('a Sales rep sees own work and the shared queue; never money for others, team tables or Paperwork stages', async ({ page }) => {
@@ -106,36 +130,37 @@ test.describe('dashboards by role', () => {
   });
 });
 
-test.describe('Insights (reports)', () => {
+test.describe('Reports', () => {
   const tabs = async (page) => (await page.getByRole('tab').allTextContents()).map((t) => t.trim());
 
   test('each role sees only the reports it may open', async ({ browser }) => {
     test.slow();   // signs in as every role through the real login screen
     const expected = {
-      admin: ['Funnel', 'Lead sources', 'Lost reasons', 'Payouts', 'Proof completeness'],
-      manager: ['Funnel', 'Lead sources', 'Lost reasons', 'Proof completeness'],
-      sales1: ['Funnel', 'Lead sources'],
-      mkt: ['Funnel', 'Lead sources'],
+      admin: ['Team & campaigns', 'Funnel', 'Lead sources', 'Lost reasons', 'Payouts', 'Proof completeness'],
+      manager: ['Team & campaigns', 'Funnel', 'Lead sources', 'Lost reasons', 'Proof completeness'],
+      sales1: ['Team & campaigns', 'Funnel', 'Lead sources'],
+      mkt: ['Team & campaigns', 'Funnel', 'Lead sources'],
       fin: ['Payouts'],
     };
     for (const [who, want] of Object.entries(expected)) {
       const ctx = await browser.newContext();
       const page = await ctx.newPage();
       await loginUI(page, who);
-      await page.getByRole('navigation').getByRole('link', { name: 'Insights', exact: true }).click();
-      await expect(page).toHaveURL(/\/reports\/insights$/);
-      await expect(page.getByRole('heading', { name: 'Insights' })).toBeVisible();
+      await page.getByRole('navigation').getByRole('link', { name: 'Reports', exact: true }).click();
+      await expect(page).toHaveURL(/\/reports$/);
+      // The first visit loads the Reports code from the dev server on a cold start, which can take longer than 10 s
+      await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible({ timeout: 30_000 });
       expect(await tabs(page), who).toEqual(want);
       await ctx.close();
     }
   });
 
-  test('Paperwork and outside users have no Insights', async ({ browser }) => {
+  test('Paperwork and outside users have no Reports', async ({ browser }) => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
     await loginUI(page, 'pw');
-    await expect(page.getByRole('navigation').getByRole('link', { name: 'Insights', exact: true })).toHaveCount(0);
-    await page.goto('/reports/insights');
+    await expect(page.getByRole('navigation').getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
+    await page.goto('/reports');
     await expect(page.getByRole('heading', { name: /Access denied/i })).toBeVisible();
     await ctx.close();
     const partner = await client('partner');
@@ -148,9 +173,32 @@ test.describe('Insights (reports)', () => {
     await anon.dispose();
   });
 
-  test('the funnel shows each step and switches between the two pipelines', async ({ page }) => {
+  test('the old Insights address still lands on Reports, and a tab can be opened by link', async ({ page }) => {
     await loginUI(page, 'admin');
     await page.goto('/reports/insights');
+    await expect(page).toHaveURL(/\/reports$/);
+    await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
+    await page.goto('/reports?tab=sources');
+    await expect(page.getByRole('tab', { name: 'Lead sources' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('table', { name: 'Lead sources' })).toBeVisible();
+  });
+
+  test('Team & campaigns keeps the forecast tiles, campaign and rep tables, and Admin can export', async ({ page }) => {
+    await loginUI(page, 'admin');
+    await page.goto('/reports');
+    await expect(page.getByRole('tab', { name: 'Team & campaigns' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText('Forecasted Revenue')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Campaign Performance/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Sales Representative Performance/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Sales Funnel Conversion/ })).toHaveCount(0);   // the Funnel tab owns this now
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export Report' }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.csv$/);
+  });
+
+  test('the funnel shows each step and switches between the two pipelines', async ({ page }) => {
+    await loginUI(page, 'admin');
+    await page.goto('/reports?tab=funnel');
     const api = (await admin.get('reports/funnel/?pipeline=sales')).body;
     const table = page.getByRole('table', { name: 'Funnel' });
     await expect(table.getByRole('row')).toHaveCount(api.steps.length + 1);
@@ -163,7 +211,7 @@ test.describe('Insights (reports)', () => {
 
   test('lead sources list every source with its conversion', async ({ page }) => {
     await loginUI(page, 'admin');
-    await page.goto('/reports/insights');
+    await page.goto('/reports');
     await page.getByRole('tab', { name: 'Lead sources' }).click();
     const table = page.getByRole('table', { name: 'Lead sources' });
     const api = (await admin.get('reports/sources/')).body.sources;
@@ -178,7 +226,7 @@ test.describe('Insights (reports)', () => {
     expect((await admin.multipart('documents/', { lead: String(lead.id), file: png })).status).toBe(201);
     expect((await admin.patch(`leads/${lead.id}/`, { stage: await stageId(admin, 'Lost'), lost_reason_ref: reason.id })).status).toBe(200);
     await loginUI(page, 'admin');
-    await page.goto('/reports/insights');
+    await page.goto('/reports');
     await page.getByRole('tab', { name: 'Lost reasons' }).click();
     await expect(page.getByRole('table', { name: 'Lost reasons' }).getByRole('row', { name: /Fees too high/ })).toBeVisible();
   });
@@ -196,7 +244,7 @@ test.describe('Insights (reports)', () => {
       const ctx = await browser.newContext();
       const page = await ctx.newPage();
       await loginUI(page, who);
-      await page.goto('/reports/insights');
+      await page.goto('/reports');
       if (who === 'admin') await page.getByRole('tab', { name: 'Payouts' }).click();
       await expect(page.getByRole('table', { name: 'Payouts per month' }).getByRole('row').nth(1)).toContainText(new Date().toISOString().slice(0, 7));
       await expect(page.getByRole('table', { name: 'Payouts per person' })).toContainText('e2e_sales1');
@@ -208,7 +256,7 @@ test.describe('Insights (reports)', () => {
     const lead = await makeLead(admin, { name: uniq('NoProof ') });
     expect((await admin.patch(`leads/${lead.id}/`, { stage: await stageId(admin, 'Contact Initiated') })).status).toBe(200);
     await loginUI(page, 'admin');
-    await page.goto('/reports/insights');
+    await page.goto('/reports');
     await page.getByRole('tab', { name: 'Proof completeness' }).click();
     await expect(page.getByText(/of \d+ stage changes had proof attached/)).toBeVisible();
     const gaps = page.getByRole('table', { name: 'Changes without proof' });
@@ -222,18 +270,18 @@ test.describe('phone-sized screens', () => {
   test.use({ viewport: { width: 360, height: 740 } });
 
   for (const [who, paths] of [
-    ['admin', ['/', '/reports/insights', '/reports', '/leads', '/finance', '/settings/incentives']],
-    ['sales1', ['/', '/leads', '/my-earnings', '/reports/insights']],
-    ['fin', ['/', '/finance', '/reports/insights']],
+    ['admin', ['/', '/reports', '/leads', '/finance', '/settings/incentives']],
+    ['sales1', ['/', '/leads', '/my-earnings', '/reports']],
+    ['fin', ['/', '/finance', '/reports']],
     ['partner', ['/partner', '/partner/submit', '/partner/earnings']],
   ]) {
     test(`${who}: no sideways scrolling`, async ({ page }) => {
-      test.slow();   // a full page load per screen, and every Insights tab
+      test.slow();   // a full page load per screen, and every Reports tab
       await loginUI(page, who);
       for (const path of paths) {
         await page.goto(path);
         await page.waitForLoadState('networkidle');
-        if (path === '/reports/insights') {
+        if (path === '/reports') {
           for (const tab of await page.getByRole('tab').all()) {
             await tab.click();
             await page.waitForLoadState('networkidle');

@@ -471,7 +471,7 @@ const Leads = () => {
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '4px' }}>
-            <h1 style={{ fontSize: '28px', fontWeight: '800', color: colors.textMain, letterSpacing: '-0.02em' }}>Leads Pipeline</h1>
+            <h1 style={{ fontSize: '28px', fontWeight: '800', color: colors.textMain, letterSpacing: '-0.02em' }}>All Leads</h1>
             {(leadScope === 'own' || leadScope === 'team') && (
               <span style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', padding: '4px 10px', borderRadius: '20px', fontSize: '12px', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                 <Users size={14} aria-hidden="true" /> {leadScope === 'own' ? 'My Leads Only' : 'My & Campaign Leads'}
@@ -487,8 +487,8 @@ const Leads = () => {
             </button>
           )}
           {can('leads.import') && !isMobile && (
-            <button onClick={() => navigate('/leads/import')} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'white' }}>
-              <Upload size={18} /> Import
+            <button onClick={() => navigate('/leads/upload')} className="btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'white' }}>
+              <Upload size={18} /> Bulk Upload
             </button>
           )}
           {can('leads.create') && (

@@ -22,10 +22,16 @@ starts both servers together; **Ctrl+C** stops both.
 
 A new local database gets the login **admin / admin123** and a default set of lead stages.
 
+There is exactly one local database, `backend/db.sqlite3`. To fill it with demo data (people for every role, ~70 leads at every stage,
+campaigns, courses, payouts, follow-ups) or to start over, run `npm run db:reset`. The logins and what to look at on each screen are in
+[docs/demo-data.md](docs/demo-data.md).
+
 Other commands:
 
 ```bash
 npm run setup   # only set up / update packages and the database
+npm run db:reset              # wipe the local database and rebuild it with demo data
+npm run db:reset -- --empty   # wipe it, keep only the admin login and stages
 npm test        # backend test suite + frontend production build
 ```
 

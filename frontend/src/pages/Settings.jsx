@@ -85,7 +85,7 @@ const CARDS = [
   {
     perm: 'settings.stages',
     icon: Globe,
-    title: 'Lead Stages',
+    title: 'Pipeline Stages',
     description: 'Configure the admission pipeline stages, order and colours.',
     to: '/settings/stages',
   },
@@ -113,7 +113,7 @@ const CARDS = [
   {
     perm: 'settings.workflows',
     icon: Zap,
-    title: 'Automation',
+    title: 'Workflows',
     description: 'Set up automatic stage transitions and follow-up task creation.',
     to: '/settings/workflows',
   },

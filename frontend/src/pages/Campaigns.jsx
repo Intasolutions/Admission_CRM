@@ -178,7 +178,7 @@ const Campaigns = () => {
     <div className="page-container">
       <header className="page-header-responsive" style={{ marginBottom: '40px' }}>
         <div>
-          <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', marginBottom: '8px' }}>Marketing Campaigns</h1>
+          <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', marginBottom: '8px' }}>Campaigns</h1>
           <p style={{ color: 'var(--text-secondary)' }}>Organize leads and assign teams to specific outreach initiatives.</p>
         </div>
         {canCreate && (

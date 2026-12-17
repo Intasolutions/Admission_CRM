@@ -289,7 +289,7 @@ const WorkflowSettings = () => {
     <div className="page-container">
       <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
         <div>
-          <h1 style={{ fontSize: isMobile ? 'var(--font-2xl)' : 'var(--font-3xl)', marginBottom: '4px' }}>Sales Automation</h1>
+          <h1 style={{ fontSize: isMobile ? 'var(--font-2xl)' : 'var(--font-3xl)', marginBottom: '4px' }}>Workflows</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Automate repetitive tasks with workflow rules.</p>
         </div>
         <button type="button" onClick={openCreate} className="btn-primary">

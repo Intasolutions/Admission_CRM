@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import { Users, Target, TrendingUp, Clock, Plus, BarChart3, CheckCircle2, Sparkles, ArrowRight, PieChart as PieChartIcon, Activity } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Target, Clock, Plus, CheckCircle2, Sparkles, ArrowRight, PieChart as PieChartIcon, Activity } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
@@ -24,59 +24,14 @@ const filterActiveReminders = (list, leadKindById) => asList(list).filter(r => {
   return !CLOSED_KINDS.includes(kind);
 });
 
-const TREND_TONES = {
-  up: { color: 'var(--success-text)', background: 'var(--success-soft)', border: '1px solid #a7f3d0' },
-  down: { color: 'var(--danger-text)', background: 'var(--danger-soft)', border: '1px solid #fecaca' },
-  neutral: { color: 'var(--text-secondary)', background: 'var(--bg-tertiary)', border: '1px solid var(--border-color)' },
-};
-
-const StatCard = ({ icon: Icon, title, value, trend, trendTone = 'neutral', loading }) => (
-  <div
-    style={{
-      flex: 1,
-      minWidth: 0,
-      background: 'var(--bg-secondary)',
-      border: '1px solid var(--border-color)',
-      borderRadius: 'var(--radius-sm)',
-      padding: '20px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '12px',
-      boxShadow: 'var(--shadow-sm)'
-    }}
-    aria-busy={loading || undefined}
-  >
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-      <span style={{ fontSize: 'var(--font-xs)', color: 'var(--text-tertiary)', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{title}</span>
-      <Icon size={18} color="var(--text-tertiary)" aria-hidden="true" />
-    </div>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
-      {loading ? (
-        <>
-          <span className="skeleton" style={{ width: '96px', height: '28px' }} aria-hidden="true" />
-          <span className="sr-only">Loading {title}</span>
-        </>
-      ) : (
-        <span style={{ fontSize: 'var(--font-2xl)', fontWeight: '700', color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>{value}</span>
-      )}
-      {!loading && trend && (
-        <span style={{
-          fontSize: 'var(--font-xs)',
-          fontWeight: '600',
-          padding: '2px 8px',
-          borderRadius: 'var(--radius-xs)',
-          ...TREND_TONES[trendTone]
-        }}>
-          {trend}
-        </span>
-      )}
-    </div>
-  </div>
-);
+// Who may read the user list: the same rule as the server (UserViewSet.LIST_USERS in backend/leads/views.py)
+const USER_LIST_PERMS = ['users.view', 'leads.assign', 'tasks.assign_others', 'tasks.view_all', 'campaigns.create', 'campaigns.edit', 'reports.view'];
+// Only ask for what this person may open: the server would answer 403 (and the browser logs that as an error)
+const ask = (allowed, url) => (allowed ? api.get(url) : Promise.reject(new Error('not allowed')));
 
 const Dashboard = () => {
   const navigate = useNavigate();
-  const { user, can, leadScope } = useAuth();
+  const { user, can, canAny, leadScope } = useAuth();
   const canSeeAssignee = can('leads.assign') || leadScope === 'all';
   const [leads, setLeads] = useState([]);
   const [stages, setStages] = useState([]);
@@ -84,7 +39,6 @@ const Dashboard = () => {
   const [reminders, setReminders] = useState([]);
   const [pipelineStats, setPipelineStats] = useState(null);
   const [briefing, setBriefing] = useState(null);
-  const [statsLoading, setStatsLoading] = useState(true);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const stageKindById = useMemo(
@@ -106,21 +60,16 @@ const Dashboard = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const [stats, setStats] = useState({
-    totalLeads: 0,
-    activePiepline: 0,
-    pipelineValue: 0,
-    winRate: '0%',
-    pendingFollowups: 0
-  });
+  const [pipelineValue, setPipelineValue] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   const fetchStats = useCallback(async () => {
       try {
         const results = await Promise.allSettled([
-          api.get('leads/?no_pagination=true'),
-          api.get('reminders/'),
+          ask(can('leads.view'), 'leads/?no_pagination=true'),
+          ask(can('reminders.view'), 'reminders/'),
           api.get('stages/'),
-          api.get('users/'),
+          ask(canAny(USER_LIST_PERMS), 'users/'),
           api.get('leads/pipeline_stats/'),
           api.get('internal-tasks/daily_briefing/')
         ]);
@@ -140,27 +89,13 @@ const Dashboard = () => {
         }
 
         if (leadsRes.status === 'fulfilled') {
-          const active = leadsData.filter(l => !l.is_final).length;
-          const won = leadsData.filter(l => leadKindById.get(String(l.id)) === 'won').length;
-          const pipelineValue = leadsData.reduce((sum, l) => sum + parseFloat(l.deal_value || 0), 0);
-
           setLeads(leadsData);
-          setStats(prev => ({
-            ...prev,
-            totalLeads: leadsData.length,
-            activePiepline: active,
-            pipelineValue: pipelineValue,
-            winRate: leadsData.length > 0 ? `${Math.round((won / leadsData.length) * 100)}%` : '0%'
-          }));
+          setPipelineValue(leadsData.reduce((sum, l) => sum + parseFloat(l.deal_value || 0), 0));
         }
 
         if (followupsRes.status === 'fulfilled') {
           const activeFollowups = filterActiveReminders(followupsRes.value.data, leadKindById);
           setReminders(activeFollowups);
-          setStats(prev => ({
-            ...prev,
-            pendingFollowups: activeFollowups.filter(r => r.status === 'pending').length
-          }));
         }
 
         if (stagesRes.status === 'fulfilled') {
@@ -173,42 +108,13 @@ const Dashboard = () => {
       } catch (err) {
         console.error("Global dashboard fetch error:", err);
       } finally {
-        setStatsLoading(false);
+        setLoading(false);
       }
-  }, []);
+  }, [can, canAny]);
 
   useEffect(() => {
     fetchStats();
   }, [fetchStats]);
-
-  // Real month-over-month delta for new leads (calendar months, local time)
-  const leadsTrend = useMemo(() => {
-    if (!leads.length) return null;
-    const now = new Date();
-    const thisKey = now.getFullYear() * 12 + now.getMonth();
-    let thisMonth = 0;
-    let lastMonth = 0;
-    leads.forEach(l => {
-      const d = new Date(l.created_at);
-      if (Number.isNaN(d.getTime())) return;
-      const key = d.getFullYear() * 12 + d.getMonth();
-      if (key === thisKey) thisMonth += 1;
-      else if (key === thisKey - 1) lastMonth += 1;
-    });
-    if (lastMonth === 0) {
-      return thisMonth > 0 ? { label: `+${thisMonth} this month`, tone: 'up' } : null;
-    }
-    const pct = Math.round(((thisMonth - lastMonth) / lastMonth) * 100);
-    return {
-      label: `${pct > 0 ? '+' : ''}${pct}% vs last month`,
-      tone: pct > 0 ? 'up' : pct < 0 ? 'down' : 'neutral'
-    };
-  }, [leads]);
-
-  const overdueFollowups = useMemo(() => {
-    const now = Date.now();
-    return reminders.filter(r => r.status === 'pending' && new Date(r.scheduled_at).getTime() < now).length;
-  }, [reminders]);
 
   // Process data for charts
   const trendData = useMemo(() => {
@@ -367,20 +273,6 @@ const Dashboard = () => {
           </motion.div>
         )}
       </AnimatePresence>
-      <div className="stat-grid" style={{ marginBottom: '32px' }}>
-        <StatCard icon={Users} title="Total Leads" loading={statsLoading} value={stats.totalLeads} trend={leadsTrend?.label} trendTone={leadsTrend?.tone} />
-        <StatCard icon={TrendingUp} title="Pipeline Value" loading={statsLoading} value={`₹${stats.pipelineValue.toLocaleString('en-IN')}`} />
-        <StatCard icon={Target} title="Win Rate" loading={statsLoading} value={stats.winRate} />
-        <StatCard
-          icon={Clock}
-          title="Due Follow-ups"
-          loading={statsLoading}
-          value={stats.pendingFollowups}
-          trend={overdueFollowups > 0 ? `${overdueFollowups} overdue` : undefined}
-          trendTone="down"
-        />
-      </div>
-
       {/* Leads Missing Follow-up Section */}
       <div className="glass-card" style={{ padding: isMobile ? '20px' : '32px', marginBottom: '32px', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-lg)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '12px' }}>
@@ -522,6 +414,7 @@ const Dashboard = () => {
             <h3 style={{ fontSize: '18px', fontWeight: '700' }}>Source Distribution</h3>
             <PieChartIcon size={20} color="var(--accent-primary)" aria-hidden="true" />
           </div>
+          <Link to="/reports?tab=sources" className="btn-text" style={{ marginTop: '-20px', marginBottom: '12px', display: 'inline-block' }}>Full source report</Link>
           <div style={{ width: '100%', height: '240px' }} role="img" aria-label={`Lead sources: ${pieData.map(d => `${d.name} ${d.value}`).join(', ') || 'no data'}`}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -565,6 +458,7 @@ const Dashboard = () => {
             <div style={{ textAlign: 'right' }}>
               <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Weighted Total</p>
               <p style={{ fontSize: 'var(--font-2xl)', fontWeight: '800', color: 'var(--success-text)' }}>₹{Math.round(pipelineStats?.total_forecasted_revenue || 0).toLocaleString('en-IN')}</p>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>of ₹{pipelineValue.toLocaleString('en-IN')} total pipeline value</p>
             </div>
           </div>
 
@@ -578,7 +472,7 @@ const Dashboard = () => {
                 <div style={{ height: '12px', background: 'var(--bg-tertiary)', borderRadius: '6px', overflow: 'hidden' }}>
                   <motion.div
                     initial={{ width: 0 }}
-                    animate={{ width: calculateWidth(stage.value, stats.pipelineValue) }}
+                    animate={{ width: calculateWidth(stage.value, pipelineValue) }}
                     style={{ height: '100%', background: stage.color || 'var(--accent-primary)', borderRadius: '6px' }}
                   />
                 </div>
@@ -627,48 +521,7 @@ const Dashboard = () => {
       </div>
 
       <div className="dashboard-grid">
-        <div className="glass-card" style={{ minHeight: '400px', minWidth: 0, padding: isMobile ? '20px' : undefined }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-            <h2 style={{ fontSize: '20px' }}>Lead Conversion Funnel</h2>
-            <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Live Analytics</div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '20px 0' }}>
-            {leads.length === 0 ? (
-              <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '60px' }}>
-                <BarChart3 size={48} aria-hidden="true" style={{ opacity: 0.2, marginBottom: '16px', display: 'block', margin: '0 auto' }} />
-                No lead data available for funnel.
-              </div>
-            ) : (
-              stages.slice(0, 6).map((stage) => {
-                const count = leads.filter(l => l.stage === stage.id).length;
-                const percentage = Math.round((count / leads.length) * 100) || 0;
-                const width = `${Math.max(15, percentage)}%`;
-
-                return (
-                  <div key={stage.id} style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '10px' : '20px' }}>
-                    <div style={{ width: isMobile ? '84px' : '120px', flexShrink: 0, fontSize: 'var(--font-sm)', textAlign: 'right', fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {stage.name}
-                    </div>
-                    <div style={{ flex: 1, position: 'relative' }}>
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: width }}
-                        style={{ height: '32px', background: stage.color || 'var(--accent-primary)', borderRadius: '4px', display: 'flex', alignItems: 'center', padding: '0 12px', color: '#ffffff', textShadow: '0 1px 2px rgba(15, 23, 42, 0.45)', fontSize: '12px', fontWeight: 'bold' }}>
-                        {count}
-                      </motion.div>
-                    </div>
-                    <div style={{ width: '44px', flexShrink: 0, fontSize: '12px', color: 'var(--text-secondary)' }}>
-                      {percentage}%
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        <div className="glass-card" style={{ height: 'fit-content', display: 'flex', flexDirection: 'column', minHeight: '500px', minWidth: 0, padding: isMobile ? '20px' : undefined }}>
+        <div className="glass-card" style={{ gridColumn: '1 / -1', height: 'fit-content', display: 'flex', flexDirection: 'column', minHeight: '500px', minWidth: 0, padding: isMobile ? '20px' : undefined }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
             <h2 style={{ fontSize: '20px' }}>Upcoming Reminders</h2>
             <div style={{ fontSize: 'var(--font-xs)', fontWeight: '800', background: 'var(--accent-soft)', padding: '4px 12px', borderRadius: '20px', color: 'var(--accent-primary)' }}>
@@ -684,7 +537,7 @@ const Dashboard = () => {
             {reminders.filter(r => r.status === 'pending').length === 0 ? (
               <div style={{ textAlign: 'center', color: 'var(--text-secondary)', padding: '60px' }}>
                  <Clock size={48} aria-hidden="true" style={{ opacity: 0.2, marginBottom: '16px', display: 'block', margin: '0 auto' }} />
-                 No pending follow-ups.
+                 {loading ? 'Loading follow-ups…' : 'No pending follow-ups.'}
               </div>
             ) : (
               reminders.filter(r => r.status === 'pending').slice(0, 200).map(rem => (

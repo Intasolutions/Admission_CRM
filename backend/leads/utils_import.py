@@ -106,15 +106,16 @@ def _xlsx_grid(raw, max_rows):
     return grid
 
 
-def guess_mapping(headers):
-    """{target key: header} using common header names."""
+def guess_mapping(headers, targets=None):
+    """{target key: header} using common header names. Custom-field targets (not in SYNONYMS) match on their label."""
     mapping = {}
     taken = set()
-    for target in TARGETS:
+    for target in (targets or TARGETS):
+        names = SYNONYMS.get(target['key']) or {_norm_header(target['label'])}
         for header in headers:
             if header in taken:
                 continue
-            if _norm_header(header) in SYNONYMS[target['key']]:
+            if _norm_header(header) in names:
                 mapping[target['key']] = header
                 taken.add(header)
                 break

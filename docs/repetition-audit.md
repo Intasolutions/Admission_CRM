@@ -22,39 +22,21 @@ duplicate screens, the same numbers shown twice, and copied code.
 - Lost Vault (Admin, proof, restore) and Lost & Next Intake (managers, also lists finished tasks) overlap by design (roadmap T1.9).
 - Backend: no function defined in two modules except `money()`; no constant defined twice.
 
-## 3. Still repeated on screen: your decision
+## 3. Repeated on screen: decided and DONE (17 Dec 2026)
 
-**A. Two import screens.** *Import Leads* (`/leads/import`) and *Bulk Upload* (`/leads/upload`), both in the sidebar, same permission.
+The owner asked for all four recommendations to be applied.
 
-| Only Import Leads can | Only Bulk Upload can |
-|---|---|
-| map **custom fields** | read **Excel** (.xlsx), not just CSV |
-| pick a **campaign** for the batch | **preview** on the server with duplicate and bad-row flags before saving |
-| **update** existing leads that match (not only skip) | assign to one person or **round-robin** |
-| take **Lead Source** and **Activity Note 1 to 3** columns | tag the batch as a **source**, keep an import record |
+- **A. Two import screens.** *Import Leads* is gone. **Bulk Upload** gained a campaign picker, custom-field columns (matched by their label) and an Admin-only option to
+  update leads that are already in the CRM (matched by phone number, or e-mail) instead of skipping them. `/leads/import` redirects to `/leads/upload`; the `leads/bulk_import/`
+  API is kept for its tests; the unused `papaparse` package was removed. Not carried over: the old *Lead Source* and *Activity Note 1 to 3* columns.
+- **B. Dashboard numbers shown twice.** The older cards Total Leads, Win Rate, Due Follow-ups and the Lead Conversion Funnel were removed; the role overview at the top owns those facts.
+  Pipeline Value moved into the Pipeline Forecast header; Inbound Lead Flow, Win Rate Leaderboard and Leads Missing Follow-up stay (they exist only there).
+- **C. Funnel and sources in three places.** The Reports screen owns the funnel and sources. The Dashboard keeps a small Source Distribution with a "Full source report" link
+  (`/reports?tab=sources`). The stage-by-stage value and probability list now exists only on the Dashboard's Pipeline Forecast.
+- **D. Reports and Insights merged** into one **Reports** screen (`/reports`, tabs: Team & campaigns, Funnel, Lead sources, Lost reasons, Payouts, Proof completeness; a tab can
+  be opened by link, `?tab=`). The Export Report button moved onto it. `/reports/insights` redirects to `/reports`.
 
-So the old screen cannot just be deleted without losing four things. Recommendation: if you do not use them, retire Import Leads (remove menu item, route and page; the API stays for the
-tests). If you do, add "campaign", "custom fields" and "update matches" to Bulk Upload first, then retire it. I did not do either without your answer.
-
-**B. The Dashboard shows the same facts twice.** The new role overview (top) and the older cards below it:
-
-| New overview (server-side, role-aware) | Older card or chart | Same? |
-|---|---|---|
-| Leads in view | Total Leads | same number |
-| Converted, "x% of leads" | Win Rate | same definition (won ÷ all leads) |
-| Follow-ups overdue / due today | Due Follow-ups | overlapping |
-| Leads by stage (bars) | Lead Conversion Funnel / Pipeline Forecast | same stage counts |
-| (none) | Pipeline Value, Inbound Lead Flow, Win Rate Leaderboard, Leads Missing Follow-up | only here |
-
-Recommendation: keep the overview; remove the cards that repeat it (Total Leads, Win Rate, Due Follow-ups, the funnel); keep Pipeline Value and the "only here" items. Note: those items still
-need the full lead list (the "download every lead" call PROGRESS.md already flags), so this tidies the screen but does not fix that.
-
-**C. Funnel and sources appear in three places.** Stage funnel: Dashboard, Reports ("Sales Funnel Conversion"; both read `leads/pipeline_stats/`), and Insights ("Funnel", per team).
-Lead sources: Dashboard ("Source Distribution") and Insights ("Lead sources"). Recommendation: Insights owns funnel and sources; the Dashboard keeps only a small summary.
-
-**D. Reports and Insights are two report screens** next to each other in the sidebar. Recommendation: one screen "Reports" with Insights' tabs, plus Reports' export and campaign performance.
-
-None of B to D was changed: they alter what each role sees on the main screens, and the dashboard/report browser specs (`08-dashboards-reports`) would need updating with them.
+Still shown twice, on purpose or not yet judged: the weighted forecast total appears in the Dashboard's Pipeline Forecast and in the Team & campaigns tab ("Forecasted Revenue").
 
 ## 4. How this was checked
 

@@ -5,6 +5,7 @@
  *   npm run dev      set up anything missing, then start backend (Django :8000) + frontend (Vite :5173)
  *   npm run setup    only set up (Python venv, packages, database, frontend packages)
  *   npm test         run the backend test suite and a frontend production build
+ *   npm run db:reset wipe the local database and rebuild it with demo data (add `-- --empty` for no demo data)
  *
  * Needs Python 3.10+ and Node 18+. Uses a local SQLite database (backend/db.sqlite3).
  */
@@ -175,6 +176,13 @@ async function main() {
     log('Building frontend ...');
     npm(['run', 'build'], { cwd: frontendDir });
     log('All checks passed.');
+    return;
+  }
+
+  if (args.has('--reset-db')) {
+    setupBackend();
+    log('Rebuilding the local database ...');
+    run(venvPython, ['reset_local_db.py', ...(args.has('--empty') ? ['--empty'] : [])], { cwd: backendDir, env: backendEnv });
     return;
   }
 

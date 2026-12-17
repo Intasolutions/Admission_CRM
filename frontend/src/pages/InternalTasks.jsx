@@ -401,7 +401,7 @@ const InternalTasks = () => {
     <div className="page-container">
       <header className="page-header-responsive" style={{ marginBottom: '32px' }}>
         <div>
-          <h1 style={{ fontSize: 'var(--font-3xl)', fontWeight: '800', color: 'var(--text-primary)' }}>Team Tasks</h1>
+          <h1 style={{ fontSize: 'var(--font-3xl)', fontWeight: '800', color: 'var(--text-primary)' }}>Tasks</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--font-md)' }}>Delegate internal work and track each person's daily workload.</p>
         </div>
         <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>

@@ -356,7 +356,7 @@ const LostTaskReport = () => {
   return (
     <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       <header style={{ marginBottom: '32px' }}>
-        <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', color: 'var(--brand-blue)', marginBottom: '8px' }}>Archive & Operational Reports</h1>
+        <h1 style={{ fontSize: 'clamp(24px, 5vw, 32px)', fontWeight: '800', color: 'var(--brand-blue)', marginBottom: '8px' }}>Lost & Next Intake</h1>
         <p style={{ color: 'var(--text-secondary)' }}>Centralized view for finalized leads, re-assigning lost opportunities, and closed operational tasks.</p>
       </header>
 

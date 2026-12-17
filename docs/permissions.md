@@ -102,7 +102,7 @@ name, so stages can be renamed or translated freely.
 | **Domestic** (`domestic`) | exit stage: a reason is required; hidden from users without `leads.view_closed` |
 
 Exit stages (Lost, Next intake, Domestic) can always be chosen regardless of the
-sequential order. Set a stage's kind under **Settings → Lead stages**
+sequential order. Set a stage's kind under **Settings → Pipeline Stages**
 (`settings.stages`). On upgrade, kinds were set from the old name rules: names containing
 "lost" → Lost, "intake" → Next intake, "domestic" → Domestic, "won" or probability 100 → Won.
 
@@ -124,7 +124,7 @@ sequential order. Set a stage's kind under **Settings → Lead stages**
 | **See phone numbers and emails** (`leads.view_contact`) | Without this, contact details are partly hidden (like ••••••1234) and calling or WhatsApp is not available. | *See leads* |  |
 | **Work on lost and next-intake leads** (`leads.view_closed`) | See leads marked Lost, Next intake or Domestic, and bring them back into the pipeline. | *See leads* |  |
 | **Update many leads at once** (`leads.bulk_actions`) | Select several leads and change their stage or owner together. | *See leads* |  |
-| **Import leads** (`leads.import`) | Bring in leads from a spreadsheet or Google Sheets. | *Add new leads* |  |
+| **Import leads** (`leads.import`) | Bring in leads from a spreadsheet (**Bulk Upload**) or Google Sheets. Updating leads that are already in the CRM from a file is for Admin only. | *Add new leads* |  |
 | **Download leads** (`leads.export`) | Save the lead list as a spreadsheet file. | *See leads* | ⚠ |
 | **See the pipeline board** (`pipeline.view`) | Open the board view of leads grouped by stage. | *See leads* |  |
 | **See a lead's history** (`activities.view`) | Read notes and past actions on a lead. | *See leads* |  |
@@ -151,7 +151,7 @@ sequential order. Set a stage's kind under **Settings → Lead stages**
 | **Edit campaigns** (`campaigns.edit`) | Change campaign details, budget and team members. | *See campaigns* |  |
 | **Delete campaigns** (`campaigns.delete`) | Remove a campaign. | *See campaigns* | ⚠ |
 | **See reports** (`reports.view`) | Open reports with stage, source and counsellor rankings. |  |  |
-| **See marketing analytics** (`reports.marketing`) | Open the marketing dashboard (age, place and qualification of leads). |  |  |
+| **See marketing analytics** (`reports.marketing`) | Open the **Marketing Analytics** screen (age, place and qualification of leads). |  |  |
 | **See the lost & next-intake report** (`reports.lost`) | Open the report of lost and next-intake leads. | *Work on lost and next-intake leads* |  |
 | **See change history** (`audit.view`) | See who changed what on a lead, and what automations did. |  |  |
 | **See the user list** (`users.view`) | Open the users page. |  |  |

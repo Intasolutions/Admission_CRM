@@ -5,7 +5,7 @@ import io
 from django.core.files.uploadedfile import SimpleUploadedFile
 from openpyxl import Workbook
 
-from .models import ImportBatch, Lead, Role
+from .models import Campaign, CustomField, ImportBatch, Lead, LeadCustomFieldValue, Role
 from .tests import make_user
 from .tests_pipelines_vault import PipelineBase
 
@@ -148,6 +148,64 @@ class ImportFileTests(PipelineBase):
             r = self.post(self.admin, csv_file(sample_rows(1, start=600)), mode='commit',
                           assign='{"mode": "user", "user_ids": [%d]}' % bad.id)
             self.assertEqual(r.status_code, 400, bad.username)
+
+    def test_campaign_is_put_on_every_new_lead(self):
+        camp = Campaign.objects.create(name='Spring fair')
+        r = self.post(self.admin, csv_file(sample_rows(3, start=700)), mode='commit', campaign=str(camp.id))
+        self.assertEqual(r.json()['created'], 3, r.content)
+        self.assertEqual(Lead.objects.filter(campaign=camp).count(), 3)
+
+    def test_unknown_campaign_or_strategy_is_a_clean_400(self):
+        for extra in ({'campaign': '99999'}, {'campaign': 'abc'}, {'strategy': 'delete-everything'}):
+            r = self.post(self.admin, csv_file(sample_rows(1, start=710)), mode='preview', **extra)
+            self.assertEqual(r.status_code, 400, extra)
+
+    def test_custom_field_columns_are_offered_guessed_and_saved(self):
+        field = CustomField.objects.create(label='Guardian name', name='guardian-name', field_type='text')
+        header = HEADER + ['Guardian name']
+        rows = [[*row, f'Parent {i}'] for i, row in enumerate(sample_rows(2, start=720))]
+        body = self.post(self.admin, csv_file(rows, header=header), mode='preview').json()
+        self.assertIn(f'custom_{field.id}', [t['key'] for t in body['targets']])
+        self.assertEqual(body['mapping'][f'custom_{field.id}'], 'Guardian name')
+        r = self.post(self.admin, csv_file(rows, header=header), mode='commit')
+        self.assertEqual(r.json()['created'], 2, r.content)
+        saved = LeadCustomFieldValue.objects.filter(field=field).values_list('value', flat=True)
+        self.assertEqual(sorted(saved), ['Parent 0', 'Parent 1'])
+
+    def test_a_made_up_mapping_key_is_ignored(self):
+        mapping = ('{"name": "Student name", "phone": "Phone number", "preferred_course": "Preferred course", '
+                   '"assigned_to": "Email", "status": "Email"}')
+        body = self.post(self.admin, csv_file(sample_rows(1, start=730)), mode='preview', mapping=mapping).json()
+        self.assertNotIn('assigned_to', body['mapping'])
+        self.assertNotIn('status', body['mapping'])
+        self.assertEqual(body['counts']['will_import'], 1)
+
+    def test_update_existing_leads_instead_of_skipping(self):
+        existing = self.make_lead('Old Name', '9800000740', assigned_to=self.sales2)
+        rows = [['New Name', '9800000740', 'MBA', 'new@example.com']] + sample_rows(1, start=741)
+        plain = self.post(self.admin, csv_file(rows), mode='preview').json()
+        self.assertNotIn('will_update', plain['counts'])  # the default answer is unchanged
+        asked = self.post(self.admin, csv_file(rows), mode='preview', strategy='overwrite').json()
+        self.assertEqual((asked['counts']['will_import'], asked['counts']['will_update']), (1, 1))
+        self.assertTrue(asked['can_update_existing'])
+        r = self.post(self.admin, csv_file(rows), mode='commit', strategy='overwrite',
+                      assign='{"mode": "user", "user_ids": [%d]}' % self.sales1.id)
+        body = r.json()
+        self.assertEqual((body['created'], body['updated'], body['skipped']), (1, 1, 0), r.content)
+        existing.refresh_from_db()
+        self.assertEqual((existing.name, existing.email), ('New Name', 'new@example.com'))
+        self.assertEqual(existing.assigned_to, self.sales2)  # an upload never moves a lead that already has an owner
+        self.assertEqual(Lead.objects.get(phone__endswith='9800000741').assigned_to, self.sales1)
+        self.assertEqual(Lead.objects.filter(phone__endswith='9800000740').count(), 1)
+
+    def test_only_an_admin_may_update_existing_leads(self):
+        manager = self.manager
+        rows = csv_file(sample_rows(1, start=750))
+        self.assertEqual(self.post(manager, rows, mode='preview').status_code, 200)  # a Manager can still upload
+        self.assertFalse(self.post(manager, csv_file(sample_rows(1, start=750)), mode='preview').json()['can_update_existing'])
+        r = self.post(manager, csv_file(sample_rows(1, start=750)), mode='commit', strategy='overwrite')
+        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(Lead.objects.filter(phone__endswith='9800000750').count(), 0)
 
     def test_only_import_permission_holders_can_upload(self):
         for user in (self.sales1, self.marketer):

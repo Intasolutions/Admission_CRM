@@ -1,29 +1,185 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  BarChart3, PieChart, TrendingUp, Users,
-  Target, Download
-} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { Download } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api/client';
+import { reportsApi } from '../api/reports';
+import { money } from '../api/incentives';
 import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
+import TeamOverview from './reports/TeamOverview';
 
-// Text colours chosen for >= 4.5:1 contrast on white / #f8fafc.
-const TEXT_MAIN = '#0f172a';
-const TEXT_SUB = '#475569';
-const TEXT_SUCCESS = '#047857';
-const TEXT_BRAND = '#1d4ed8';
+const TABLE = { minWidth: 420 };
+const Wrap = ({ children, label }) => (
+  <div className="glass-card" style={{ padding: 0, overflow: 'hidden', marginBottom: 16 }}>
+    <div className="table-container" style={{ border: 'none', boxShadow: 'none' }}>
+      <table className="data-table" style={TABLE} aria-label={label}>{children}</table>
+    </div>
+  </div>
+);
+const Empty = ({ cols, children }) => <tr><td colSpan={cols} style={{ textAlign: 'center', padding: 20 }}>{children}</td></tr>;
+const Bar = ({ percent, color = '#2563eb' }) => (
+  <span aria-hidden="true" style={{ display: 'inline-block', width: 90, height: 8, borderRadius: 999, background: 'var(--bg-tertiary, #e2e8f0)', verticalAlign: 'middle' }}>
+    <span style={{ display: 'block', width: `${Math.min(100, percent)}%`, height: 8, borderRadius: 999, background: color }} />
+  </span>
+);
 
+const Funnel = () => {
+  const [pipeline, setPipeline] = useState('sales');
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    reportsApi.funnel(pipeline).then((d) => { if (live) { setData(d); setError(''); } }).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the funnel')));
+    return () => { live = false; };
+  }, [pipeline]);
+  return (
+    <>
+      <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>“Reached” counts leads now at or beyond each step. Leads that dropped out are listed below the table.</p>
+      <div role="group" aria-label="Pipeline" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        {['sales', 'paperwork'].map((p) => (
+          <button key={p} type="button" className={pipeline === p ? 'btn-primary' : 'btn-secondary'} aria-pressed={pipeline === p} onClick={() => setPipeline(p)}>{p === 'sales' ? 'Sales pipeline' : 'Paperwork pipeline'}</button>
+        ))}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {data && (
+        <>
+          <Wrap label="Funnel">
+            <thead><tr><th>Step</th><th>Now here</th><th>Reached</th><th>Of the first step</th></tr></thead>
+            <tbody>
+              {data.steps.length === 0 && <Empty cols={4}>This pipeline has no steps yet.</Empty>}
+              {data.steps.map((s) => <tr key={s.stage}><td>{s.stage}</td><td>{s.now_here}</td><td>{s.reached}</td><td><Bar percent={s.percent_of_first} /> {s.percent_of_first}%</td></tr>)}
+            </tbody>
+          </Wrap>
+          {Object.keys(data.dropped).length > 0 && <p>Dropped out: {Object.entries(data.dropped).map(([k, n]) => `${n} ${k.replace('_', ' ')}`).join(', ')}.</p>}
+        </>
+      )}
+    </>
+  );
+};
+
+const Sources = () => {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { reportsApi.sources().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the sources'))); }, []);
+  if (error) return <p role="alert">{error}</p>;
+  if (!data) return <p role="status">Loading…</p>;
+  return (
+    <Wrap label="Lead sources">
+      <thead><tr><th>Source</th><th>Leads</th><th>Open</th><th>Converted</th><th>Lost</th><th>Conversion</th></tr></thead>
+      <tbody>
+        {data.sources.length === 0 && <Empty cols={6}>No leads yet.</Empty>}
+        {data.sources.map((s) => <tr key={s.source}><td>{s.label}</td><td>{s.leads}</td><td>{s.open}</td><td>{s.converted}</td><td>{s.lost}</td><td><Bar percent={s.conversion_rate} color="#16a34a" /> {s.conversion_rate}%</td></tr>)}
+      </tbody>
+    </Wrap>
+  );
+};
+
+const LostReasons = () => {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { reportsApi.lostReasons().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the Lost reasons'))); }, []);
+  if (error) return <p role="alert">{error}</p>;
+  if (!data) return <p role="status">Loading…</p>;
+  const biggest = Math.max(1, ...data.reasons.map((r) => r.count));
+  return (
+    <>
+      <p>Lost: {data.by_kind.lost || 0} · Next intake: {data.by_kind.next_intake || 0} · Domestic: {data.by_kind.domestic || 0}</p>
+      <Wrap label="Lost reasons">
+        <thead><tr><th>Reason</th><th>Leads</th></tr></thead>
+        <tbody>
+          {data.reasons.length === 0 && <Empty cols={2}>No Lost leads.</Empty>}
+          {data.reasons.map((r) => <tr key={r.reason}><td>{r.reason}</td><td><Bar percent={(r.count / biggest) * 100} color="#dc2626" /> {r.count}</td></tr>)}
+        </tbody>
+      </Wrap>
+    </>
+  );
+};
+
+const Payouts = () => {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { reportsApi.payouts().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the payouts'))); }, []);
+  if (error) return <p role="alert">{error}</p>;
+  if (!data) return <p role="status">Loading…</p>;
+  return (
+    <>
+      <h3 style={{ fontSize: 14 }}>Paid per month</h3>
+      <Wrap label="Payouts per month">
+        <thead><tr><th>Month</th><th>Payments</th><th>Total</th></tr></thead>
+        <tbody>
+          {data.by_month.length === 0 && <Empty cols={3}>Nothing has been paid yet.</Empty>}
+          {data.by_month.map((m) => <tr key={m.month}><td>{m.month}</td><td>{m.payments}</td><td>{money(m.total)}</td></tr>)}
+        </tbody>
+      </Wrap>
+      <h3 style={{ fontSize: 14 }}>Paid per person</h3>
+      <Wrap label="Payouts per person">
+        <thead><tr><th>Person</th><th>Payments</th><th>Total</th></tr></thead>
+        <tbody>
+          {data.by_person.length === 0 && <Empty cols={3}>Nothing has been paid yet.</Empty>}
+          {data.by_person.map((p) => <tr key={p.user}><td>{p.user}</td><td>{p.payments}</td><td>{money(p.total)}</td></tr>)}
+        </tbody>
+      </Wrap>
+    </>
+  );
+};
+
+const Evidence = () => {
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    reportsApi.evidence(days).then((d) => live && setData(d)).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the proof report')));
+    return () => { live = false; };
+  }, [days]);
+  if (error) return <p role="alert">{error}</p>;
+  if (!data) return <p role="status">Loading…</p>;
+  return (
+    <>
+      <label htmlFor="evidence-days" className="ui-label">Period</label>
+      <select id="evidence-days" className="glass-input" style={{ maxWidth: 200, marginBottom: 12 }} value={days} onChange={(e) => { setData(null); setDays(Number(e.target.value)); }}>
+        {[7, 30, 90, 365].map((d) => <option key={d} value={d}>Last {d} days</option>)}
+      </select>
+      <p><strong>{data.percent_with_proof}%</strong> of {data.changes} stage changes had proof attached.</p>
+      <Wrap label="Proof by person">
+        <thead><tr><th>Person</th><th>Stage changes</th><th>Without proof</th><th>With proof</th></tr></thead>
+        <tbody>
+          {data.by_user.length === 0 && <Empty cols={4}>No stage changes in this period.</Empty>}
+          {data.by_user.map((u) => <tr key={u.user}><td>{u.user}</td><td>{u.changes}</td><td>{u.without_proof}</td><td>{u.percent_with_proof}%</td></tr>)}
+        </tbody>
+      </Wrap>
+      {data.without_proof.length > 0 && (
+        <>
+          <h3 style={{ fontSize: 14 }}>Changes made without proof</h3>
+          <Wrap label="Changes without proof">
+            <thead><tr><th>Lead</th><th>Who</th><th>Change</th><th>When</th></tr></thead>
+            <tbody>{data.without_proof.map((g, i) => <tr key={`${g.lead}-${i}`}><td>{g.lead_name}</td><td>{g.user}</td><td>{g.from} → {g.to}</td><td>{new Date(g.when).toLocaleString('en-IN')}</td></tr>)}</tbody>
+          </Wrap>
+        </>
+      )}
+    </>
+  );
+};
+
+const TABS = [
+  { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview },
+  { id: 'funnel', label: 'Funnel', perm: 'reports.view', Panel: Funnel },
+  { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources },
+  { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons },
+  { id: 'payouts', label: 'Payouts', perm: 'finance.view_ledger', Panel: Payouts },
+  { id: 'proof', label: 'Proof completeness', perm: 'audit.view', Panel: Evidence },
+];
+
+// One Reports screen: each tab is only offered to people who may open it. The server-side tabs (Funnel,
+// Lead sources, ...) are computed in the database, so they stay fast and never include leads the user may not see.
 const Reports = () => {
   const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tabs = useMemo(() => TABS.filter((t) => can(t.perm)), [can]);
+  const current = tabs.find((t) => t.id === params.get('tab')) || tabs[0];
   // CSV export is gated by the leads.export permission (enforced server-side too).
   const canExport = can('leads.export');
-  const [pipelineStats, setPipelineStats] = useState(null);
-  const [campaigns, setCampaigns] = useState([]);
-  const [users, setUsers] = useState([]);
-  const [leads, setLeads] = useState([]);
-  const [stages, setStages] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
@@ -54,244 +210,28 @@ const Reports = () => {
     }
   };
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        // allSettled: a section the user may not access (e.g. campaigns) must not blank the page
-        const [statsRes, campRes, usersRes, leadsRes, stagesRes] = await Promise.allSettled([
-          api.get('leads/pipeline_stats/'),
-          api.get('campaigns/'),
-          api.get('users/'),
-          api.get('leads/?no_pagination=true'),
-          api.get('stages/')
-        ]);
-        const list = (r) => (r.status === 'fulfilled'
-          ? (Array.isArray(r.value.data) ? r.value.data : (r.value.data?.results || []))
-          : []);
-        if (statsRes.status === 'fulfilled') setPipelineStats(statsRes.value.data);
-        setCampaigns(list(campRes));
-        setUsers(list(usersRes));
-        setLeads(list(leadsRes));
-        setStages(list(stagesRes));
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, []);
-
-  const employeeStats = useMemo(() => {
-    if (!users.length || !leads.length) return [];
-    const kindById = new Map(stages.map(s => [String(s.id), s.kind || 'open']));
-    // Won = stage kind 'won' (prefer the lead payload's stage_kind)
-    const isWon = (l) => (l.stage_kind || kindById.get(String(l.stage))) === 'won';
-    return users.map(u => {
-      const userLeads = leads.filter(l => l.assigned_to === u.id);
-      const won = userLeads.filter(isWon);
-      const conversionRate = userLeads.length ? Math.round((won.length / userLeads.length) * 100) : 0;
-      const pipelineValue = userLeads.reduce((sum, l) => sum + (parseFloat(l.deal_value) || 0), 0);
-      const wonValue = won.reduce((sum, l) => sum + (parseFloat(l.deal_value) || 0), 0);
-      return {
-        ...u,
-        leadsCount: userLeads.length,
-        wonCount: won.length,
-        conversionRate,
-        pipelineValue,
-        wonValue
-      };
-    }).sort((a, b) => b.wonValue - a.wonValue);
-  }, [users, leads, stages]);
-
-  if (loading) return <div className="page-container" role="status" style={{ color: TEXT_SUB }}>Loading reports…</div>;
-
+  if (!current) return <p>You have no reports available.</p>;
+  const { Panel } = current;
   return (
     <div className="page-container">
-      <header className="page-header-responsive" style={{ marginBottom: '40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '20px' }}>
+      <header className="page-header-responsive" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16, marginBottom: 16 }}>
         <div>
-          <h1 style={{ fontSize: '26px', fontWeight: '700', color: TEXT_MAIN, letterSpacing: '-0.02em', marginBottom: '4px' }}>Analytics & Reports</h1>
-          <p style={{ color: TEXT_SUB, fontSize: '13.5px', fontWeight: '500' }}>Performance insights, representative reports, and sales forecasting.</p>
+          <h1 style={{ margin: 0 }}>Reports</h1>
+          <p style={{ color: 'var(--text-secondary)', margin: '4px 0 0' }}>Performance, funnel, sources, payouts and proof checks.</p>
         </div>
         {canExport && (
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={handleExport}
-          disabled={exporting}
-          aria-busy={exporting}
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', fontSize: '13.5px', fontWeight: '600', opacity: exporting ? 0.7 : 1, cursor: exporting ? 'wait' : 'pointer' }}
-        >
-          <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export Report'}
-        </button>
+          <button type="button" className="btn-secondary" onClick={handleExport} disabled={exporting} aria-busy={exporting}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: exporting ? 0.7 : 1, cursor: exporting ? 'wait' : 'pointer' }}>
+            <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export Report'}
+          </button>
         )}
       </header>
-
-      <div className="stat-grid" style={{ marginBottom: '32px' }}>
-        <div style={{ flex: 1, minWidth: '220px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', boxShadow: '0 1px 2px 0 rgba(15, 23, 42, 0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', color: TEXT_SUB, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Forecasted Revenue</span>
-            <TrendingUp size={18} color={TEXT_SUB} aria-hidden="true" />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '2px' }}>
-            <span style={{ fontSize: '24px', fontWeight: '700', color: TEXT_MAIN, letterSpacing: '-0.02em' }}>₹{Math.round(pipelineStats?.total_forecasted_revenue || 0).toLocaleString('en-IN')}</span>
-          </div>
-        </div>
-
-        <div style={{ flex: 1, minWidth: '220px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', boxShadow: '0 1px 2px 0 rgba(15, 23, 42, 0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', color: TEXT_SUB, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Won Deals</span>
-            <Users size={18} color={TEXT_SUB} aria-hidden="true" />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '2px' }}>
-            <span style={{ fontSize: '24px', fontWeight: '700', color: TEXT_MAIN, letterSpacing: '-0.02em' }}>{pipelineStats?.won_leads_count || 0}</span>
-          </div>
-        </div>
-
-        <div style={{ flex: 1, minWidth: '220px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px', boxShadow: '0 1px 2px 0 rgba(15, 23, 42, 0.05)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', color: TEXT_SUB, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Active Campaigns</span>
-            <Target size={18} color={TEXT_SUB} aria-hidden="true" />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '2px' }}>
-            <span style={{ fontSize: '24px', fontWeight: '700', color: TEXT_MAIN, letterSpacing: '-0.02em' }}>{campaigns.filter(c => c.status === 'active').length}</span>
-          </div>
-        </div>
+      <div role="tablist" aria-label="Reports" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+        {tabs.map((t) => (
+          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} className={t.id === current.id ? 'btn-primary' : 'btn-secondary'} onClick={() => setParams({ tab: t.id }, { replace: true })}>{t.label}</button>
+        ))}
       </div>
-
-      <div className="grid-equal">
-        <div className="glass-card" style={{ padding: '32px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '700', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <BarChart3 size={20} color="#1d4ed8" /> Sales Funnel Conversion
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {pipelineStats?.stage_breakdown?.map((stage, idx) => (
-              <div key={stage.stage} style={{ position: 'relative' }}>
-                <div style={{ 
-                  display: 'flex', 
-                  justifyContent: 'space-between', 
-                  alignItems: 'center', 
-                  padding: '16px 20px', 
-                  background: '#f8fafc', 
-                  borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
-                  zIndex: 2,
-                  position: 'relative'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: stage.color, color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: '800' }}>
-                      {idx + 1}
-                    </div>
-                    <div>
-                      <p style={{ fontWeight: '700', fontSize: '14px', color: TEXT_MAIN }}>{stage.stage}</p>
-                      <p style={{ fontSize: '12px', color: TEXT_SUB }}>{stage.count} Leads</p>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <p style={{ fontWeight: '800', fontSize: '15px', color: TEXT_MAIN }}>₹{Number(stage.value || 0).toLocaleString('en-IN')}</p>
-                    <p style={{ fontSize: '11px', color: TEXT_SUCCESS, fontWeight: '700' }}>{stage.probability}% Probability</p>
-                  </div>
-                </div>
-                {idx < (pipelineStats?.stage_breakdown?.length || 0) - 1 && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0' }}>
-                    <div style={{ width: '2px', height: '12px', background: '#e2e8f0' }} />
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="glass-card" style={{ padding: '32px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
-          <h3 style={{ fontSize: '18px', fontWeight: '700', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <PieChart size={20} color="#1d4ed8" /> Campaign Performance
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-             {campaigns.length === 0 ? (
-               <p style={{ color: TEXT_SUB, textAlign: 'center', padding: '40px' }}>No campaigns to analyze.</p>
-             ) : (
-               campaigns.map(camp => (
-                 <div key={camp.id}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                      <span style={{ fontWeight: '600', fontSize: '14px', color: TEXT_MAIN }}>{camp.name}</span>
-                      <span style={{ fontSize: '13px', color: TEXT_SUB }}>{camp.lead_count} leads</span>
-                    </div>
-                    <div style={{ height: '8px', background: '#f1f5f9', borderRadius: '4px', overflow: 'hidden' }}>
-                      <div
-                        style={{ height: '100%', width: `${Math.min(100, (camp.lead_count / 20) * 100)}%`, background: '#2563eb', borderRadius: '4px', transition: 'width 0.6s ease' }}
-                      />
-                    </div>
-                 </div>
-               ))
-             )}
-          </div>
-        </div>
-      </div>
-
-      {/* Sales Representative Performance Section */}
-      <div className="glass-card" style={{ padding: '32px', marginTop: '40px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', boxShadow: '0 1px 3px 0 rgba(0, 0, 0, 0.05)' }}>
-        <h3 style={{ fontSize: '18px', fontWeight: '700', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <Users size={20} color="#1d4ed8" /> Sales Representative Performance
-        </h3>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13.5px' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Representative</th>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Leads Assigned</th>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Closed Won</th>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Pipeline Value</th>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Won Value</th>
-                <th scope="col" style={{ textAlign: 'left', padding: '14px 16px', color: TEXT_SUB, fontWeight: '600' }}>Win Rate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {employeeStats.length === 0 ? (
-                <tr>
-                  <td colSpan="6" style={{ padding: '24px', textAlign: 'center', color: TEXT_SUB, fontStyle: 'italic' }}>
-                    No sales representative statistics available.
-                  </td>
-                </tr>
-              ) : (
-                employeeStats.map(emp => (
-                  <tr key={emp.id} className="table-row-hover" style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '14px 16px', fontWeight: '600', color: TEXT_MAIN, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <div style={{ 
-                        width: '28px', 
-                        height: '28px', 
-                        borderRadius: '50%', 
-                        background: '#f1f5f9', 
-                        border: '1px solid #cbd5e1', 
-                        display: 'flex', 
-                        alignItems: 'center', 
-                        justifyContent: 'center', 
-                        fontSize: '11px', 
-                        fontWeight: '700', 
-                        color: TEXT_MAIN 
-                      }}>
-                        {emp.username?.[0]?.toUpperCase()}
-                      </div>
-                      {emp.username}
-                    </td>
-                    <td style={{ padding: '14px 16px', color: '#334155' }}>{emp.leadsCount}</td>
-                    <td style={{ padding: '14px 16px', color: TEXT_SUCCESS, fontWeight: '600' }}>{emp.wonCount}</td>
-                    <td style={{ padding: '14px 16px', color: '#334155' }}>₹{emp.pipelineValue.toLocaleString('en-IN')}</td>
-                    <td style={{ padding: '14px 16px', color: TEXT_BRAND, fontWeight: '700' }}>₹{emp.wonValue.toLocaleString('en-IN')}</td>
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <div style={{ flex: 1, minWidth: '60px', height: '6px', background: '#f1f5f9', borderRadius: '3px', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${emp.conversionRate}%`, background: '#10b981', borderRadius: '3px' }} />
-                        </div>
-                        <span style={{ fontWeight: '700', color: TEXT_MAIN }}>{emp.conversionRate}%</span>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <div role="tabpanel" aria-label={current.label}><Panel key={current.id} /></div>
     </div>
   );
 };

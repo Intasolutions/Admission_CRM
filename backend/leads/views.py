@@ -708,35 +708,45 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def import_file(self, request):
         """Preview (``mode=preview``, saves nothing) or commit (``mode=commit``) a lead file.
 
-        Form fields: ``file``; ``mode``; ``mapping`` (JSON {field: column}, guessed when empty);
-        ``assign`` (JSON {"mode": "none|user|round_robin", "user_ids": [...]})."""
+        Form fields: ``file``; ``mode``; ``mapping`` (JSON {field: column}, guessed when empty; custom
+        fields are the keys ``custom_<id>``); ``assign`` (JSON {"mode": "none|user|round_robin", "user_ids": [...]});
+        ``campaign`` (id, put on every lead); ``strategy`` (``skip`` = leave leads already in the CRM,
+        ``overwrite`` = update them; Admin only)."""
         upload = request.FILES.get('file')
         if upload is None:
             raise ValidationError({'file': 'Choose a .csv or .xlsx file.'})
         mode = request.data.get('mode', 'preview')
         if mode not in ('preview', 'commit'):
             raise ValidationError({'mode': 'Use preview or commit.'})
+        update_existing = self._update_existing_requested(request)
+        campaign = self._campaign_from(request)
         try:
             headers, raw_rows = utils_import.read_rows(upload, MAX_IMPORT_ROWS)
         except utils_import.FileProblem as exc:
             raise ValidationError({'file': str(exc)})
 
-        mapping = self._json_field(request, 'mapping') or utils_import.guess_mapping(headers)
+        targets = utils_import.TARGETS + [
+            {'key': f'custom_{pk}', 'label': label, 'required': False}
+            for pk, label in CustomField.objects.order_by('id').values_list('id', 'label')]
+        mapping = self._json_field(request, 'mapping') or utils_import.guess_mapping(headers, targets)
         if not isinstance(mapping, dict):
             raise ValidationError({'mapping': 'Send the mapping as a JSON object.'})
-        mapping = {k: v for k, v in mapping.items() if v in headers}
-        missing = [t['label'] for t in utils_import.TARGETS if t['required'] and t['key'] not in mapping]
+        valid_keys = {t['key'] for t in targets}
+        mapping = {k: v for k, v in mapping.items() if v in headers and k in valid_keys}
+        missing = [t['label'] for t in targets if t['required'] and t['key'] not in mapping]
         classified = self._classify_rows(utils_import.apply_mapping(raw_rows, mapping)) if not missing else None
 
         if mode == 'preview' or missing:
             return Response({
-                'headers': headers, 'mapping': mapping, 'targets': utils_import.TARGETS,
+                'headers': headers, 'mapping': mapping, 'targets': targets,
                 'missing_columns': missing, 'total': len(raw_rows),
-                **(self._preview_payload(classified) if classified else {}),
+                'can_update_existing': is_admin(request.user),
+                **(self._preview_payload(classified, update_existing) if classified else {}),
             })
 
         assign = self._assign_plan(request)
-        new_rows = [r for r in classified if r['status'] == 'ok']
+        sendable = ('ok', 'duplicate_db') if update_existing else ('ok',)
+        new_rows = [r for r in classified if r['status'] in sendable]
         batch = ImportBatch.objects.create(
             user=request.user, file_name=upload.name[:255], assign_mode=assign['mode'], total_rows=len(raw_rows))
         leads_data = []
@@ -744,7 +754,8 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         by_name = {}
         for course_id, course_name in Course.objects.filter(is_active=True).values_list('id', 'name'):
             by_name.setdefault(course_name.strip().lower(), []).append(course_id)
-        for i, row in enumerate(new_rows):
+        new_seen = 0
+        for row in new_rows:
             data = {'name': row['name'], 'phone': row['phone'], 'preferred_course_text': row['preferred_course']}
             matches = by_name.get(row['preferred_course'].strip().lower(), [])
             if len(matches) == 1:
@@ -754,27 +765,55 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                     data[key] = row[key]
             if row.get('age', '').isdigit():
                 data['age'] = int(row['age'])
-            if assign['user_ids']:
-                data['assigned_to'] = assign['user_ids'][i % len(assign['user_ids'])]
+            if campaign:
+                data['campaign'] = campaign.pk
+            custom = {key[len('custom_'):]: value for key, value in row.items() if key.startswith('custom_') and value}
+            if custom:
+                data['custom_data'] = custom
+            # Only brand-new leads are handed out; a lead that is being updated keeps its owner.
+            if assign['user_ids'] and row['status'] == 'ok':
+                data['assigned_to'] = assign['user_ids'][new_seen % len(assign['user_ids'])]
+                new_seen += 1
             leads_data.append(data)
 
         results = {'created': 0, 'updated': 0, 'skipped': 0, 'error_count': 0, 'errors': []}
         self._import_defaults = {'source': 'admin_bulk', 'import_batch': batch}
         try:
             self._resync_sqlite_sequence()
-            self._run_import(leads_data, 'skip', results)
+            self._run_import(leads_data, 'overwrite' if update_existing else 'skip', results)
         finally:
             self._import_defaults = {}
-        skipped_in_preview = len([r for r in classified if r['status'] != 'ok'])
+        not_sent = [r for r in classified if r['status'] not in sendable]
+        invalid = [r for r in not_sent if r['status'] == 'invalid']
         batch.created_count = results['created']
-        batch.skipped_count = results['skipped'] + skipped_in_preview - len([r for r in classified if r['status'] == 'invalid'])
-        batch.error_count = results['error_count'] + len([r for r in classified if r['status'] == 'invalid'])
+        batch.skipped_count = results['skipped'] + len(not_sent) - len(invalid)
+        batch.error_count = results['error_count'] + len(invalid)
         batch.save(update_fields=['created_count', 'skipped_count', 'error_count'])
         return Response({
-            'batch': batch.id, 'created': results['created'], 'skipped': batch.skipped_count,
+            'batch': batch.id, 'created': results['created'], 'updated': results['updated'], 'skipped': batch.skipped_count,
             'error_count': batch.error_count, 'errors': results['errors'][:50],
             'invalid': [r for r in classified if r['status'] == 'invalid'][:50],
         })
+
+    @staticmethod
+    def _update_existing_requested(request):
+        """``strategy=overwrite`` updates leads that are already in the CRM; only an Admin may ask for it."""
+        strategy = request.data.get('strategy') or 'skip'
+        if strategy not in ('skip', 'overwrite'):
+            raise ValidationError({'strategy': 'Use skip or overwrite.'})
+        if strategy == 'overwrite' and not is_admin(request.user):
+            raise PermissionDenied('Only an Administrator can update leads that are already in the CRM.')
+        return strategy == 'overwrite'
+
+    @staticmethod
+    def _campaign_from(request):
+        raw = request.data.get('campaign')
+        if raw in (None, '', 'null'):
+            return None
+        try:
+            return Campaign.objects.get(pk=int(raw))
+        except (TypeError, ValueError, Campaign.DoesNotExist):
+            raise ValidationError({'campaign': 'Choose a campaign from the list.'})
 
     @staticmethod
     def _json_field(request, name):
@@ -839,13 +878,16 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         return cleaned
 
     @staticmethod
-    def _preview_payload(classified):
+    def _preview_payload(classified, update_existing=False):
         counts = {s: 0 for s in ('ok', 'invalid', 'duplicate_db', 'duplicate_file')}
         for item in classified:
             counts[item['status']] += 1
+        shown = {'will_import': counts['ok'], 'invalid': counts['invalid'],
+                 'duplicate_in_crm': counts['duplicate_db'], 'duplicate_in_file': counts['duplicate_file']}
+        if update_existing:
+            shown['will_update'] = counts['duplicate_db']  # these are updated instead of skipped
         return {
-            'counts': {'will_import': counts['ok'], 'invalid': counts['invalid'],
-                       'duplicate_in_crm': counts['duplicate_db'], 'duplicate_in_file': counts['duplicate_file']},
+            'counts': shown,
             'sample': classified[:30],
             'problems': [r for r in classified if r['status'] != 'ok'][:100],
         }

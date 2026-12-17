@@ -55,7 +55,7 @@ const LostReasonSettings = () => {
       <button type="button" className="btn-secondary" onClick={() => navigate('/settings')} style={{ marginBottom: 16 }}>
         <ArrowLeft size={14} aria-hidden="true" /> Settings
       </button>
-      <h1 style={{ marginTop: 0 }}>Lost reasons</h1>
+      <h1 style={{ marginTop: 0 }}>Lost Reasons</h1>
       <p style={{ color: 'var(--text-secondary)' }}>
         The standard list staff choose from when a lead is marked Lost. Turn a reason off to hide it from the list without losing the history.
       </p>

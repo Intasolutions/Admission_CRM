@@ -26,10 +26,10 @@ and in the table in `docs/PROGRESS.md`. Imports between test modules and every m
 
 Left alone on purpose: database tables and migrations, API URLs, permission codes, route paths, and every label users see.
 
-## 2. Screen names that disagree (NOT changed: your decision)
+## 2. Screen names that disagreed (APPLIED 17 Dec 2026)
 
-The same screen is called different things in different places. Proposal: **the sidebar label is the official name**, and the page heading, tab title,
-Settings card and guides all use it. No browser test checks the headings below, so the change is low risk (about 10 text edits).
+The same screen was called different things in different places. Rule applied: **the sidebar label is the official name**, and the page heading, tab title,
+Settings card and guides all use it. The table shows the state BEFORE the change (the "Proposal" column is what is now on screen).
 
 | File | Sidebar (official) | Page heading today | Other places that differ | Proposal |
 |---|---|---|---|---|
@@ -46,17 +46,17 @@ Settings card and guides all use it. No browser test checks the headings below, 
 | `Integrations.jsx` | Integrations | Apps & Integrations | | "Integrations" |
 | `LostReasonSettings.jsx` | (Settings only) | Lost reasons | card: "Lost Reasons" | capital R |
 
-## 3. Structure problems found (NOT changed)
+## 3. Structure problems found
 
-1. **Two import screens**: `ImportLeads.jsx` (`/leads/import`, "Import Leads", CSV only, endpoint `leads/bulk_import/`) and `BulkUpload.jsx`
-   (`/leads/upload`, "Bulk Upload", CSV or Excel with preview and assignment, endpoint `leads/import_file/`). Same permission, overlapping job, both in the sidebar.
-   Suggest keeping Bulk Upload and retiring Import Leads, after you confirm nobody relies on its duplicate-resolution options.
-2. **`CourseViewSet` lives in `views_incentives.py`** (with its `archive` action) while Colleges, Intakes and Brochures are in `views_catalog.py`. A course is catalog data; moving
+1. **Two import screens**: DONE (17 Dec 2026). *Import Leads* was retired; **Bulk Upload** (`/leads/upload`) now also takes a campaign, custom-field columns and an Admin-only
+   "update the leads already in the CRM" option. `/leads/import` redirects to it; the `leads/bulk_import/` API stays (tests use it). The old screen's *Lead Source* and
+   *Activity Note 1 to 3* columns were not carried over.
+2. *(not changed)* **`CourseViewSet` lives in `views_incentives.py`** (with its `archive` action) while Colleges, Intakes and Brochures are in `views_catalog.py`. A course is catalog data; moving
    it is a small, safe code move, but it is a move and not a rename, so it waits for your go-ahead.
-3. **`views.py` is 1,717 lines** and holds 19 classes for unrelated areas (leads, stages, reminders, users, campaigns, documents, calls, internal tasks, workflows, integrations, audit log, sheet import, login throttle). The name no longer says what is inside; split by area (like `views_rbac.py`, `views_vault.py`) when convenient.
-4. **`models_integrations.py`** holds one small model (`IntegrationSetting`), imported in the middle of `models.py` (line 440) and also by `admin.py`, `serializers.py`, `views.py`. Works; the name suggests a family of modules. Either move the model into `models.py` or keep it and put the import at the top.
-5. **Settings screens have mixed file names**: four end in `Settings` (`LeadStageSettings`, `LostReasonSettings`, `CustomFieldSettings`, `WorkflowSettings`), five do not (`Catalog`, `Incentives`, `Integrations`, `UserManagement`, `RolesPermissions`). Style only.
-6. **Script names**: `seed_data.py`, `e2e_seed.py` (word order differs), `seed_reminder_scenarios.py`. If you want one pattern, `seed_e2e.py` would match (needs `frontend/e2e/start-backend.mjs`, `perf_check.py` and the docs updated).
+3. *(not changed)* **`views.py` is 1,717 lines** and holds 19 classes for unrelated areas (leads, stages, reminders, users, campaigns, documents, calls, internal tasks, workflows, integrations, audit log, sheet import, login throttle). The name no longer says what is inside; split by area (like `views_rbac.py`, `views_vault.py`) when convenient.
+4. *(not changed)* **`models_integrations.py`** holds one small model (`IntegrationSetting`), imported in the middle of `models.py` (line 440) and also by `admin.py`, `serializers.py`, `views.py`. Works; the name suggests a family of modules. Either move the model into `models.py` or keep it and put the import at the top.
+5. *(not changed)* **Settings screens have mixed file names**: four end in `Settings` (`LeadStageSettings`, `LostReasonSettings`, `CustomFieldSettings`, `WorkflowSettings`), five do not (`Catalog`, `Incentives`, `Integrations`, `UserManagement`, `RolesPermissions`). Style only.
+6. *(not changed)* **Script names**: `seed_data.py`, `e2e_seed.py` (word order differs), `seed_reminder_scenarios.py`. If you want one pattern, `seed_e2e.py` would match (needs `frontend/e2e/start-backend.mjs`, `perf_check.py` and the docs updated).
 7. Migration names (`0003_remove_userprofile_permission_notes_and_more`, ...) are auto-generated. They must not be renamed once applied; ignore.
 
 ## 4. Checked and fine

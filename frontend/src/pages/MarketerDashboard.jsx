@@ -80,7 +80,7 @@ const MarketerDashboard = () => {
     <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       <header style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h1 style={{ fontSize: '28px', fontWeight: '800', color: '#0f172a', marginBottom: '6px', letterSpacing: '-0.02em' }}>Marketer Insights</h1>
+          <h1 style={{ fontSize: '28px', fontWeight: '800', color: '#0f172a', marginBottom: '6px', letterSpacing: '-0.02em' }}>Marketing Analytics</h1>
           <p style={{ color: '#64748b', fontSize: '14px' }}>Analyze student profiles, demographic details, and qualification metrics.</p>
         </div>
       </header>

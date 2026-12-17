@@ -20,7 +20,10 @@ export default defineConfig({
   webServer: [
     { command: 'node e2e/start-backend.mjs', url: 'http://127.0.0.1:8010/api/rbac/catalog/', reuseExistingServer: false, timeout: 120000, stdout: 'ignore',
       ignoreHTTPSErrors: true },
-    { command: 'npx vite --port 5183 --strictPort', url: 'http://localhost:5183', reuseExistingServer: false, timeout: 60000, stdout: 'ignore',
-      env: { VITE_API_URL: 'http://localhost:8010/api/' } },
+    // --bypass-lock: Vite refuses a second dev server for the same project, so without it `npm run e2e` stops at once while
+    // your own `npm run dev` is running. The ports and database differ, and VITE_CACHE_DIR gives this server its own
+    // dependency cache, so it never rebuilds the one your dev server uses.
+    { command: 'npx vite --port 5183 --strictPort --bypass-lock', url: 'http://localhost:5183', reuseExistingServer: false, timeout: 90000, stdout: 'ignore',
+      env: { VITE_API_URL: 'http://localhost:8010/api/', VITE_CACHE_DIR: 'e2e/.tmp/vite-cache' } },
   ],
 });

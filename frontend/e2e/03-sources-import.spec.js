@@ -58,7 +58,7 @@ test.describe('bulk upload screen', () => {
 
     await expect(page.getByText('Match your columns')).toBeVisible();
     await expect(page.getByText(/2 will be imported/)).toBeVisible();
-    await expect(page.getByText(/already in the CRM/)).toBeVisible();
+    await expect(page.getByText(/\d+ already in the CRM/)).toBeVisible();   // the summary line (not the "update existing" checkbox)
     await expect(page.getByText(/need fixing/)).toBeVisible();
 
     await page.getByLabel('Shared Sales queue').check();
@@ -109,6 +109,75 @@ test.describe('bulk upload screen', () => {
     await page.getByRole('button', { name: 'Preview' }).click();
     await expect(page.getByText(/csv|xlsx|file/i).first()).toBeVisible();
     await expect(page.getByText('Match your columns')).toHaveCount(0);
+  });
+
+  test('a campaign can be chosen, and a column that matches a custom field is picked up and saved', async ({ page }) => {
+    const tag = uniq('CF');
+    const fieldLabel = uniq('Hostel');
+    const campaignName = uniq('Intake drive ');
+    const admin = await client('admin');
+    const field = await admin.post('custom-fields/', { label: fieldLabel, name: fieldLabel.toLowerCase(), field_type: 'text' });
+    expect(field.status, JSON.stringify(field.body)).toBe(201);
+    const campaign = await admin.post('campaigns/', { name: campaignName, status: 'active' });
+    expect(campaign.status, JSON.stringify(campaign.body)).toBe(201);
+
+    await loginUI(page, 'admin');
+    await page.goto('/leads/upload');
+    await page.getByLabel('Lead file').setInputFiles(csv([`Name,Phone,Course,${fieldLabel}`, `${tag} One,${phone()},MBA,Block A`, `${tag} Two,${phone()},MBA,Block B`]));
+    await page.getByRole('button', { name: 'Preview' }).click();
+    await expect(page.getByText('Match your columns')).toBeVisible();
+    await expect(page.getByLabel(fieldLabel)).toHaveValue(fieldLabel);            // the column was matched by its name
+
+    await page.getByLabel('Shared Sales queue').check();
+    await page.getByLabel('Campaign (optional)').selectOption({ label: campaignName });
+    await page.getByRole('button', { name: 'Import 2 leads' }).click();
+    await expect(page.locator('p', { hasText: '2 leads imported' })).toBeVisible();
+
+    const imported = await listAll(admin, tag);
+    expect(imported.length).toBe(2);
+    expect(imported.every((l) => l.campaign === campaign.body.id)).toBeTruthy();
+    const hostels = imported.map((l) => l.custom_values.find((v) => v.field === field.body.id)?.value).sort();
+    expect(hostels).toEqual(['Block A', 'Block B']);
+    await admin.dispose();
+  });
+
+  test('Admin can update leads that are already in the CRM instead of skipping them', async ({ page }) => {
+    const tag = uniq('UP');
+    const samePhone = phone();
+    const admin = await client('admin');
+    const sales2 = await userId(admin, 'e2e_sales2');
+    const existing = await makeLead(admin, { name: `${tag} Old name`, phone: samePhone, assigned_to: sales2 });
+
+    await loginUI(page, 'admin');
+    await page.goto('/leads/upload');
+    await page.getByLabel('Lead file').setInputFiles(csv(['Name,Phone,Course', `${tag} New name,${samePhone},MBA`, `${tag} Fresh,${phone()},MBA`]));
+    await page.getByRole('button', { name: 'Preview' }).click();
+    await expect(page.getByText(/1 will be imported/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Import 1 leads', exact: true })).toBeVisible();
+
+    await page.getByLabel(/Update the 1 leads already in the CRM/).check();
+    await page.getByLabel('Shared Sales queue').check();
+    await page.getByRole('button', { name: 'Import 1 leads and update 1' }).click();
+    await expect(page.locator('p', { hasText: '1 leads imported' })).toContainText('1 updated');
+
+    const after = await admin.get(`leads/${existing.id}/`);
+    expect(after.body.name).toBe(`${tag} New name`);
+    expect(after.body.assigned_to).toBe(sales2);                       // an upload never moves a lead that has an owner
+    expect((await listAll(admin, tag)).length).toBe(2);                // updated in place, not duplicated
+    await admin.dispose();
+  });
+
+  test('a Manager can upload but is not offered "update existing leads"', async ({ page }) => {
+    const samePhone = phone();
+    const admin = await client('admin');
+    await makeLead(admin, { name: uniq('Here '), phone: samePhone });
+    await admin.dispose();
+    await loginUI(page, 'manager');
+    await page.goto('/leads/upload');
+    await page.getByLabel('Lead file').setInputFiles(csv(['Name,Phone,Course', `${uniq('M')} Dup,${samePhone},MBA`, `${uniq('M')} New,${phone()},MBA`]));
+    await page.getByRole('button', { name: 'Preview' }).click();
+    await expect(page.getByText(/already in the CRM/).first()).toBeVisible();
+    await expect(page.getByLabel(/Update the .* leads already in the CRM/)).toHaveCount(0);
   });
 
   test('Sales and Paperwork cannot reach the upload screen', async () => {

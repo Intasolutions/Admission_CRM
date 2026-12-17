@@ -31,6 +31,8 @@ const vendorGroups = [
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  // The browser tests set this so their dev server keeps its own dependency cache (see playwright.config.js)
+  ...(process.env.VITE_CACHE_DIR ? { cacheDir: process.env.VITE_CACHE_DIR } : {}),
   build: {
     target: 'es2022',
     rolldownOptions: {

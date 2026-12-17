@@ -4,19 +4,18 @@ import { useAuth } from './context/AuthContext';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
-  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark, TrendingUp
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
 import Login from './pages/Login';
 
 // Route-level code splitting: each page (and the heavy libraries only it uses,
-// such as recharts or papaparse) loads on first visit to that page.
+// such as recharts) loads on first visit to that page.
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const MarketerDashboard = lazy(() => import('./pages/MarketerDashboard'));
 const Leads = lazy(() => import('./pages/Leads'));
 const LeadDetails = lazy(() => import('./pages/LeadDetails'));
-const ImportLeads = lazy(() => import('./pages/ImportLeads'));
 const Pipeline = lazy(() => import('./pages/Pipeline'));
 const Settings = lazy(() => import('./pages/Settings'));
 const UserManagement = lazy(() => import('./pages/UserManagement'));
@@ -26,7 +25,6 @@ const WorkflowSettings = lazy(() => import('./pages/WorkflowSettings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
 const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
-const Insights = lazy(() => import('./pages/Insights'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
 const BulkUpload = lazy(() => import('./pages/BulkUpload'));
@@ -55,7 +53,6 @@ const APP_NAME = 'Admission CRM';
 // Most specific patterns first.
 const ROUTE_TITLES = [
   ['/login', 'Sign in'],
-  ['/reports/insights', 'Insights'],
   ['/partner', 'My referrals'],
   ['/partner/submit', 'Refer a student'],
   ['/partner/earnings', 'My earnings'],
@@ -66,19 +63,18 @@ const ROUTE_TITLES = [
   ['/lost-vault', 'Lost Vault'],
   ['/my-earnings', 'My Earnings'],
   ['/finance', 'Finance'],
-  ['/leads/import', 'Import Leads'],
   ['/leads/upload', 'Bulk Upload'],
   ['/leads/:id', 'Lead Details'],
-  ['/leads', 'Leads'],
+  ['/leads', 'All Leads'],
   ['/pipeline', 'Pipeline'],
   ['/campaigns', 'Campaigns'],
   ['/reports', 'Reports'],
-  ['/tasks', 'Team Tasks'],
+  ['/tasks', 'Tasks'],
   ['/archive', 'Lost & Next Intake'],
   ['/marketing', 'Marketing Analytics'],
   ['/settings/roles', 'Roles & Permissions'],
   ['/settings/stages', 'Pipeline Stages'],
-  ['/settings/users', 'User Management'],
+  ['/settings/users', 'Users'],
   ['/settings/custom-fields', 'Custom Fields'],
   ['/settings/workflows', 'Workflows'],
   ['/settings/integrations', 'Integrations'],
@@ -167,15 +163,13 @@ const NAV_GROUPS = [
       { to: '/leads/upload', icon: Upload, label: 'Bulk Upload', perm: 'leads.import' },
       { to: '/my-earnings', icon: Wallet, label: 'My Earnings', perm: 'incentives.view_own' },
       { to: '/finance', icon: Landmark, label: 'Finance', perm: 'finance.view_ledger' },
-      { to: '/leads/import', icon: Upload, label: 'Import Leads', perm: 'leads.import' },
     ],
   },
   {
     id: 'growth',
     label: 'Marketing & Reports',
     items: [
-      { to: '/reports', icon: ChartColumn, label: 'Reports', perm: 'reports.view', match: (p) => p === '/reports' },
-      { to: '/reports/insights', icon: TrendingUp, label: 'Insights', perm: 'reports.view', anyOf: ['reports.view', 'finance.view_ledger'] },
+      { to: '/reports', icon: ChartColumn, label: 'Reports', perm: 'reports.view', anyOf: ['reports.view', 'finance.view_ledger'] },
       { to: '/campaigns', icon: Megaphone, label: 'Campaigns', perm: 'campaigns.view' },
       { to: '/marketing', icon: PieChart, label: 'Marketing Analytics', perm: 'reports.marketing' },
     ],
@@ -683,17 +677,15 @@ function App() {
             <Route path="leads/:id" element={<LeadDetails />} />
           </Route>
           <Route element={<RequirePerm perm="leads.import" />}>
-            <Route path="leads/import" element={<ImportLeads />} />
+            <Route path="leads/import" element={<Navigate to="/leads/upload" replace />} />
             <Route path="leads/upload" element={<BulkUpload />} />
           </Route>
           <Route element={<RequirePerm perm="pipeline.view" />}>
             <Route path="pipeline" element={<Pipeline />} />
           </Route>
-          <Route element={<RequirePerm perm="reports.view" />}>
-            <Route path="reports" element={<Reports />} />
-          </Route>
           <Route element={<RequirePerm anyOf={['reports.view', 'finance.view_ledger']} />}>
-            <Route path="reports/insights" element={<Insights />} />
+            <Route path="reports" element={<Reports />} />
+            <Route path="reports/insights" element={<Navigate to="/reports" replace />} />
           </Route>
           <Route element={<RequirePerm perm="reports.marketing" />}>
             <Route path="marketing" element={<MarketerDashboard />} />

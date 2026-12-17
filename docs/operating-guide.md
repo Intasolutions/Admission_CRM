@@ -13,7 +13,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 **Every day**
 - **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload.
 - **Incentives → Shares waiting for your decision**: when several people worked on a lead, you choose who earns the Sales or Paperwork share. Nothing can be paid until you decide.
-- **Insights** (left menu): funnel per team, which sources bring students, why leads are lost, what was paid, and how many stage changes had proof.
+- **Reports** (left menu): the first tab shows the forecast and how each campaign and sales rep is doing (with an Export Report button); the other tabs show the funnel per team, which sources bring students, why leads are lost, what was paid, and how many stage changes had proof.
 - **Lost Vault**: only you can bring a lost lead back, and you must write why.
 
 ## Sales team
@@ -41,7 +41,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 ## Finance
 1. **Dashboard** shows what is payable now, how many people are owed, and what was paid recently.
 2. **Finance** lists the balance per person. Press **Settle**, enter the payment reference and date. The balance returns to zero and a permanent receipt is written. Paid records can never be edited or deleted.
-3. **Insights → Payouts** shows what was paid per month and per person. Statements can be printed from Finance.
+3. **Reports → Payouts** shows what was paid per month and per person. Statements can be printed from Finance.
 
 ## Referral partners (outside the company)
 - Open the website's **Partner login** link. Your account is created by Admin.

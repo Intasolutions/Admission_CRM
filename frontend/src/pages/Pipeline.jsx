@@ -264,7 +264,7 @@ const Pipeline = () => {
     }}>
       <header className="page-header-responsive" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', padding: isMobile ? '8px 0' : '16px 0', gap: '16px', flexWrap: 'wrap', flexShrink: 0 }}>
         <div>
-          <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>CRM Pipeline</h1>
+          <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>Pipeline</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
             {!canChangeStage
               ? (isMobile ? 'Stages listed top to bottom · view only' : 'Kanban Board View · view only')

@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', 'e2e/.tmp']),   // e2e/.tmp = browser-test output and the test server's generated cache
   {
     files: ['**/*.{js,jsx}'],
     extends: [
@@ -33,8 +33,8 @@ export default defineConfig([
     },
   },
   {
-    // Browser-test harness: runs in Node (Buffer, process), not in the browser
-    files: ['e2e/**/*.{js,mjs}', 'playwright.config.js'],
+    // Browser-test harness and the Vite config: run in Node (Buffer, process), not in the browser
+    files: ['e2e/**/*.{js,mjs}', 'playwright.config.js', 'vite.config.js'],
     languageOptions: { globals: { ...globals.node } },
   },
 ])
