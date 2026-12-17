@@ -3,7 +3,7 @@
 Scope: everything a person can reach without being staff (public website API, partner portal, student portal), the file
 handling, and what a low-privilege staff member can learn about other people. Method: reading the code paths, a generated
 test that calls **every API route** as an anonymous caller, a role with zero permissions, a partner and a student, and
-tests for each finding below (`backend/leads/tests_phase7.py`). This is a code and behaviour review, **not** a penetration
+tests for each finding below (`backend/leads/tests_dashboards_reports.py`). This is a code and behaviour review, **not** a penetration
 test by an outside party. Hosting, TLS and server hardening are out of scope (see "Left for deployment").
 
 ## What was checked and how it stands
@@ -28,7 +28,7 @@ test by an outside party. Hosting, TLS and server hardening are out of scope (se
 
 | # | Finding | Severity | Status |
 |---|---|---|---|
-| 1 | **Split-rule form started at 0% for the partner rates.** An Admin who changed only the Sales percentage and saved silently set partner commissions to 0. The API also treated a missing percentage as 0 | High (money) | **Fixed.** The form starts from the live rule; the API keeps the current value of anything left out; the rules table now shows the partner rates. Tests in `tests_phase3.py` and browser spec 04 |
+| 1 | **Split-rule form started at 0% for the partner rates.** An Admin who changed only the Sales percentage and saved silently set partner commissions to 0. The API also treated a missing percentage as 0 | High (money) | **Fixed.** The form starts from the live rule; the API keeps the current value of anything left out; the rules table now shows the partner rates. Tests in `tests_incentives.py` and browser spec 04 |
 | 2 | **User ids could be enumerated.** A staff member without the right to view users got 404 for an id that does not exist and 403 for one that does | Low | **Fixed.** Permission is checked before the lookup |
 | 3 | **My Earnings and the Admin allocation list ran about 6 database queries per waiting share.** A person with a few hundred waiting shares could make one page load run thousands of queries (self-inflicted slowness, easy to abuse) | Medium (availability) | **Fixed.** One batch function now answers for any number of shares in a fixed number of queries. Test: `test_my_earnings_does_not_run_a_query_per_waiting_share` |
 | 4 | **The lead history endpoint never returned the proof files**, so the proof attached to a stage change could not be seen | Medium (audit) | **Fixed.** Proof now shows in the Audit tab for people who may open documents |

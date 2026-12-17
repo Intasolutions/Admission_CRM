@@ -9,7 +9,7 @@ from django.utils import timezone
 from . import incentives
 from .models import IncentiveEntry, Lead, LeadAuditLog, LeadDocument, LeadStage
 from .tests import make_user
-from .tests_phase3 import FinanceBase
+from .tests_incentives import FinanceBase
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 20
 PDF = b'%PDF-1.4\n%%EOF'

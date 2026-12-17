@@ -51,6 +51,10 @@ class MigrationTestCase(TransactionTestCase):
     """
     migrate_from = None
     migrate_to = None
+    # A TransactionTestCase empties every table when it ends, which also removes the roles, reasons and
+    # permissions that data migrations seeded. Restore them before each test so the result never depends
+    # on which migration test happened to run first.
+    serialized_rollback = True
 
     def migrate(self, targets):
         executor = MigrationExecutor(connection)

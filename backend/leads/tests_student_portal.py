@@ -9,7 +9,7 @@ from . import portal
 from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadStage, StudentAccount
 from .testing import MigrationTestCase
 from .tests import make_user
-from .tests_phase3 import FinanceBase
+from .tests_incentives import FinanceBase
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 20
 PDF = b'%PDF-1.4\n%%EOF'
@@ -307,7 +307,7 @@ class ClassStartTests(StudentBase):
         self.assertEqual(self.confirm(self.pw, sales_lead).status_code, 404)
 
 
-class Phase6MigrationTests(MigrationTestCase):
+class StudentPortalMigrationTests(MigrationTestCase):
     def test_standard_stages_get_tracker_steps_roles_get_permissions_and_rollback_is_clean(self):
         apps = self.migrate([('leads', '0040_stage_portal_labels')])
         apps.get_model('leads', 'Role').objects.get_or_create(key='admin', defaults={'name': 'Administrator', 'permissions': [], 'lead_scope': 'all', 'is_locked': True, 'is_system': True})

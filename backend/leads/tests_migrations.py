@@ -23,7 +23,7 @@ class RollbackRollforwardTests(MigrationTestCase):
         self.assertFalse(apps.get_model('leads', 'Lead').objects.filter(stage__isnull=True).exists())
 
 
-class Phase1MigrationTests(MigrationTestCase):
+class PipelineMigrationTests(MigrationTestCase):
     """0032/0033: existing data is untouched; new roles and reasons are removed on rollback."""
 
     def test_existing_roles_and_leads_unchanged_and_rollback_clean(self):

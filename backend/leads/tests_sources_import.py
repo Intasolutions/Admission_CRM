@@ -7,7 +7,7 @@ from openpyxl import Workbook
 
 from .models import ImportBatch, Lead, Role
 from .tests import make_user
-from .tests_phase1 import PipelineBase
+from .tests_pipelines_vault import PipelineBase
 
 HEADER = ['Student name', 'Phone number', 'Preferred course', 'Email']
 

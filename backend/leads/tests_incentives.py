@@ -15,7 +15,7 @@ from .models import (
 from .models import ImmutableError
 from .testing import make_evidence
 from .tests import make_user
-from .tests_phase1 import PipelineBase
+from .tests_pipelines_vault import PipelineBase
 
 
 class FinanceBase(PipelineBase):

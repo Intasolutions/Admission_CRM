@@ -9,7 +9,7 @@ from django.test import override_settings
 from .models import Brochure, College, Course, CourseIntake, Lead, LeadAuditLog, LeadStage
 from .testing import MigrationTestCase
 from .tests import make_user
-from .tests_phase1 import PipelineBase
+from .tests_pipelines_vault import PipelineBase
 
 PDF = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'
 FORBIDDEN_WORDS = ('commission', 'split', 'incentive', 'assigned', 'password', 'username', 'staff', 'lead_', 'deal_value')
@@ -309,7 +309,7 @@ class ImportLinksCoursesTests(CatalogBase):
         self.assertEqual(got['Gita'].preferred_course_text, 'Astrology')       # the typed text is always kept
 
 
-class Phase4MigrationTests(MigrationTestCase):
+class CatalogMigrationTests(MigrationTestCase):
     def test_existing_courses_get_slugs_stay_unpublished_and_rollback_is_clean(self):
         apps = self.migrate([('leads', '0037_incentive_permissions')])
         apps.get_model('leads', 'Role').objects.get_or_create(           # an earlier test may have emptied the table

@@ -30,6 +30,23 @@ Bugs the browser tests found and fixed: no Sales-queue Claim button (added), dup
 role able to see Paperwork leads (seed now limits it), Sales rep who handed off was counted as a Paperwork contributor,
 My Earnings never counted shares waiting for Admin.
 
+## Test file names (renamed 17 Dec 2026; full report in `docs/naming-report.md`)
+Backend test files are named by feature, and match the browser spec of the same feature. Name new ones the same way (Phase 8: e.g. `tests_whatsapp_ai.py` + `09-whatsapp-ai.spec.js`), never by phase number.
+
+| Phase | Backend (`backend/leads/`) | Browser (`frontend/e2e/`) |
+|---|---|---|
+| 0 | `tests.py`, `tests_regression.py`, `tests_rbac.py`, `tests_migrations.py` | `01-access`, `02-leads-pipeline` |
+| 1 | `tests_pipelines_vault.py` | `01-access`, `02-leads-pipeline` |
+| 2 | `tests_sources_import.py` | `03-sources-import` |
+| 3 | `tests_incentives.py` | `04-incentives` |
+| 4 | `tests_catalog_website.py` | `05-catalog-website` |
+| 5 | `tests_partner_portal.py` | `06-partner-portal` |
+| 6 | `tests_student_portal.py` | `07-student-portal` |
+| 7 | `tests_dashboards_reports.py` | `08-dashboards-reports` |
+
+Open naming decisions for the owner (screen labels that differ between sidebar, page heading and guides; two import screens): `docs/naming-report.md` sections 2 and 3. Nothing user-visible was renamed without your say-so.
+Also found while renaming: migration tests only passed in one file order (a test wiped the seeded roles); `MigrationTestCase` now restores them (`serialized_rollback`).
+
 ## Phase status
 | Phase | Status | Branch | Notes |
 |---|---|---|---|
@@ -39,8 +56,8 @@ My Earnings never counted shares waiting for Admin.
 | 3 Incentives and Finance | DONE (needs owner review) | feat/phase-3-incentives | 211 backend tests pass; lint + build pass |
 | 4 Catalog and public website | DONE (needs owner review) | test/e2e-suite | 244 backend tests, 17 browser tests (05-catalog-website), lint + build pass |
 | 5 B2B partner portal | DONE (needs owner review) | test/e2e-suite | 264 backend tests, 15 browser tests (06-partner-portal), lint + build pass |
-| 6 Student portal | DONE (needs owner review) | test/e2e-suite | 296 backend tests (tests_phase6.py, 32), 20 browser tests (07-student-portal), lint + build pass |
-| 7 Dashboards, reports and hardening | DONE (needs owner review) | test/e2e-suite | 354 backend tests (tests_phase7.py, 57), 118 browser tests in 8 specs (08-dashboards-reports has 20), lint + build pass, `npm audit` 0 vulnerabilities |
+| 6 Student portal | DONE (needs owner review) | test/e2e-suite | 296 backend tests (tests_student_portal.py, 32), 20 browser tests (07-student-portal), lint + build pass |
+| 7 Dashboards, reports and hardening | DONE (needs owner review) | test/e2e-suite | 354 backend tests (tests_dashboards_reports.py, 57), 118 browser tests in 8 specs (08-dashboards-reports has 20), lint + build pass, `npm audit` 0 vulnerabilities |
 | 8 WhatsApp and AI | not started (needs outside accounts) | | |
 
 ## Phase 1 checklist (update as you go)
@@ -55,7 +72,7 @@ My Earnings never counted shares waiting for Admin.
 - [x] 1i Tests for TC1.1-TC1.23, docs/permissions.md updated, roadmap + this file marked DONE, commit
 
 ### Phase 1 result
-Backend + tests (`tests_phase1.py`, 25 tests) + main screens DONE. Behaviour changes made on purpose:
+Backend + tests (`tests_pipelines_vault.py`, 25 tests) + main screens DONE. Behaviour changes made on purpose:
 - Marking Lost now needs a reason from the list (`lost_reason_ref`); 3 old tests were updated to send one.
 - Proof gate accepts only mp3/wav/m4a/ogg/jpg/png/pdf and certificates never count (was: any upload).
 - Child records (documents, calls, activities, follow-ups) now obey the Lost/pipeline rules (was a leak).
@@ -75,7 +92,7 @@ Where the code is: visibility = `rbac.lead_scope_q` / `lead_is_visible`; evidenc
 - [x] 2e Frontend: import wizard (map, preview, assign), source column/filter, admin single-lead assignee
 - [x] 2f Tests TC2.x, docs, mark DONE
 
-Phase 2 backend DONE (tests in `tests_phase2.py`, 21 tests). New: `Lead.source/source_user/import_batch/preferred_course_text`, `ImportBatch`, role scope `created` (Marketer), shared Sales queue + `POST /api/leads/{id}/claim/`, `POST /api/leads/import_file/` (mode preview|commit, mapping, assign), `GET /api/leads/import_template/`, `utils_import.py`.
+Phase 2 backend DONE (tests in `tests_sources_import.py`, 21 tests). New: `Lead.source/source_user/import_batch/preferred_course_text`, `ImportBatch`, role scope `created` (Marketer), shared Sales queue + `POST /api/leads/{id}/claim/`, `POST /api/leads/import_file/` (mode preview|commit, mapping, assign), `GET /api/leads/import_template/`, `utils_import.py`.
 Behaviour changes on purpose: Marketer role can add leads and now sees only leads it added or from its campaigns (was: all leads, read-only); 5 old tests updated.
 Frontend DONE: `pages/BulkUpload.jsx` (route /leads/upload, sidebar "Bulk Upload": file, column mapping, preview, assignment). Small leftovers: a Source column/filter in the leads list; an assignee picker is already on the Admin add-lead form (leads.assign).
 
@@ -88,7 +105,7 @@ Design chosen (so a new chat can continue): course amount x split rule -> `Incen
 - [x] 3e Frontend: `pages/Incentives.jsx` (/settings/incentives: totals, courses, split rules, allocation cards), `pages/MyEarnings.jsx` (/my-earnings), `pages/Finance.jsx` (/finance: balances, Settle dialog, history, statement), `api/incentives.js`, Course picker in `LeadModal.jsx`
 - [x] 3f Docs, mark DONE
 
-Phase 3 backend DONE: engine `incentives.py`, API `views_incentives.py` (`/api/courses/`, `/api/split-rules/`, `/api/incentives/{my,master,pending,needs-allocation,allocate,settle,ledger,reverse,calculate}/` and `/api/incentives/{id}/statement/`), tests `tests_phase3.py` (36). Notes: money in JSON is always a 2-place string; Admin users are never counted as contributors; deleting a lead/user with paid records returns a clear 400. Behaviour change: converting a Paperwork-pipeline lead needs a `fee_receipt` document; `perform_update` is now atomic.
+Phase 3 backend DONE: engine `incentives.py`, API `views_incentives.py` (`/api/courses/`, `/api/split-rules/`, `/api/incentives/{my,master,pending,needs-allocation,allocate,settle,ledger,reverse,calculate}/` and `/api/incentives/{id}/statement/`), tests `tests_incentives.py` (36). Notes: money in JSON is always a 2-place string; Admin users are never counted as contributors; deleting a lead/user with paid records returns a clear 400. Behaviour change: converting a Paperwork-pipeline lead needs a `fee_receipt` document; `perform_update` is now atomic.
 Phase 3 is DONE. Not yet covered by browser testing (only lint, build and API tests ran): please click through Incentives, My Earnings and Finance once. Next: Phase 4 (catalog and public website). Small leftovers: document-category picker on upload, evidence files in the history timeline, Source column/filter in the leads list.
 
 
@@ -151,4 +168,3 @@ Notes: the seeded `e2e_student` user has no lead, so it correctly gets 403 from 
 **Open questions for the owner:** (a) SLA hours for the shared Sales queue (not set, nothing escalates automatically); (b) a partner whose account is deactivated before payment is currently still paid; (c) hostel fees and scholarships in the course catalog (unanswered since Phase 4).
 **Recommendations, not changed without you:** the leads "download everything" mode (`no_pagination`) is unbounded and is still used by Pipeline, Reports and Lost screens (fine today, move them to server-side totals at tens of thousands of leads); lock accounts after repeated login failures (the throttle is per address); turn on refresh-token rotation in production; run `pip-audit` before release (not installed here).
 **Phase 8 (WhatsApp and AI) is not started**: it needs outside accounts (Meta, an OCR/AI provider) and your cost approval. Small leftovers from Phase 1/2: document-category picker on upload, Source column/filter in the leads list.
-

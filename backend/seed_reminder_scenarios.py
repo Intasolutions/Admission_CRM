@@ -1,3 +1,9 @@
+"""Add four sample leads to a LOCAL development database, to check the amber "at risk" marker by eye.
+
+Not a test (it was called test_reminders_data.py, which looked like one). Run `seed_data.py` first so
+the stages exist, then `python seed_reminder_scenarios.py`. Creates an admin/admin123 login if there is
+no superuser. Do not run against production.
+"""
 import os
 import django
 from datetime import timedelta
@@ -8,7 +14,7 @@ django.setup()
 
 from leads.models import Lead, LeadStage, Reminder, User
 
-def test_data():
+def seed_reminder_scenarios():
     # 1. Get or create a superuser
     user = User.objects.filter(is_superuser=True).first()
     if not user:
@@ -85,4 +91,4 @@ def test_data():
     print(f"Created Won Lead: {l4.id}")
 
 if __name__ == '__main__':
-    test_data()
+    seed_reminder_scenarios()

@@ -17,7 +17,7 @@ from .models import (
 )
 from .testing import MigrationTestCase, make_evidence
 from .tests import make_user
-from .tests_phase3 import FinanceBase
+from .tests_incentives import FinanceBase
 
 
 class DashBase(FinanceBase):
