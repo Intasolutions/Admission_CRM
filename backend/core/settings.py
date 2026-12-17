@@ -8,6 +8,8 @@ Local development (scripts/dev.mjs sets DJANGO_DEBUG=True): no other variables n
 Production: DJANGO_SECRET_KEY (required), DB_PASSWORD (+ DB_NAME/DB_USER/DB_HOST/DB_PORT),
 optionally DJANGO_ALLOWED_HOSTS, DJANGO_CSRF_TRUSTED_ORIGINS, DJANGO_CORS_ALLOWED_ORIGINS,
 DJANGO_SECURE_SSL_REDIRECT, DJANGO_HSTS_SECONDS, DJANGO_NUM_PROXIES.
+Hosted test setup (docs/deploy-free-testing.md): DATABASE_URL (Neon) replaces the DB_* variables and
+CLOUDINARY_URL moves uploaded files to Cloudinary; both are ignored in debug and test runs.
 """
 
 import os
@@ -17,6 +19,8 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
+
+from core.deploy_config import database_from_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -69,6 +73,12 @@ CSRF_TRUSTED_ORIGINS = env_list('DJANGO_CSRF_TRUSTED_ORIGINS', [
     'https://crm.studyatgeorgia.com',
 ])
 
+# Render tells every service its own address, so the free test deployment needs no host setting
+RENDER_HOST = os.environ.get('RENDER_EXTERNAL_HOSTNAME', '')
+if RENDER_HOST:
+    ALLOWED_HOSTS.append(RENDER_HOST)
+    CSRF_TRUSTED_ORIGINS.append(f'https://{RENDER_HOST}')
+
 
 # Application definition
 
@@ -96,6 +106,12 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+# Only for hosts with no web server in front (the free Render test deployment, see
+# docs/deploy-free-testing.md): lets Django serve its own admin CSS/JS. Needs `whitenoise`
+# (requirements-deploy.txt). Off everywhere else.
+if env_bool('DJANGO_SERVE_STATIC', False):
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 ROOT_URLCONF = 'core.urls'
 
@@ -127,7 +143,13 @@ DATABASES = {
     }
 }
 
-if os.environ.get('DB_PASSWORD'):
+# A hosted database (Neon): DATABASE_URL is the single address the host shows. It is ignored in debug and
+# test runs, so `npm run dev`, the browser tests and `manage.py test` can never touch a hosted database
+# even when the variable is set in your shell.
+DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
+if DATABASE_URL and not DEBUG and not TESTING:
+    DATABASES['default'] = database_from_url(DATABASE_URL, conn_max_age=env_int('DB_CONN_MAX_AGE', 0))
+elif os.environ.get('DB_PASSWORD'):
     DATABASES['default'] = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': os.environ.get('DB_NAME', 'crmgeor_db'),
@@ -161,6 +183,17 @@ MEDIA_ROOT = Path(os.environ['DJANGO_MEDIA_ROOT']) if os.environ.get('DJANGO_MED
 if TESTING:
     # Never let the test suite write uploads into the real media folder
     MEDIA_ROOT = Path(tempfile.mkdtemp(prefix='crm-test-media-'))
+
+# Uploaded files: the local media folder, or private files on Cloudinary when CLOUDINARY_URL is set
+# (hosts without a disk of their own, see docs/deploy-free-testing.md). Like DATABASE_URL it is ignored
+# in debug and test runs, so local work and the tests never upload anything to the cloud.
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+CLOUDINARY_FOLDER = os.environ.get('CLOUDINARY_FOLDER', 'admission-crm')  # lets several test sites share one account
+if os.environ.get('CLOUDINARY_URL', '').strip() and not DEBUG and not TESTING:
+    STORAGES['default'] = {'BACKEND': 'leads.storage.CloudinaryPrivateStorage'}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

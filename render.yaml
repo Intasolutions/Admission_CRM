@@ -1,0 +1,46 @@
+# Render Blueprint for a free TEST deployment of the API.
+# The database is on Neon (DATABASE_URL) and uploaded files are on Cloudinary (CLOUDINARY_URL), because
+# Render's free plan loses its disk on every restart and its free database expires after 30 days.
+# Still a test setup: the free plans have limits and terms (see docs/deploy-free-testing.md).
+# The React app is deployed separately on Vercel (frontend/vercel.json).
+
+services:
+  - type: web
+    name: admission-crm-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    # The free plan has no shell or pre-deploy step, so tables and first-time data are made at the end of the
+    # build (quick and safe to repeat). That also keeps the wake-up after a sleep short: the start command
+    # only starts the web server.
+    buildCommand: pip install -r requirements-deploy.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput && python deploy_boot.py
+    startCommand: gunicorn core.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_SERVE_STATIC
+        value: "True"
+      # Neon: the connection string from the Neon dashboard (Connect), the DIRECT one (host without "-pooler")
+      - key: DATABASE_URL
+        sync: false
+      # Cloudinary: cloudinary://<api key>:<api secret>@<cloud name>  (Cloudinary > Settings > API Keys)
+      - key: CLOUDINARY_URL
+        sync: false
+      # Fill in AFTER the Vercel site exists: its address, e.g. https://admission-crm.vercel.app (no trailing slash)
+      - key: DJANGO_CORS_ALLOWED_ORIGINS
+        sync: false
+      # Cloudinary's free plan takes raw files up to 10 MB
+      - key: DOCUMENT_MAX_UPLOAD_MB
+        value: "10"
+      # Reuse a database connection for a minute instead of reconnecting on every request
+      - key: DB_CONN_MAX_AGE
+        value: "60"
+      # Passwords for the admin and for every demo person. Read them in this service's Environment tab.
+      - key: SEED_ADMIN_PASSWORD
+        generateValue: true
+      - key: DEMO_PASSWORD
+        generateValue: true
+      - key: SEED_DEMO_DATA
+        value: "true"

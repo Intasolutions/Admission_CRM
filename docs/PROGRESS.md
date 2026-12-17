@@ -11,7 +11,7 @@ Aligning the Admission CRM with the BRD ("Admission Consultancy Software & Dynam
 ## Decisions already made by the owner
 - **Founder and Admin are one role: Admin.** All Founder duties belong to Admin.
 - **Admin decides** who earns the Sales/Paperwork commission share when several people touched a lead (D14).
-- Hosting/deployment is out of scope.
+- Hosting/deployment of the live CRM is out of scope. **Exception (17 Dec 2026, owner: "this is just for testing"):** a free test deployment was prepared (merged to `main` 17 Dec 2026): API on Render, **database on Neon** (`DATABASE_URL`), **uploaded files on Cloudinary** as private files (`CLOUDINARY_URL`, `backend/leads/storage.py`), website on Vercel. Files: `render.yaml`, `backend/requirements-deploy.txt`, `backend/deploy_boot.py`, `backend/core/deploy_config.py`, `backend/leads/tests_hosting.py` (18 tests), `frontend/vercel.json`; steps, limits and what was/was not tested in `docs/deploy-free-testing.md`. Both cloud settings are ignored when `DJANGO_DEBUG=True` and in tests, so local work never touches them. 384 backend tests pass. Checked locally with production settings and the real Cloudinary package against a local recording server; **never run on Render, Vercel, Neon or Cloudinary themselves** (needs the owner's accounts), and never seeded into a real PostgreSQL. Still a test setup (free-plan limits and terms).
 - Work in phases; the owner reviews and approves each phase. Never break existing tests.
 - Other defaults (D1-D13) are in `docs/roadmap.md` section 6. Owner started Phase 1 without changing them.
 

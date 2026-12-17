@@ -1,0 +1,8 @@
+# Packages for the free TEST deployment on Render (see docs/deploy-free-testing.md and render.yaml).
+# The code imports only Django, DRF, simplejwt, corsheaders, openpyxl and (for hosted file storage)
+# cloudinary, so the full requirements.txt (about 130 packages: pandas, numpy, PyMuPDF, Twisted ...)
+# is not needed and would be slow to install on the free plan's 512 MB.
+-r requirements-local.txt
+gunicorn==24.1.1          # web server
+psycopg2-binary==2.9.10   # PostgreSQL (Neon, through DATABASE_URL)
+whitenoise==6.9.0         # serves the Django admin's CSS/JS (DJANGO_SERVE_STATIC=True)

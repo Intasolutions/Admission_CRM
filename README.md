@@ -67,6 +67,11 @@ without it Django refuses to start unless `DJANGO_SECRET_KEY` is set.
 | `JWT_ACCESS_MINUTES` | Access token lifetime [`60`]. |
 | `JWT_REFRESH_DAYS` | Refresh token lifetime [`7`]. |
 | `JWT_ROTATE_REFRESH_TOKENS` | Issue a new refresh token on every refresh; the frontend supports it [`False`]. |
+| `DATABASE_URL` | A hosted PostgreSQL address (e.g. Neon) instead of the `DB_*` variables; wins over them. Ignored when `DJANGO_DEBUG=True` and in tests [unset]. |
+| `DB_CONN_MAX_AGE` | Seconds to keep a database connection (`DATABASE_URL` only) [`0`]. |
+| `CLOUDINARY_URL` | Store uploaded files as private files on Cloudinary instead of the media folder (`cloudinary://key:secret@cloud`). Ignored when `DJANGO_DEBUG=True` and in tests [unset]. |
+| `CLOUDINARY_FOLDER` | Folder inside Cloudinary [`admission-crm`]. |
+| `DJANGO_SERVE_STATIC` | Let Django serve its own admin CSS/JS (needs `whitenoise`; for hosts with no web server in front) [`False`]. |
 | `DJANGO_LOGIN_RATE` | Login attempts per client [`10/min`]. |
 | `DJANGO_SHEET_IMPORT_RATE` | Google Sheets webhook calls per client [`120/min`]. |
 
@@ -86,6 +91,12 @@ without it Django refuses to start unless `DJANGO_SECRET_KEY` is set.
 4. nginx must **not** serve `/media/` publicly. Documents are downloaded through
    `/api/documents/<id>/download/` with short-lived signed links. Remove any `location /media/` block.
 5. Rebuild the frontend (`npm run build`) and deploy `frontend/dist/`.
+
+## Free test deployment (Render + Neon + Cloudinary + Vercel)
+
+For testing: the API on Render, the database on Neon, uploaded files on Cloudinary, the website on Vercel. Steps, limits and
+what was and was not tested: [docs/deploy-free-testing.md](docs/deploy-free-testing.md). It uses `render.yaml`,
+`backend/requirements-deploy.txt` and `frontend/vercel.json`.
 
 ## Notes
 

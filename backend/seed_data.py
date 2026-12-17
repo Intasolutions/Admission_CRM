@@ -14,9 +14,11 @@ from django.contrib.auth.models import User
 
 def seed():
     if not User.objects.exists():
-        admin = User.objects.create_superuser('admin', 'admin@example.com', 'admin123')
+        # SEED_ADMIN_PASSWORD lets a public test deployment avoid the well-known local password
+        password = os.environ.get('SEED_ADMIN_PASSWORD') or 'admin123'
+        admin = User.objects.create_superuser('admin', 'admin@example.com', password)
         UserProfile.objects.update_or_create(user=admin, defaults={'role': Role.objects.get(key='admin')})
-        print("Superuser created: admin / admin123")
+        print("Superuser created: admin / admin123" if password == 'admin123' else "Superuser created: admin")
 
     if LeadStage.objects.exists():
         return
