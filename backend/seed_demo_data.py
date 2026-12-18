@@ -4,6 +4,9 @@
 
 Safe to run twice: if the demo people already exist it does nothing. To start from a clean database
 use ``reset_local_db.py`` (it wipes the local database, then runs this). Never run against production.
+The one exception: a database that already holds the older demo data but not the second pipeline ("Short
+Diploma", with its own stages, fields, courses, campaign and leads) gets just that part added; if that fails
+the older data is left exactly as it was.
 
 Everything is created through the real API, in-process, as the right person (a Sales rep moves their
 own lead, Paperwork does the paperwork stages, Finance pays, ...). So every business rule runs: proof
@@ -14,6 +17,7 @@ what to look at on each screen are in docs/demo-data.md. Scenario leads carry a 
 their activity timeline that says in plain words what they are there to show.
 """
 import base64
+import contextlib
 import json
 import os
 from datetime import date, timedelta
@@ -28,13 +32,14 @@ from django.conf import settings  # noqa: E402
 from django.contrib.auth.models import User  # noqa: E402
 from django.core.files.base import ContentFile  # noqa: E402
 from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
-from django.db.models import F  # noqa: E402
+from django.db import transaction  # noqa: E402
+from django.db.models import F, Max  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from rest_framework.test import APIClient  # noqa: E402
 
 from leads.models import (  # noqa: E402
     Activity, Brochure, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
-    LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Reminder, Role,
+    LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Pipeline, Reminder, Role,
     SplitRule, UserProfile, Workflow, WorkflowLog, IncentiveAccrual, IncentiveAllocation,
     IncentiveEntry,
 )
@@ -73,10 +78,47 @@ FIRST = ['Aarav', 'Ananya', 'Rohan', 'Diya', 'Karthik', 'Ishita', 'Sanjay', 'Neh
 LAST = ['Iyer', 'Gupta', 'Khan', 'Nambiar', 'Patel', 'Singh', 'Chatterjee', 'Fernandes', 'Reddy', 'Kulkarni',
         'Bhat', 'Mishra']
 
+# The second demo pipeline. Stage conventions are the Admissions ones (seed_data.py): colour, probability, final flag,
+# kind, team lane and the student's 7-step tracker. Everyone in it is on the Sales lane (it has no Paperwork team);
+# Lost / Next Intake are "not tied to a team", like the Admissions exits.
+SD_NAME = 'Short Diploma'
+# name, colour, order, is_final, probability, kind, team lane, student step
+SD_STAGES = [
+    ('Enquiry', '#3b82f6', 1, False, 10, 'open', 'sales', 1),
+    ('Counselling', '#8b5cf6', 2, False, 35, 'open', 'sales', 1),
+    ('Documents', '#0ea5e9', 3, False, 65, 'open', 'sales', 3),
+    ('Enrolled', '#22c55e', 4, False, 100, 'won', 'sales', 6),
+    ('Course Completed', '#16a34a', 5, True, 100, 'closed', 'sales', 7),
+    ('Lost', '#ef4444', 6, True, 0, 'lost', 'none', None),
+    ('Next Intake', '#eab308', 7, True, 0, 'next_intake', 'none', None),
+]
+SD_ROUTE = ['Enquiry', 'Counselling', 'Documents', 'Enrolled']
+SD_ENROLLED = 'Enrolled'
+# key, label, type, choices, help text, section, required, asked on the website, required from this stage
+SD_FIELDS = [
+    ('level', 'Current level', 'dropdown', ['Beginner', 'Intermediate', 'Advanced'],
+     'Pick the closest match to your current skill.', 'About the student', True, True, None),
+    ('marks', 'Previous marks (%)', 'number', [], 'Percentage in the last exam.', 'About the student', False, False, None),
+    ('start', 'Preferred start date', 'date', [], 'When the student would like to begin.', 'Course plan', False, False, None),
+    ('id_proof', 'ID proof number', 'text', [], 'Aadhaar, passport or any government ID number.', 'Documents', True, False,
+     'Documents'),
+]
+SD_DM, SD_WEB = 'Diploma in Digital Marketing (6 months)', 'Diploma in Web Development (6 months)'
+# name, college, commissionable amount, total fee, duration, eligibility, description
+SD_COURSES = [
+    (SD_DM, 'Lotus Institute of Management', 12000, 85000, '6 months', '12th pass, no experience needed',
+     'Social media, search ads, e-mail and analytics: a hands-on short diploma (demo data).'),
+    (SD_WEB, 'Greenfield Institute of Technology', 15000, 110000, '6 months', '12th pass with basic computer knowledge',
+     'HTML, CSS, JavaScript and a small database project (demo data).'),
+]
+SD_CAMPAIGN = 'Skill Up: Short Diplomas 2027'
+SD_REP = 'tara.sales'      # a Sales rep who may only work in Short Diploma
+
 _state = {'phone': 9800000100, 'name': 0, 'ages': {}}
 _clients = {}
 _stage = {}
 _lost = {}
+_sd = {'pipeline': None, 'stage': {}, 'field': {}, 'course': {}, 'slug': {}, 'campaign': None, 'guardian': None}
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -652,7 +694,7 @@ def automation(courses):
         workflow = Workflow.objects.create(name=name, trigger_type=trigger, trigger_value=value, action_type=action,
                                            action_data=data, is_active=active)
         if active and action == 'create_task':
-            for lead in Lead.objects.filter(stage__kind='open').order_by('-id')[:3]:
+            for lead in Lead.objects.filter(stage__kind='open', pipeline__is_default=True).order_by('-id')[:3]:
                 WorkflowLog.objects.create(workflow=workflow, lead=lead, action_taken=f'Reminder created for {lead.assigned_to or "admin"}: {data["note"]}')
 
 
@@ -666,11 +708,11 @@ def custom_values(fields, leads):
             LeadCustomFieldValue.objects.get_or_create(lead_id=lead_id, field_id=fields['Parent / Guardian Name'], defaults={'value': 'Mrs. Latha Menon'})
 
 
-def price_leads():
+def price_leads(leads=None):
     """The expected deal value of a lead is the total fee of its course (or the course it asked about).
-    The Dashboard forecast and the lead score both use it."""
+    The Dashboard forecast and the lead score both use it. ``leads``: only these (default: every lead)."""
     fees = {c.name: c.fee_total for c in Course.objects.all() if c.fee_total}
-    for lead in Lead.objects.select_related('course', 'stage'):
+    for lead in (Lead.objects if leads is None else leads).select_related('course', 'stage'):
         wanted = lead.course.name if lead.course else (lead.preferred_course_text or '')
         fee = fees.get(wanted) or next((f for n, f in fees.items() if wanted and n.lower().startswith(wanted.lower().split()[0])), None)
         if fee and not lead.deal_value:
@@ -692,16 +734,269 @@ def spread_history():
         IncentiveAllocation.objects.filter(lead_id=lead_id).update(decided_at=F('decided_at') - shift)
 
 
+# ── the second pipeline: Short Diploma ───────────────────────────────────────
+@contextlib.contextmanager
+def workflows_paused():
+    """The demo leads are history, not new work: the automation rules (a follow-up reminder for every new lead)
+    must not fire for them. It matters when Short Diploma is added to a database that already has its workflows."""
+    from leads import views as lead_views
+    original = lead_views.process_workflows
+    lead_views.process_workflows = lambda *args, **kwargs: None
+    try:
+        yield
+    finally:
+        lead_views.process_workflows = original
+
+
+def sd_setup():
+    """The pipeline, its stages, its fields, its courses and its campaign: what Admin does in Settings, Catalog and
+    Campaigns, through the same API."""
+    top = Pipeline.objects.aggregate(m=Max('order'))['m'] or 0
+    pipeline = call('admin', 'post', 'pipelines/', {
+        'name': SD_NAME, 'order': top + 1,
+        'description': 'A 6-month short diploma: a shorter journey with no Paperwork team and its own questions for the student.'},
+        expect=(201,))
+    pid = _sd['pipeline'] = pipeline['id']
+    for name, color, order, is_final, probability, kind, team, step in SD_STAGES:
+        body = {'name': name, 'color': color, 'order': order, 'is_final': is_final, 'probability': probability,
+                'kind': kind, 'pipeline': team, 'pipeline_id': pid}
+        if step:
+            body['student_step'] = step
+        _sd['stage'][name] = call('admin', 'post', 'stages/', body, expect=(201,))['id']
+    # The library field first, then attached to this pipeline (where "required" and "required from a stage" are set)
+    for key, label, kind, choices, help_text, section, required, on_website, from_stage in SD_FIELDS:
+        field = call('admin', 'post', 'custom-fields/', {'label': label, 'field_type': kind, 'options': choices,
+                                                          'help_text': help_text, 'all_pipelines': False}, expect=(201,))
+        _sd['field'][key] = field['id']
+        link = {'pipeline_id': pid, 'field_id': field['id'], 'section': section, 'required': required, 'on_website': on_website}
+        if from_stage:
+            link['required_from_stage_id'] = _sd['stage'][from_stage]
+        call('admin', 'post', 'pipeline-fields/', link, expect=(201,))
+    # Courses (published like the other demo courses) whose website inquiries start in this pipeline
+    for name, college_name, amount, fee, duration, eligibility, text in SD_COURSES:
+        college = College.objects.filter(name=college_name).first() or College.objects.filter(status='active').first()
+        if college is None:
+            raise RuntimeError('There is no college to put the Short Diploma courses in.')
+        course = call('admin', 'post', 'courses/', {
+            'name': name, 'college': college.id, 'commissionable_amount': amount, 'fee_total': fee, 'duration': duration,
+            'eligibility': eligibility, 'description': text, 'status': 'active', 'pipeline_id': pid,
+            'fee_structure': 'Month 1: 40%, Month 3: 30%, Month 5: 30%'}, expect=(201,))
+        _sd['course'][name], _sd['slug'][name] = course['id'], course['slug']
+        for label, start, deadline in [('March 2027', date(2027, 3, 1), date(2027, 2, 20)),
+                                       ('September 2027', date(2027, 9, 1), date(2027, 8, 20))]:
+            call('admin', 'post', 'course-intakes/', {'course': course['id'], 'label': label, 'start_date': start.isoformat(),
+                                                      'application_deadline': deadline.isoformat()}, expect=(201,))
+    # A campaign whose leads start in this pipeline without anyone choosing it
+    _sd['campaign'] = call('admin', 'post', 'campaigns/', {
+        'name': SD_CAMPAIGN, 'status': 'active', 'budget': '45000', 'start_date': '2026-12-01', 'end_date': '2027-03-31',
+        'description': 'Instagram and website push for the 6-month diplomas. New leads start in Short Diploma.',
+        'assigned_users': [uid('nikhil.marketer')], 'default_pipeline_id': pid}, expect=(201,))['id']
+    # One Sales rep who may only work in this pipeline (Admin sets it on the user, like in Settings > Users)
+    rep = person(SD_REP, 'Tara', 'Kurian', 'sales')
+    call('admin', 'patch', f'users/{rep.id}/', {'pipeline_ids': [pid]})
+    _sd['guardian'] = (CustomField.objects.filter(label='Parent / Guardian Name', all_pipelines=True, is_archived=False)
+                       .values_list('id', flat=True).first())     # an "All pipelines" field, untouched, on this form too
+
+
+def sd_lead(by, name, phone, level, days, marks=None, start=None, guardian=None, **fields):
+    """A Short Diploma lead through the API. Admin names the pipeline; anyone else (a marketer) does not, so the campaign's
+    default pipeline decides. "Current level" is required from the start, so every lead carries it."""
+    form = {str(_sd['field']['level']): level}
+    for key, value in (('marks', marks), ('start', start)):
+        if value is not None:
+            form[str(_sd['field'][key])] = value
+    if guardian and _sd['guardian']:
+        form[str(_sd['guardian'])] = guardian
+    body = {'name': name, 'phone': phone, 'custom_data': form, **fields}
+    if by == 'admin':
+        body['pipeline_id'] = _sd['pipeline']
+    lead_id = call(by, 'post', 'leads/', body, expect=(201,))['id']
+    _state['ages'][lead_id] = days
+    return lead_id
+
+
+def sd_inquiry(name, phone, course_name, level, message):
+    """The public website form for a Short Diploma course (it asks "Current level", which is required)."""
+    call(None, 'post', 'public/inquiries/', {
+        'name': name, 'phone': phone, 'email': f"{name.split()[0].lower()}@example.com", 'course': _sd['slug'][course_name],
+        'message': message, 'answers': {str(_sd['field']['level']): level}}, expect=(200, 201))
+    lead_id = Lead.objects.get(phone=phone).id
+    _state['ages'][lead_id] = 3
+    return lead_id
+
+
+def sd_move(by, lead_id, stage_name, id_proof=None):
+    """Proof first (the server insists), then the move. Entering Documents also needs the ID proof number."""
+    if stage_name == SD_ENROLLED:
+        proof(by, lead_id, category='fee_receipt', pdf=True)
+    else:
+        proof(by, lead_id)
+    body = {'stage': _sd['stage'][stage_name]}
+    if id_proof:
+        body['custom_data'] = {str(_sd['field']['id_proof']): id_proof}
+    call(by, 'patch', f'leads/{lead_id}/', body)
+
+
+def sd_progress(lead_id, upto, rep, id_proof=None):
+    """Walk an Enquiry lead along the route up to (and including) ``upto``, as the rep who owns it."""
+    for step in SD_ROUTE[1:SD_ROUTE.index(upto) + 1]:
+        sd_move(rep, lead_id, step, id_proof if step == 'Documents' else None)
+
+
+def sd_exit(by, lead_id, stage_name, reason, note=''):
+    proof(by, lead_id)
+    body = {'stage': _sd['stage'][stage_name]}
+    if stage_name == 'Lost':
+        body.update(lost_reason_ref=_lost[reason], lost_reason=note)
+    else:
+        body['lost_reason'] = reason
+    call(by, 'patch', f'leads/{lead_id}/', body)
+
+
+def short_diploma_demo():
+    """A second pipeline with its own stages and fields, and leads in every stage. Everything goes through the API as
+    the right person, so the same rules run (proof before a move, the next-stage rule, "ID proof number" required from
+    Documents, the incentive split). Looks up what it needs in the database, so it also works on older demo data."""
+    for username in ('admin', 'rahul.sales', 'priya.sales', 'nikhil.marketer', 'abhilash.partner'):
+        if not User.objects.filter(username=username).exists():
+            raise RuntimeError(f"The demo person '{username}' is missing, so the Short Diploma demo cannot be added.")
+    sd_setup()
+    pid = _sd['pipeline']
+    rahul, priya, tara = uid('rahul.sales'), uid('priya.sales'), uid(SD_REP)
+    marketing, web = _sd['course'][SD_DM], _sd['course'][SD_WEB]
+    out = {}
+
+    # Nikhil (Marketer) adds three leads to the Short Diploma campaign and does NOT choose a pipeline
+    campaign = {'campaign': _sd['campaign'], 'lead_source': 'Instagram'}
+    out['queue_marketer'] = sd_lead('nikhil.marketer', 'Meenakshi Varma', '9811000101', 'Beginner', 6, email='meenakshi.varma@example.com',
+                                    preferred_course_text=SD_DM, place='Kochi', qualification='12th (Commerce)', age=18, **campaign)
+    out['claimed'] = sd_lead('nikhil.marketer', 'Rohit Bansal', '9811000108', 'Intermediate', 9, marks='64', email='rohit.bansal@example.com',
+                             preferred_course_text=SD_WEB, place='Bengaluru', qualification='12th (Science)', age=19, **campaign)
+    out['marketer_won'] = sd_lead('nikhil.marketer', 'Aditi Joshi', '9811000115', 'Advanced', 26, marks='81.5', start='2027-03-01',
+                                  guardian='Mr. Sanjay Joshi', preferred_course_text=SD_DM, place='Pune', qualification='Graduate',
+                                  age=22, **campaign)
+    # Website inquiries about the two courses: the form asks "Current level"
+    out['website'] = [sd_inquiry('Kabir Malhotra', '9811000122', SD_DM, 'Beginner', 'Is there a weekend batch?'),
+                      sd_inquiry('Zoya Siddiqui', '9811000129', SD_WEB, 'Intermediate', 'Is the certificate recognised by employers?')]
+    # Admin types in the rest, each owned by a rep
+    walk = {'lead_source': 'Walk-in'}
+    out['needs_id'] = sd_lead('admin', 'Pallavi Deshmukh', '9811000136', 'Beginner', 12, marks='58', course=marketing, assigned_to=tara,
+                              preferred_course_text=SD_DM, place='Nagpur', qualification='12th (Arts)', age=18, **walk)
+    out['documents'] = [
+        sd_lead('admin', 'Joseph Mathew', '9811000143', 'Intermediate', 20, marks='72', start='2027-03-01', guardian='Mr. Mathew Joseph',
+                course=web, assigned_to=rahul, preferred_course_text=SD_WEB, place='Kottayam', qualification='12th (Science)', age=19, **walk),
+        sd_lead('admin', 'Shreya Banerjee', '9811000150', 'Advanced', 18, marks='88', course=marketing, assigned_to=priya,
+                preferred_course_text=SD_DM, place='Kolkata', qualification='Graduate', age=23, **walk)]
+    out['enrolled'] = sd_lead('admin', 'Tejas Kamath', '9811000157', 'Beginner', 30, marks='61', start='2027-03-01', course=web,
+                              assigned_to=tara, preferred_course_text=SD_WEB, place='Mangaluru', qualification='12th (Commerce)', age=18, **walk)
+    out['completed'] = sd_lead('admin', 'Ritika Sood', '9811000164', 'Intermediate', 36, marks='69', course=marketing, assigned_to=tara,
+                               preferred_course_text=SD_DM, place='Chandigarh', qualification='Graduate', age=21, **walk)
+    out['lost'] = sd_lead('admin', 'Omkar Patil', '9811000171', 'Beginner', 16, course=web, assigned_to=rahul,
+                          preferred_course_text=SD_WEB, place='Pune', qualification='12th (Science)', age=18, **walk)
+    out['next_intake'] = sd_lead('admin', 'Anaya Hegde', '9811000178', 'Intermediate', 11, marks='75', course=marketing, assigned_to=priya,
+                                 preferred_course_text=SD_DM, place='Mysuru', qualification='12th (Commerce)', age=19, **walk)
+
+    # Move each lead along the route as its owner
+    call(SD_REP, 'post', f"leads/{out['claimed']}/claim/", {}, expect=(200, 201))
+    sd_progress(out['claimed'], 'Counselling', SD_REP)
+    call('admin', 'patch', f"leads/{out['marketer_won']}/", {'assigned_to': rahul, 'course': marketing})
+    sd_progress(out['marketer_won'], SD_ENROLLED, 'rahul.sales', id_proof='DEMO-ID-2001')
+    sd_progress(out['needs_id'], 'Counselling', SD_REP)
+    sd_progress(out['documents'][0], 'Documents', 'rahul.sales', id_proof='DEMO-ID-2002')
+    sd_progress(out['documents'][1], 'Documents', 'priya.sales', id_proof='DEMO-ID-2003')
+    sd_progress(out['enrolled'], SD_ENROLLED, SD_REP, id_proof='DEMO-ID-2004')
+    sd_progress(out['completed'], SD_ENROLLED, SD_REP, id_proof='DEMO-ID-2005')
+    call('admin', 'post', f"leads/{out['completed']}/confirm_class_start/", {'evidence': upload('attendance-sheet.pdf', PDF)}, fmt='multipart')
+    sd_progress(out['lost'], 'Counselling', 'rahul.sales')
+    sd_exit('rahul.sales', out['lost'], 'Lost', 'Joined another institute')
+    sd_progress(out['next_intake'], 'Counselling', 'priya.sales')
+    sd_exit('priya.sales', out['next_intake'], 'Next Intake', 'Cannot start in March; wants the September 2027 batch.')
+
+    # Short Diploma has no Paperwork team, so Admin gives the Paperwork share of each conversion to the company
+    for key in ('marketer_won', 'enrolled', 'completed'):
+        call('admin', 'post', 'incentives/allocate/', {
+            'lead': out[key], 'team': 'paperwork', 'company': True,
+            'reason': 'Short Diploma has no Paperwork team, so the company keeps that share.'})
+    # A student login for a lead at Documents, with what the student still has to do
+    call('admin', 'post', f"leads/{out['documents'][0]}/create_student_login/", {'password': PASSWORD}, expect=(201,))
+    Lead.objects.filter(pk=out['documents'][0]).update(pending_action_note='Please upload a scan of your ID proof and your last mark sheet.')
+
+    # One partner referral that was in Admissions: Admin moves it here with a written reason (its Current level is still missing)
+    moved = (Lead.objects.filter(b2b_partner__username='abhilash.partner', pipeline__is_default=True, stage__kind='open',
+                                 stage__pipeline='sales', assigned_to__isnull=True).order_by('-id').first())
+    if moved is not None:
+        call('admin', 'post', f'leads/{moved.id}/change_pipeline/', {
+            'pipeline_id': pid, 'reason': 'The student wants a 6-month diploma, not a degree.'})
+        out['moved'] = moved.id
+
+    # Calls, notes, follow-ups
+    for lead_id, who, kind, text, days in [
+            (out['claimed'], SD_REP, 'call', 'Called Rohit: wants the web development diploma, asked about the evening batch.', 5),
+            (out['needs_id'], SD_REP, 'meeting', 'Counselling session done at the centre. She will bring her ID proof next week.', 4),
+            (out['documents'][0], 'rahul.sales', 'email', 'Sent the document checklist and the batch timetable.', 6),
+            (out['documents'][1], 'priya.sales', 'call', 'Confirmed the fee instalments with her father.', 3),
+            (out['enrolled'], SD_REP, 'follow_up', 'Welcome call after enrolment: the batch starts on 1 March.', 12),
+            (out['lost'], 'rahul.sales', 'call', 'Joined a cheaper local institute.', 10),
+            (out['next_intake'], 'priya.sales', 'email', 'Sent the September 2027 intake dates.', 7)]:
+        note(lead_id, who, kind, text, days_ago=days)
+    phone_call(out['needs_id'], SD_REP, 6, 'Asked about the batch timings and the certificate.', days_ago=5)
+    phone_call(out['documents'][0], 'rahul.sales', 4, 'Parents asked about the fee instalments.', days_ago=2)
+    remind(out['claimed'], SD_REP, -6, 'Overdue: call Rohit back about the counselling slot')
+    remind(out['needs_id'], SD_REP, 3, 'Due today: ask Pallavi for her ID proof number')
+    remind(out['documents'][0], 'rahul.sales', 30, 'Tomorrow: send Joseph the batch timetable')
+    remind(out['documents'][1], 'priya.sales', 52, 'This week: collect the first fee instalment from Shreya')
+
+    demo_note(out['queue_marketer'], 'Added by Nikhil (Marketer) WITHOUT choosing a pipeline: the campaign\'s default pipeline (Short Diploma) took it. '
+                                     'It waits in the shared Sales queue of this pipeline.')
+    demo_note(out['website'][0], 'Website inquiry about a Short Diploma course. The website form asked "Current level" (required) because the course belongs to this pipeline.')
+    demo_note(out['needs_id'], 'At Counselling. Try moving it to Documents as Tara: it is refused until the "ID proof number" is filled in (required from the Documents stage).')
+    demo_note(out['documents'][0], 'At Documents, with a student login (Student portal) and a "what you still have to do" note. The ID proof number was entered when it entered this stage.')
+    demo_note(out['marketer_won'], 'Converted. Rahul earned the Sales share and Nikhil (Marketer) the lead-source share. Short Diploma has no Paperwork team, so Admin gave the Paperwork share to the company.')
+    demo_note(out['enrolled'], 'Converted. Tara (who may only work in Short Diploma) earned the Sales share; the Paperwork share went to the company.')
+    demo_note(out['completed'], 'Classes started (Course Completed): locked for everyone but Admin, like Class Started in Admissions.')
+    demo_note(out['lost'], 'Marked Lost with a standard reason. It sits in this pipeline\'s own Lost stage and shows in the Lost Vault.')
+    demo_note(out['next_intake'], 'Cannot start in March; wants the September 2027 batch (this pipeline\'s Next Intake stage).')
+    if moved is not None:
+        demo_note(moved.id, 'A partner referral that started in Admissions. Admin moved it to Short Diploma with a written reason (see the history). '
+                            '"Current level" is still empty, so the lead shows a "missing" marker.')
+    return pid
+
+
+def add_short_diploma_to_existing_data():
+    """A database seeded before Short Diploma existed (for example the live demo): add just that part. If anything
+    goes wrong the older data is left exactly as it was, and the deploy carries on."""
+    if Pipeline.objects.filter(name=SD_NAME).exists():
+        print('Demo data is already in this database. To start again run reset_local_db.py.')
+        return False
+    print(f"Adding the '{SD_NAME}' demo pipeline to the demo data already in this database...")
+    prepare()
+    try:
+        with transaction.atomic():
+            with workflows_paused():
+                pid = short_diploma_demo()
+            price_leads(Lead.objects.filter(pipeline_id=pid))
+            spread_history()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f"Could not add the '{SD_NAME}' demo pipeline ({error!r}). The existing demo data was not changed.")
+        return False
+    print(f"The '{SD_NAME}' demo pipeline is added. Logins are listed in docs/demo-data.md.")
+    return True
+
+
+def prepare():
+    settings.ALLOWED_HOSTS = list(settings.ALLOWED_HOSTS) + ['localhost', 'testserver']
+    _clients.clear(); _stage.clear(); _lost.clear()
+    _sd.update(pipeline=None, stage={}, field={}, course={}, slug={}, campaign=None, guardian=None)
+    _state.update(phone=9800000100, name=0, ages={})
+    _stage.update({s.name: s.id for s in LeadStage.objects.filter(pipeline_ref__is_default=True)})
+    _lost.update({r.name: r.id for r in LostReason.objects.all()})
+
+
 def run():
     seed()   # the admin login and the BRD lead stages, only if they are missing
     if User.objects.filter(username=MARKER_USER).exists():
-        print('Demo data is already in this database. To start again run reset_local_db.py.')
-        return False
-    settings.ALLOWED_HOSTS = list(settings.ALLOWED_HOSTS) + ['localhost', 'testserver']
-    _clients.clear(); _stage.clear(); _lost.clear()
-    _state.update(phone=9800000100, name=0, ages={})
-    _stage.update({s.name: s.id for s in LeadStage.objects.all()})
-    _lost.update({r.name: r.id for r in LostReason.objects.all()})
+        return add_short_diploma_to_existing_data()
+    prepare()
     make_people()
     courses = make_catalog()
     camp = make_campaigns()
@@ -713,14 +1008,16 @@ def run():
     class_started_and_students(conv, paper)
     exit_info = exits(intake, sales, courses)
     activity_and_follow_ups({})
+    with workflows_paused():
+        short_diploma_demo()     # after the Admissions data and its follow-ups, before the workflows exist
     internal_work()
     automation(courses)
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()
     print(f"Demo data ready: {Lead.objects.count()} leads, {User.objects.count()} people, "
-          f"{Campaign.objects.count()} campaigns, {Course.objects.count()} courses. Logins are listed in docs/demo-data.md "
-          f"(password for everyone: {PASSWORD}).")
+          f"{Campaign.objects.count()} campaigns, {Course.objects.count()} courses, {Pipeline.objects.count()} pipelines. "
+          f"Logins are listed in docs/demo-data.md (password for everyone: {PASSWORD}).")
     return True
 
 

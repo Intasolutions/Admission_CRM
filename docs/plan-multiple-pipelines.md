@@ -1,11 +1,25 @@
-# Plan: real pipelines, each with its own stages (PROPOSED, waiting for the owner's approval)
+# Plan: real pipelines, each with its own stages (APPROVED and BUILT, 18 Dec 2026)
 
-Written for the owner. Nothing in this plan is built yet. It follows the project rules: phase by phase, you approve each
+Written for the owner (see section 0 for what was built). It follows the project rules: phase by phase, you approve each
 phase, every old test stays green, `docs/PROGRESS.md` is updated at the end of each phase.
 
 Update 18 Dec 2026: you asked to make this "also dynamic" and chose **fields per pipeline**. It is added below
 (section 4A, phase P3). Other kinds of "dynamic" (stage rules edited in Settings, name and logo in Settings, automations per
 pipeline) were offered and not chosen; they can be added later.
+
+## 0. What was actually built (read this first)
+
+All five phases (P1 to P5) were built after you said "yes complete everything" with every default accepted. Two things differ
+from the text below, on purpose:
+
+1. **The old `pipeline` field of a stage was not renamed in the database.** It still holds Sales / Paperwork / none and the
+   screens now call it **Team**. The real pipeline is the new `Pipeline` model: `pipeline_id` / `pipeline_name` on stages and leads,
+   `default_pipeline_id` on campaigns, `pipeline_id` on courses. This avoids a risky rename of a field every rule reads.
+2. **Old "required" and "unique" ticks on existing custom fields were cleared** by migration 0049: the server never enforced them,
+   and switching enforcement on would otherwise have started refusing leads because of a tick set long ago. Set them again, per pipeline.
+
+Also fixed on the way: dropdown choices of custom fields were never saved (there was no column); and a stage in the middle
+being deleted no longer blocks the "next stage" rule.
 
 ## 1. What you asked
 

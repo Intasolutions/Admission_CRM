@@ -7,13 +7,15 @@ import { apiErrorMessage } from '../../api/errors';
 import rbacApi from '../../api/rbac';
 import PermissionTree from './PermissionTree';
 import { Banner, ColorDot, LockedBadge, PermChip, ScopePicker, SystemBadge } from './RbacControls';
+import PipelineAccess from './PipelineAccess';
+import { pipelineNames, samePipelines, usePipelineChoices } from './pipelineChoices';
 import { PRESET_COLORS, diffSets, displayName, isDanger, labelOf, scopeLabel } from './catalog';
 
-const FIELD_LABELS = { name: 'Name', description: 'Description', color: 'Colour', lead_scope: 'Lead scope', pipeline_access: 'Team pipeline' };
+const FIELD_LABELS = { name: 'Name', description: 'Description', color: 'Colour', lead_scope: 'Lead scope', pipeline_access: 'Team', pipeline_ids: 'Pipelines' };
 const FIELDS = Object.keys(FIELD_LABELS);
 
 const blankRole = () => ({
-  form: { name: '', description: '', color: PRESET_COLORS[0], lead_scope: 'own', pipeline_access: 'all' },
+  form: { name: '', description: '', color: PRESET_COLORS[0], lead_scope: 'own', pipeline_access: 'all', pipeline_ids: [] },
   perms: new Set(),
 });
 
@@ -24,6 +26,7 @@ const fromRole = (role, index) => ({
     color: role.color || PRESET_COLORS[0],
     lead_scope: role.lead_scope || 'own',
     pipeline_access: role.pipeline_access || 'all',
+    pipeline_ids: role.pipeline_ids || [],
   },
   perms: new Set(role.is_locked ? index.allCodes : role.permissions || []),
 });
@@ -41,6 +44,7 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
   const [saving, setSaving] = useState(false);
   const [members, setMembers] = useState(null);
   const [membersOpen, setMembersOpen] = useState(false);
+  const pipelineChoices = usePipelineChoices();
 
   useEffect(() => {
     if (isNew) return undefined;
@@ -67,7 +71,7 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
 
   const diff = useMemo(() => {
     if (!baseline || !form || !perms) return { fields: [], added: [], removed: [], count: 0 };
-    const fields = FIELDS.filter((k) => (form[k] || '') !== (baseline.form[k] || ''));
+    const fields = FIELDS.filter((k) => (k === 'pipeline_ids' ? !samePipelines(form[k], baseline.form[k]) : (form[k] || '') !== (baseline.form[k] || '')));
     const { added, removed } = diffSets(baseline.perms, perms);
     const byDanger = (a, b) => Number(isDanger(index, b)) - Number(isDanger(index, a));
     added.sort(byDanger);
@@ -333,6 +337,14 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
               disabled={readOnly}
               legend="Which team's stages can they work in?"
             />
+            <PipelineAccess
+              value={form.pipeline_ids}
+              onChange={(v) => setField('pipeline_ids', v)}
+              choices={pipelineChoices}
+              disabled={readOnly}
+              legend="Which pipelines can they work in?"
+              idPrefix="role-pipeline"
+            />
           </section>
 
           {role && !isNew && (
@@ -427,7 +439,7 @@ const RoleEditor = ({ roleId, index, canManage, onBack, onSaved, onDirtyChange, 
             <h4>Details</h4>
             <ul role="list">
               {diff.fields.map((k) => {
-                const fmt = (v) => (k === 'lead_scope' ? scopeLabel(index, v) : k === 'pipeline_access' ? (index.pipelines.find((p) => p.key === v)?.label || v) : v || '(empty)');
+                const fmt = (v) => (k === 'pipeline_ids' ? pipelineNames(v, pipelineChoices) : k === 'lead_scope' ? scopeLabel(index, v) : k === 'pipeline_access' ? (index.pipelines.find((p) => p.key === v)?.label || v) : v || '(empty)');
                 return (
                   <li key={k}>
                     <strong>{FIELD_LABELS[k]}:</strong>{' '}

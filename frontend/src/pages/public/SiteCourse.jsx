@@ -39,7 +39,7 @@ const SiteCourse = () => {
         </button>
       </p>
       <h2 style={{ marginTop: 32 }}>Ask about this course</h2>
-      <InquiryForm courseSlug={data.slug} />
+      <InquiryForm courseSlug={data.slug} questions={data.inquiry_questions || []} />
     </>
   );
 };

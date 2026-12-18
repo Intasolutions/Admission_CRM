@@ -14,8 +14,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from . import pipelines
-from .models import Brochure, College, Course, Lead, LeadAuditLog
+from . import pipeline_fields, pipelines
+from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadCustomFieldValue
 from .utils_phone import InvalidPhone, normalize_phone
 
 PUBLIC = dict(authentication_classes=[], permission_classes=[AllowAny])
@@ -76,6 +76,8 @@ def course_row(c, with_detail=False):
             'intakes': [{'label': i.label, 'start_date': i.start_date, 'application_deadline': i.application_deadline}
                         for i in c.intakes.all()],
             'brochures': [brochure_row(b) for b in public_brochures().filter(course=c)],
+            # extra questions this course's pipeline wants answered on the inquiry form (usually none)
+            'inquiry_questions': pipeline_fields.website_questions(pipelines.resolve_pipeline(course=c).id),
         })
     return row
 
@@ -201,6 +203,7 @@ class InquirySerializer(serializers.Serializer):
     course = serializers.CharField(max_length=80, required=False, allow_blank=True)   # course slug
     college = serializers.CharField(max_length=80, required=False, allow_blank=True)  # college slug
     message = serializers.CharField(max_length=1000, required=False, allow_blank=True)
+    answers = serializers.JSONField(required=False)                                    # {question id: answer}
     website = serializers.CharField(max_length=200, required=False, allow_blank=True)  # honeypot: real people leave it empty
 
     def validate_name(self, value):
@@ -250,12 +253,15 @@ def inquiry(request):
         f'Asked about {course.name} at {course.college.name}' if course else (f'Asked about {college.name}' if college else ''),
         data.get('message', '').strip()] if x)
 
+    pipeline = pipelines.resolve_pipeline(course=course)       # the course's pipeline, else the default
+    answers = pipeline_fields.validate_website_answers(pipeline.id, data.get('answers'))
+
     existing = Lead.objects.filter(phone=phone).first()
     if existing is not None:
         LeadAuditLog.objects.create(lead=existing, user=None, action='Website Inquiry Repeated', new_value=note[:500] or 'Asked again on the website')
         return Response({'ok': True, 'message': THANKS}, status=201)
 
-    stage = pipelines.first_stage(pipelines.resolve_pipeline(course=course))   # the course's pipeline, else the default
+    stage = pipelines.first_stage(pipeline)
     try:
         with transaction.atomic():
             lead = Lead.objects.create(
@@ -264,6 +270,8 @@ def inquiry(request):
                 company=(course.name if course else None), preferred_course_text=(course.name if course else None))
             if note:
                 LeadAuditLog.objects.create(lead=lead, user=None, action='Website Inquiry', new_value=note[:500])
+            LeadCustomFieldValue.objects.bulk_create(
+                [LeadCustomFieldValue(lead=lead, field_id=fid, value=value) for fid, value in answers.items()])
     except IntegrityError:
         pass   # the same phone arrived at the same moment: one lead is enough
     return Response({'ok': True, 'message': THANKS}, status=201)

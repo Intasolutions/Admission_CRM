@@ -62,11 +62,13 @@ class UserSerializer(serializers.ModelSerializer):
     role = serializers.CharField(write_only=True, required=False)
     role_id = serializers.IntegerField(write_only=True, required=False)
     permission_overrides = serializers.JSONField(write_only=True, required=False)
+    # A personal list of pipelines; empty = the role's list. Needs roles.manage (checked in the view).
+    pipeline_ids = serializers.ListField(child=serializers.IntegerField(), write_only=True, required=False)
 
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'password', 'is_active',
-                  'role', 'role_id', 'permission_overrides']
+                  'role', 'role_id', 'permission_overrides', 'pipeline_ids']
 
     def to_representation(self, instance):
         viewer = request_user(self)
@@ -101,6 +103,8 @@ class UserSerializer(serializers.ModelSerializer):
                 'permission_overrides': normalize_stored_overrides(overrides),
                 'effective_permissions': breakdown['permissions'],
                 'lead_scope': breakdown['lead_scope'],
+                'pipeline_ids': sorted(p.pk for p in profile.pipelines.all()) if profile else [],
+                'effective_pipeline_ids': None if breakdown.get('pipeline_ids') is None else sorted(breakdown['pipeline_ids']),
             })
         return data
 
@@ -120,6 +124,12 @@ class UserSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({'role': 'role and role_id point to different roles.'})
                 role = by_key
             attrs['_role'] = role
+        if 'pipeline_ids' in attrs:
+            ids = sorted(set(attrs['pipeline_ids']))
+            found = set(Pipeline.objects.filter(pk__in=ids).values_list('pk', flat=True))
+            if set(ids) - found:
+                raise serializers.ValidationError({'pipeline_ids': 'Choose pipelines from the list.'})
+            attrs['pipeline_ids'] = ids
         if 'permission_overrides' in attrs:
             try:
                 attrs['permission_overrides'] = rbac.normalize_overrides(attrs['permission_overrides'])
@@ -137,36 +147,40 @@ class UserSerializer(serializers.ModelSerializer):
         return attrs
 
     @staticmethod
-    def _apply_profile(user, role, overrides):
+    def _apply_profile(user, role, overrides, pipeline_ids=None):
         profile = profile_of(user)
         if role is not None:
             profile.role = role
         if overrides is not None:
             profile.permission_overrides = overrides
         profile.save()
+        if pipeline_ids is not None:
+            profile.pipelines.set(pipeline_ids)
         user.profile = profile
         rbac.reset_request_cache(user)
 
     def create(self, validated_data):
         role = validated_data.pop('_role', None)
         overrides = validated_data.pop('permission_overrides', None)
+        pipeline_ids = validated_data.pop('pipeline_ids', None)
         password = validated_data.pop('password', None)
         user = super().create(validated_data)
         if password:
             user.set_password(password)
             user.save()
-        self._apply_profile(user, role, overrides)
+        self._apply_profile(user, role, overrides, pipeline_ids)
         return user
 
     def update(self, instance, validated_data):
         role = validated_data.pop('_role', None)
         overrides = validated_data.pop('permission_overrides', None)
+        pipeline_ids = validated_data.pop('pipeline_ids', None)
         password = validated_data.pop('password', None)
         user = super().update(instance, validated_data)
         if password:
             user.set_password(password)
             user.save()
-        self._apply_profile(user, role, overrides)
+        self._apply_profile(user, role, overrides, pipeline_ids)
         return user
 
 
@@ -182,11 +196,13 @@ class RoleSerializer(serializers.ModelSerializer):
     key = serializers.SlugField(max_length=64, required=False)
     permissions = serializers.JSONField(required=False)
     user_count = serializers.SerializerMethodField()
+    # Empty = people in this role may work in every pipeline
+    pipeline_ids = serializers.PrimaryKeyRelatedField(source='pipelines', many=True, queryset=Pipeline.objects.all(), required=False)
 
     class Meta:
         model = Role
         fields = ['id', 'key', 'name', 'description', 'color', 'is_system', 'is_locked', 'lead_scope',
-                  'pipeline_access', 'is_external', 'permissions', 'user_count', 'created_at', 'updated_at']
+                  'pipeline_access', 'pipeline_ids', 'is_external', 'permissions', 'user_count', 'created_at', 'updated_at']
         read_only_fields = ['is_system', 'is_locked', 'created_at', 'updated_at']
 
     def get_fields(self):
@@ -692,15 +708,22 @@ class LeadSerializer(serializers.ModelSerializer):
         stage = data.get('stage')
         if instance is None:
             explicit = data.get('pipeline') or self.context.get('import_pipeline')
+            user = request_user(self)
             if explicit is None and stage is not None:
                 pipeline = stage.pipeline_ref
             else:
                 pipeline = pipelines.resolve_pipeline(explicit, data.get('campaign'), data.get('course'))
+                if explicit is None and user is not None and not rbac.pipeline_allowed(user, pipeline):
+                    # a campaign or the CRM default points at a pipeline this person cannot use: start in their own
+                    mine = Pipeline.objects.filter(pk__in=rbac.pipeline_ids(user), is_active=True).order_by('order', 'id')
+                    pipeline = next((p for p in mine if pipelines.first_stage(p) is not None), pipeline)
                 if stage is None:
                     stage = pipelines.first_stage(pipeline)
                     if stage is None:
                         raise serializers.ValidationError({'pipeline_id': f"Pipeline '{pipeline.name}' has no stages yet. Add a stage first."})
                     data['stage'] = stage
+            if user is not None and not rbac.pipeline_allowed(user, pipeline):
+                raise serializers.ValidationError({'pipeline_id': f"You do not have access to the pipeline '{pipeline.name}'."})
             data['pipeline'] = pipeline
             if stage is not None and stage.pipeline_ref_id != pipeline.id:
                 raise serializers.ValidationError({'stage': f"The stage '{stage.name}' is not in pipeline '{pipeline.name}'."})

@@ -36,6 +36,12 @@ what a person can do = (their role + "always allow" exceptions) − "never allow
 Lead access applies everywhere lead data appears: lead lists, the pipeline, follow-ups,
 documents, call records, activities, dashboards and reports.
 
+**Which pipelines a person can work in** (Phase 9). Besides lead access, each role can be limited to some pipelines
+(**Settings → Roles & Permissions**, field *Pipelines*), and one person can have a personal list that replaces the role's
+list (**Settings → Users**; needs *Roles and permissions* management). An empty list means every pipeline. Admin is never
+limited. Someone limited to a pipeline sees only its leads everywhere (lists, board, follow-ups, documents, reports, the
+shared Sales queue), is offered only its stages and pipelines in forms, and cannot start a lead in another pipeline.
+
 Leads in **Lost / Next-intake / Domestic** stages are hidden from users without
 *Work on lost and next-intake leads* (`leads.view_closed`), even if their lead access covers them.
 

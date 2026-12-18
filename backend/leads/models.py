@@ -357,6 +357,8 @@ class Role(models.Model):
         ('paperwork', 'Paperwork pipeline only'),
     ]
     pipeline_access = models.CharField(max_length=10, choices=PIPELINE_ACCESS_CHOICES, default='all')
+    # Which pipelines (see Pipeline) people in this role can work in. Empty = every pipeline.
+    pipelines = models.ManyToManyField('Pipeline', blank=True, related_name='roles')
     # Outside users (B2B partners, students): portal APIs only, never the staff APIs
     is_external = models.BooleanField(default=False)
     permissions = models.JSONField(default=list, blank=True)
@@ -400,6 +402,8 @@ class UserProfile(models.Model):
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name='profiles')
     # Per-user exceptions on top of the role: {"grant": [codes], "revoke": [codes]}
     permission_overrides = models.JSONField(default=dict, blank=True)
+    # A personal list of pipelines. Empty = the role's list (and an empty role list = every pipeline).
+    pipelines = models.ManyToManyField('Pipeline', blank=True, related_name='profiles')
 
     def __str__(self):
         return f"{self.user.username}'s Profile"
@@ -622,6 +626,8 @@ class Course(models.Model):
     fee_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     fee_structure = models.TextField(blank=True, default='')
     status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
+    # Website inquiries about this course start in this pipeline (empty = the default pipeline)
+    pipeline = models.ForeignKey('Pipeline', on_delete=models.SET_NULL, null=True, blank=True, related_name='courses')
 
     class Meta:
         ordering = ['name']

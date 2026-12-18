@@ -5,10 +5,13 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 
 ## Admin (founder and administrator are the same person)
 **Once, when you set up**
-1. **Settings → Pipeline Stages**: check each stage's *team* (Sales or Paperwork) and *type* (open, converted, lost…). Fill "Words partners see" and "Words students see" if you want friendlier wording. "Student tracker step" decides which of the seven steps a student sees at that stage (leave it on *Automatic* unless you have a reason).
+0. **Settings → Pipelines**: each pipeline is one admission journey (for example *Admissions* and *Short Diploma*) with its own stages and its own lead questions. Press **Copy** to start a new pipeline from an existing one, then change what differs. The little **health check** on each pipeline tells you in plain words what is missing (for example no Lost stage). A pipeline that already has leads is **archived**, not deleted. In each pipeline's **Fields** tab choose the questions its leads are asked, mark which are **required**, or **required from a stage** (a lead cannot enter that stage until it is filled). The shared list of questions lives in **Settings → Custom Fields**.
+1. **Pipeline stages** (inside each pipeline): check each stage's *team* (Sales or Paperwork) and *type* (open, converted, lost…). Fill "Words partners see" and "Words students see" if you want friendlier wording. "Student tracker step" decides which of the seven steps a student sees at that stage (leave it on *Automatic* unless you have a reason).
 2. **Settings → Colleges, Courses and Website**: add colleges, courses, intakes and brochures. Nothing shows on the public website until you set it to **Active**.
 3. **Settings → Incentives**: set the commissionable amount per course and the split rule (Marketer + Sales + Paperwork + Admin = 100). The form starts from the current rule, so change only what you mean to change. Partner Tier 1 and Tier 2 percentages are part of the same rule.
-4. **Settings → Users**: create the people and give each a role. Partners and students are created differently (below).
+4. **Settings → Users**: create the people and give each a role. Partners and students are created differently (below). To keep a role or a person to certain pipelines, tick them under *Pipelines* (empty = all).
+5. **Campaigns** can have a *Default pipeline*: new leads of that campaign start there. A **course** can have a pipeline too: website inquiries about that course start there, and the inquiry form asks that pipeline's website questions.
+6. A lead stays in its pipeline. Only Admin can move one with **Change pipeline** on the lead page (a reason is required, the history keeps it, and a converted lead cannot move).
 
 **Every day**
 - **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload.
@@ -18,7 +21,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 
 ## Sales team
 1. Open **Dashboard**: your open leads, the **shared queue** (leads nobody owns yet: website inquiries, partner referrals) and overdue follow-ups.
-2. Open a queue lead and press **Claim this lead**. It is now yours.
+2. Open a queue lead and press **Claim this lead**. It is now yours. When you add a lead by hand you also choose its **pipeline** (the campaign's default is pre-selected); the form then shows that pipeline's questions and marks the required ones.
 3. Work the lead. **Before every stage change attach proof** (a call recording or screenshot). Without it the move is refused.
 4. Pick the **course** on the lead; the commission is calculated from it.
 5. Moving a lead to **Handoff to Paperwork** passes it to the Paperwork team. You can no longer see it.

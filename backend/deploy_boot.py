@@ -20,6 +20,9 @@ It is safe to repeat on every deploy:
     (`seed_demo_data.run`), all in ONE database transaction, so a failure leaves nothing half-made in the
     database and the next deploy simply tries again. (Files already sent to Cloudinary by a failed try stay
     there unused; delete the `admission-crm` folder in Cloudinary if you care.)
+  * a database that already holds the older demo data but not the second demo pipeline ("Short Diploma") gets just
+    that part added (same function, same transaction); if adding it fails, the older data is left as it was and the
+    build carries on, with the reason in the log.
 
 Passwords come from SEED_ADMIN_PASSWORD (admin) and DEMO_PASSWORD (everyone else); render.yaml makes
 Render generate them, because a public test site must not use the well-known local passwords.

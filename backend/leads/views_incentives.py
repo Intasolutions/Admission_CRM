@@ -14,7 +14,7 @@ from rest_framework.response import Response
 
 from . import incentives
 from .models import (
-    Course, IncentiveAccrual, IncentiveAllocation, IncentiveEntry, Lead, LedgerEntry, Settlement, SplitRule,
+    Course, IncentiveAccrual, IncentiveAllocation, IncentiveEntry, Lead, LedgerEntry, Pipeline, Settlement, SplitRule,
 )
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import has_perm
@@ -27,10 +27,13 @@ CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_tota
 
 class CourseSerializer(serializers.ModelSerializer):
     college_name = serializers.ReadOnlyField(source='college.name', default=None)
+    # Website inquiries about this course start in this pipeline (empty = the default pipeline)
+    pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline', queryset=Pipeline.objects.all(), required=False, allow_null=True)
+    pipeline_name = serializers.ReadOnlyField(source='pipeline.name', default=None)
 
     class Meta:
         model = Course
-        fields = ['id', 'name', 'commissionable_amount', 'is_active', 'slug', 'college_name'] + CATALOG_FIELDS
+        fields = ['id', 'name', 'commissionable_amount', 'is_active', 'slug', 'college_name', 'pipeline_id', 'pipeline_name'] + CATALOG_FIELDS
         read_only_fields = ['slug']
 
     def _can(self, code):
@@ -48,8 +51,11 @@ class CourseSerializer(serializers.ModelSerializer):
         if not self._can('incentives.configure'):
             data.pop('commissionable_amount', None)
         if not self._can('catalog.manage'):
-            for field in CATALOG_FIELDS:
+            for field in CATALOG_FIELDS + ['pipeline']:
                 data.pop(field, None)
+        chosen = data.get('pipeline')
+        if chosen is not None and not chosen.is_active and getattr(self.instance, 'pipeline_id', None) != chosen.id:
+            raise serializers.ValidationError({'pipeline_id': 'This pipeline is archived. Choose an active pipeline.'})
         status = data.get('status', getattr(self.instance, 'status', 'draft'))
         college = data.get('college', getattr(self.instance, 'college', None))
         if status == 'active' and college is None:

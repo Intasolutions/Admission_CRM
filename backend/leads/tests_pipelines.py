@@ -206,6 +206,14 @@ class ChangePipelineTests(RulesBase):
         self.assertEqual(row.user, self.admin)
         self.assertTrue(Activity.objects.filter(lead=lead, note__contains='Wants the short diploma').exists())
 
+    def test_a_pipeline_move_is_not_counted_as_a_stage_change_without_proof(self):
+        lead = self.make_lead('Mover', '9310000009')
+        before = self.api(self.admin, 'get', '/api/reports/evidence/').json()['changes']
+        self.assertEqual(self.change(self.admin, lead, pipeline_id=self.p2.id, reason='Wants the short diploma').status_code, 200)
+        report = self.api(self.admin, 'get', '/api/reports/evidence/').json()
+        self.assertEqual(report['changes'], before)
+        self.assertNotIn(lead.name, [row['lead_name'] for row in report['without_proof']])
+
     def test_admin_may_choose_the_landing_stage(self):
         lead = self.make_lead('Mover', '9310000003')
         r = self.change(self.admin, lead, pipeline_id=self.p2.id, reason='x', stage=self.st2['Interested'].id)

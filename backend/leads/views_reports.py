@@ -23,6 +23,7 @@ from rest_framework.views import APIView
 from .models import IncentiveEntry, Lead, LeadAuditLog, LeadStage, Pipeline, Reminder, Settlement, default_pipeline_id
 from .permissions import HasPerm
 from .rbac import EXIT_KINDS, has_perm, is_admin, lead_scope, lead_scope_q, pipeline_access
+from .rbac import pipeline_ids as rbac_pipeline_ids
 
 User = get_user_model()
 
@@ -158,10 +159,15 @@ class Funnel(ReportBase):
             raise ValidationError({'pipeline': 'Use sales or paperwork.'})
         # The funnel is for ONE pipeline: the chosen one, else the CRM's default
         raw = request.query_params.get('pipeline_id')
+        allowed = rbac_pipeline_ids(request.user)
         try:
             chosen = Pipeline.objects.get(pk=int(raw)) if raw not in (None, '') else Pipeline.objects.get(pk=default_pipeline_id())
         except (TypeError, ValueError, Pipeline.DoesNotExist):
             raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+        if allowed is not None and chosen.pk not in allowed:
+            if raw not in (None, ''):
+                raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+            chosen = Pipeline.objects.filter(pk__in=allowed).order_by('order', 'id').first() or chosen
         leads = scoped_leads(request.user).filter(pipeline=chosen)
         per_stage = {r['stage']: r['n'] for r in leads.values('stage').annotate(n=Count('id'))}
         all_stages = list(LeadStage.objects.filter(pipeline_ref=chosen).order_by('order', 'id'))
@@ -242,7 +248,13 @@ class Evidence(ReportBase):
         except (TypeError, ValueError):
             days = 30
         since = timezone.now() - timedelta(days=days)
-        changes = LeadAuditLog.objects.filter(action='Stage Changed', timestamp__gte=since).filter(lead_scope_q(request.user, 'lead__'))
+        # An Admin moving a lead to another pipeline lands it on that pipeline's first stage: that is not a step forward
+        # that needs proof, so those rows (written in the same moment as a "Pipeline Changed" row) are left out
+        moved = LeadAuditLog.objects.filter(
+            action='Pipeline Changed', lead=OuterRef('lead'),
+            timestamp__gte=OuterRef('timestamp') - timedelta(seconds=5), timestamp__lte=OuterRef('timestamp') + timedelta(seconds=5))
+        changes = (LeadAuditLog.objects.filter(action='Stage Changed', timestamp__gte=since)
+                   .filter(lead_scope_q(request.user, 'lead__')).exclude(Exists(moved)))
         has_docs = Exists(LeadAuditLog.evidence_documents.through.objects.filter(leadauditlog_id=OuterRef('pk')))
         has_calls = Exists(LeadAuditLog.evidence_calls.through.objects.filter(leadauditlog_id=OuterRef('pk')))
         with_proof = Q(has_docs) | Q(has_calls)

@@ -229,7 +229,7 @@ def resolve(user, profile=None, include_inactive=False):
     be passed in when it was just loaded (e.g. select_related in a list). A deactivated user
     has no permissions, unless ``include_inactive`` (for showing what they would have)."""
     empty = {'role': None, 'from_role': [], 'granted': [], 'revoked': [], 'permissions': [], 'lead_scope': 'none',
-             'pipeline_access': 'all', 'is_external': False}
+             'pipeline_access': 'all', 'is_external': False, 'pipeline_ids': None}
     if user is None or not getattr(user, 'is_authenticated', False):
         return empty
     if not user.is_active and not include_inactive:
@@ -240,7 +240,7 @@ def resolve(user, profile=None, include_inactive=False):
     if user.is_superuser or (role is not None and role.is_locked):
         return {'role': role, 'profile': profile, 'from_role': list(ALL_CODES), 'granted': [], 'revoked': [],
                 'permissions': list(ALL_CODES), 'lead_scope': 'all', 'pipeline_access': 'all',
-                'is_external': False}
+                'is_external': False, 'pipeline_ids': None}
     if role is None:
         return empty
     overrides = profile.permission_overrides or {}
@@ -249,6 +249,9 @@ def resolve(user, profile=None, include_inactive=False):
     revoke = [c for c in overrides.get('revoke', []) if c in REQUIRES]
     combined = (set(from_role) | set(grant)) - set(revoke)
     effective = without_dependents(combined, [])
+    # Which pipelines they may work in: their own list, else the role's list, else every pipeline (None)
+    own_pipelines = {p.pk for p in profile.pipelines.all()} if profile is not None else set()
+    allowed = own_pipelines or {p.pk for p in role.pipelines.all()}
     return {
         'role': role,
         'profile': profile,
@@ -259,6 +262,7 @@ def resolve(user, profile=None, include_inactive=False):
         'lead_scope': role.lead_scope if role.lead_scope in SCOPE_KEYS else 'none',
         'pipeline_access': role.pipeline_access if role.pipeline_access in PIPELINE_KEYS else 'all',
         'is_external': bool(role.is_external),
+        'pipeline_ids': frozenset(allowed) if allowed else None,
     }
 
 
@@ -297,6 +301,16 @@ def lead_scope(user):
 
 def pipeline_access(user):
     return _cached(user)['pipeline_access'] if user is not None else 'all'
+
+
+def pipeline_ids(user):
+    """The pipelines this person may work in: a set of ids, or None for every pipeline (Admin always)."""
+    return _cached(user).get('pipeline_ids') if user is not None else None
+
+
+def pipeline_allowed(user, pipeline):
+    ids = pipeline_ids(user)
+    return ids is None or getattr(pipeline, 'pk', pipeline) in ids
 
 
 def is_external(user):
@@ -356,7 +370,8 @@ def lead_scope_q(user, prefix=''):
 
     1. the role's lead access (all / team / own / none);
     2. Lost, Next-intake and Domestic leads only with ``leads.view_closed``;
-    3. a Sales-only or Paperwork-only role never sees leads sitting in the other team's stages.
+    3. a Sales-only or Paperwork-only role never sees leads sitting in the other team's stages;
+    4. a role or person limited to some pipelines never sees leads of the others (applied last).
     """
     scope = lead_scope(user)
     if scope == 'none':
@@ -379,6 +394,10 @@ def lead_scope_q(user, prefix=''):
         # The shared Sales queue: nobody owns it yet, so every Sales user can see and claim it
         q |= (Q(**{f'{prefix}assigned_to__isnull': True, f'{prefix}stage__pipeline': 'sales'})
               & ~Q(**{f'{prefix}stage__kind__in': EXIT_KINDS}))
+    allowed = pipeline_ids(user)
+    if allowed is not None:
+        # Last, so that nothing above (including the shared Sales queue) can show a lead of another pipeline
+        q &= Q(**{f'{prefix}pipeline_id__in': sorted(allowed)})
     return q
 
 
@@ -391,7 +410,7 @@ def lead_is_visible(user, lead):
         access = pipeline_access(user)
         if access != 'all' and stage.pipeline not in (access, 'none'):
             return False
-    return True
+    return pipeline_allowed(user, lead.pipeline_id)
 
 
 def can_work_on_lead(user, lead):

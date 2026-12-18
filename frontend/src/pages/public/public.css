@@ -26,6 +26,7 @@
 .site-form { display: grid; gap: 10px; max-width: 520px; }
 .site-form label { font-weight: 600; font-size: 14px; display: grid; gap: 4px; }
 .site-error { color: #b91c1c; font-size: 14px; }
+.site-hint { color: #64748b; font-size: 13px; }
 .site-ok { background: #dcfce7; border: 1px solid #16a34a; border-radius: 10px; padding: 12px; }
 .site-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .site-footer { background: #0f172a; color: #cbd5e1; padding: 20px 16px; text-align: center; font-size: 14px; }

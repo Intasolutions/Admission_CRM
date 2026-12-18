@@ -6,10 +6,11 @@ import api from '../api/client';
 import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
 import Dialog from '../components/ui/Dialog';
+import { pipelinesApi } from '../api/pipelines';
 
 const STATUS = { draft: 'Draft (hidden)', active: 'Active (on website)', archived: 'Archived' };
 const COLLEGE_BLANK = { name: '', city: '', state: '', country: 'India', description: '', accreditation: '', website: '', status: 'draft' };
-const COURSE_BLANK = { name: '', college: '', duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft' };
+const COURSE_BLANK = { name: '', college: '', duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft', pipeline_id: '' };
 
 const Field = ({ id, label, children }) => (
   <div style={{ marginBottom: 10 }}>
@@ -84,14 +85,17 @@ const IntakeEditor = ({ courseId }) => {
 };
 
 const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
-  const [form, setForm] = useState(course ? { ...COURSE_BLANK, ...course, college: course.college || '', fee_total: course.fee_total ?? '' } : COURSE_BLANK);
+  const [form, setForm] = useState(course ? { ...COURSE_BLANK, ...course, college: course.college || '', fee_total: course.fee_total ?? '', pipeline_id: course.pipeline_id ?? '' } : COURSE_BLANK);
   const [saving, setSaving] = useState(false);
+  const [pipelines, setPipelines] = useState([]);
+  useEffect(() => { pipelinesApi.list().then((rows) => setPipelines(rows.filter((p) => p.is_active !== false))).catch(() => {}); }, []);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
     const body = { name: form.name, college: form.college || null, duration: form.duration, fee_total: form.fee_total === '' ? null : form.fee_total,
-      eligibility: form.eligibility, description: form.description, fee_structure: form.fee_structure, status: form.status };
+      eligibility: form.eligibility, description: form.description, fee_structure: form.fee_structure, status: form.status,
+      pipeline_id: form.pipeline_id === '' ? null : Number(form.pipeline_id) };
     try {
       if (course) await api.patch(`courses/${course.id}/`, body); else await api.post('courses/', body);
       toast.success(course ? 'Course saved' : 'Course added');
@@ -115,6 +119,13 @@ const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
         <Field id="crs-elig" label="Eligibility"><textarea id="crs-elig" className="glass-input" rows={2} value={form.eligibility} onChange={set('eligibility')} /></Field>
         <Field id="crs-struct" label="Fee structure"><textarea id="crs-struct" className="glass-input" rows={3} value={form.fee_structure} onChange={set('fee_structure')} /></Field>
         <Field id="crs-desc" label="Description"><textarea id="crs-desc" className="glass-input" rows={3} value={form.description} onChange={set('description')} /></Field>
+        <Field id="crs-pipeline" label="Pipeline for enquiries about this course">
+          <select id="crs-pipeline" className="glass-input" value={form.pipeline_id} onChange={set('pipeline_id')}>
+            <option value="">Default pipeline</option>
+            {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <span className="rbac-muted" style={{ fontSize: 12 }}>New website enquiries for this course start in this pipeline and ask its website questions.</span>
+        </Field>
         <Field id="crs-status" label="Show on the website?"><StatusSelect id="crs-status" value={form.status} onChange={set('status')} /></Field>
         {course && <IntakeEditor courseId={course.id} />}
       </form>

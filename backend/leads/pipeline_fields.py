@@ -212,6 +212,46 @@ def missing_required(lead, cache=None):
     return out
 
 
+def website_specs(pipeline_id):
+    return [spec for spec in specs_for(pipeline_id) if spec.link is not None and spec.link.on_website]
+
+
+def website_questions(pipeline_id):
+    """What the public inquiry form may ask for a course of this pipeline. Only what a visitor needs to fill it in."""
+    return [{'id': spec.field.id, 'label': spec.field.label, 'type': spec.field.field_type, 'options': spec.field.options or [],
+             'help_text': spec.field.help_text, 'required': bool(spec.required and spec.from_stage is None)}
+            for spec in website_specs(pipeline_id)]
+
+
+def validate_website_answers(pipeline_id, answers):
+    """The visitor's answers: {field id: text}. Same type / choice / unique rules as the staff form. Only fields marked
+    "ask on the website" are read (anything else sent is ignored); required fields not asked on the website never block."""
+    if answers in (None, ''):
+        answers = {}
+    if not isinstance(answers, dict):
+        raise ValidationError({'answers': 'Send the answers as an object.'})
+    cleaned, errors = {}, {}
+    for spec in website_specs(pipeline_id):
+        field = spec.field
+        raw = answers.get(str(field.id), answers.get(field.id))
+        try:
+            value = clean_value(field, raw)
+        except ValueError as exc:
+            errors[str(field.id)] = f'{field.label}: {exc}'
+            continue
+        if not value:
+            if spec.required and spec.from_stage is None:
+                errors[str(field.id)] = f'{field.label} is required.'
+            continue
+        if field.unique and LeadCustomFieldValue.objects.filter(field=field, value__iexact=value).exists():
+            errors[str(field.id)] = f'{field.label}: this value is already registered with us.'
+            continue
+        cleaned[field.id] = value
+    if errors:
+        raise ValidationError({'answers': errors})
+    return cleaned
+
+
 def copy_attachments(source, new, mapping):
     """Give a copied pipeline the same fields, in the same order, with the same requirements. `mapping` is
     {old stage id: new stage} so "required from stage" points at the copy's own stage."""

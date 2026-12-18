@@ -508,6 +508,15 @@ Design rules: every automated message is logged; AI output is advisory and never
 
 ---
 
+### Phase 9 — Multiple pipelines and fields per pipeline (DONE, branches `feat/pipelines-p1-foundation` to `-p5-access`)
+
+Real pipelines, each with its own stages; every lead stays in its pipeline (the campaign, a course or the form chooses it);
+each pipeline has its own lead questions (library of fields, required, required from a stage, website questions); Admin can
+move a lead between pipelines; roles and people can be limited to pipelines. Plan, decisions and 24 test scenarios:
+`docs/plan-multiple-pipelines.md`; what was built and checked: the Phase 9 checklist in `docs/PROGRESS.md`.
+One deliberate difference from the plan: the OLD stage field `pipeline` (Sales / Paperwork) was NOT renamed in the database,
+because a rename would touch every rule; screens call it **Team**, and the real pipeline is `pipeline_id` / `pipeline_name`.
+
 ## 5. Summary schedule (one developer, indicative)
 
 | Phase | Work | Duration |
@@ -521,6 +530,7 @@ Design rules: every automated message is logged; AI output is advisory and never
 | 6 | Student portal | 1.5 weeks |
 | 7 | Dashboards and hardening | 1.5–2 weeks |
 | 8 | WhatsApp and AI | Separate plan |
+| 9 | Multiple pipelines and fields per pipeline | DONE (built in five stacked steps P1 to P5) |
 
 Phases 3 and 4 can run in parallel with two developers. Phase 1 must finish first because every later phase depends on its visibility rules.
 

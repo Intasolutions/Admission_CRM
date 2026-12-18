@@ -9,6 +9,8 @@ import rbacApi from '../api/rbac';
 import { loadCatalogIndex } from '../features/rbac/useRbacCatalog';
 import { Banner, RoleTag, Switch } from '../features/rbac/RbacControls';
 import { roleIdOf, scopeLabel } from '../features/rbac/catalog';
+import PipelineAccess from '../features/rbac/PipelineAccess';
+import { pipelineNames, samePipelines, usePipelineChoices } from '../features/rbac/pipelineChoices';
 
 const EDIT_FIELDS = ['username', 'email', 'first_name', 'last_name'];
 
@@ -34,7 +36,9 @@ const UserForm = ({ onClose, onRefresh, editingUser, rolesProp }) => {
     password: '',
     role_id: editingUser ? roleIdOf(editingUser, rolesProp || []) ?? '' : '',
     is_active: editingUser ? editingUser.is_active !== false : true,
+    pipeline_ids: editingUser?.pipeline_ids || [],
   }));
+  const pipelineChoices = usePipelineChoices();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -97,6 +101,9 @@ const UserForm = ({ onClose, onRefresh, editingUser, rolesProp }) => {
     }
     if (canSetRole && effectiveRoleId !== '' && (!isEdit || String(effectiveRoleId) !== String(originalRoleId))) {
       body.role_id = Number(effectiveRoleId);
+    }
+    if (canSetRole && (isEdit ? !samePipelines(form.pipeline_ids, editingUser.pipeline_ids) : form.pipeline_ids.length > 0)) {
+      body.pipeline_ids = form.pipeline_ids;
     }
     if (isEdit && Object.keys(body).length === 0) {
       onClose();
@@ -253,6 +260,21 @@ const UserForm = ({ onClose, onRefresh, editingUser, rolesProp }) => {
                 </span>
               )}
             </div>
+          )}
+          {canSetRole && (
+            <>
+              <PipelineAccess
+                value={form.pipeline_ids}
+                onChange={(v) => set('pipeline_ids', v)}
+                choices={pipelineChoices}
+                legend="Pipelines (only for this person)"
+                hint="Leave empty to follow their role. Tick pipelines to limit this person to just those."
+                idPrefix="user-pipeline"
+              />
+              {form.pipeline_ids.length === 0 && selectedRole?.pipeline_ids?.length > 0 && (
+                <p className="rbac-muted">From their role: {pipelineNames(selectedRole.pipeline_ids, pipelineChoices)}.</p>
+              )}
+            </>
           )}
           {isEdit && String(effectiveRoleId) !== String(originalRoleId ?? '') && selectedRole && (
             <p className="rbac-muted" role="status">

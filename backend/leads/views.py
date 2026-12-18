@@ -906,7 +906,10 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 explicit = Pipeline.objects.get(pk=int(raw))
             except (TypeError, ValueError, Pipeline.DoesNotExist):
                 raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
-        return pipelines.resolve_pipeline(explicit, campaign)
+        pipeline = pipelines.resolve_pipeline(explicit, campaign)
+        if not rbac.pipeline_allowed(request.user, pipeline):
+            raise ValidationError({'pipeline_id': f"You do not have access to the pipeline '{pipeline.name}'."})
+        return pipeline
 
     @staticmethod
     def _json_field(request, name):
@@ -1241,6 +1244,9 @@ class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         # `?pipeline_id=` lists one pipeline's stages (`pipeline` on a stage is the TEAM that works it)
         queryset = LeadStage.objects.select_related('pipeline_ref').order_by('pipeline_ref__order', 'pipeline_ref_id', 'order', 'id')
+        allowed = rbac.pipeline_ids(self.request.user)
+        if allowed is not None and not has_perm(self.request.user, 'settings.stages'):
+            queryset = queryset.filter(pipeline_ref_id__in=allowed)
         pipeline_id = int_param(self.request, 'pipeline_id')
         return queryset.filter(pipeline_ref_id=pipeline_id) if pipeline_id is not None else queryset
 
@@ -1264,6 +1270,10 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
         queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True))
         if has_perm(self.request.user, 'settings.stages'):
             queryset = queryset.annotate(lead_total=Count('leads', distinct=True))
+        else:
+            allowed = rbac.pipeline_ids(self.request.user)
+            if allowed is not None:
+                queryset = queryset.filter(pk__in=allowed)
         return queryset.order_by('order', 'id')
 
     def perform_destroy(self, instance):
@@ -1425,7 +1435,8 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
     """Everyone signed in can list users (assignee pickers, leaderboards) but only sees e-mail,
     overrides and effective permissions with users.view (or for themself). Writing role /
     role_id / permission_overrides needs roles.manage; other fields need users.create / users.edit."""
-    queryset = User.objects.select_related('profile__role').order_by('id')
+    queryset = User.objects.select_related('profile__role').prefetch_related(
+        'profile__pipelines', 'profile__role__pipelines').order_by('id')
     serializer_class = UserSerializer
     allow_external = {'me'}  # outside users (partners, students) may read their own profile, nothing else here
     # The basic list (assignee pickers, campaign members, leaderboards)
@@ -1438,7 +1449,7 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'destroy': 'users.delete',
         'effective_permissions': AUTHENTICATED,  # self or users.view, checked below
     }
-    ROLE_FIELDS = ('_role', 'permission_overrides')
+    ROLE_FIELDS = ('_role', 'permission_overrides', 'pipeline_ids')
 
     def retrieve(self, request, *args, **kwargs):
         # Permission first, lookup second: otherwise 404 vs 403 tells anyone which user ids exist
@@ -1502,17 +1513,19 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
         old_effective = rbac.resolve(target, profile=profile, include_inactive=True)['permissions']
         role_change = '_role' in data and data['_role'].pk != old_role.pk
         overrides_change = 'permission_overrides' in data and data['permission_overrides'] != old_overrides
+        old_pipelines = sorted(p.pk for p in profile.pipelines.all())
+        pipelines_change = 'pipeline_ids' in data and data['pipeline_ids'] != old_pipelines
         active_change = 'is_active' in data and data['is_active'] != target.is_active
         other_change = any(
-            key not in ('_role', 'permission_overrides', 'is_active') and (
+            key not in ('_role', 'permission_overrides', 'pipeline_ids', 'is_active') and (
                 key == 'password' or getattr(target, key, None) != value)
             for key, value in data.items())
 
-        if role_change or overrides_change:
-            self._require('roles.manage', 'You do not have permission to change roles or personal access exceptions.')
+        if role_change or overrides_change or pipelines_change:
+            self._require('roles.manage', 'You do not have permission to change roles, pipelines or personal access exceptions.')
         if active_change or other_change:
             self._require('users.edit', 'You do not have permission to edit users.')
-        if target == actor and (role_change or overrides_change or active_change):
+        if target == actor and (role_change or overrides_change or pipelines_change or active_change):
             raise ValidationError({'detail': 'You cannot change your own role, access exceptions or active status.'})
 
         with transaction.atomic():
@@ -1529,6 +1542,9 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
                     'fields': {'grant': [old_overrides['grant'], new['grant']],
                                'revoke': [old_overrides['revoke'], new['revoke']]},
                 })
+            if pipelines_change:
+                rbac.log_rbac(actor, 'overrides_changed', 'user', user, user.username, {
+                    'fields': {'pipelines': [old_pipelines, data['pipeline_ids']]}})
             if active_change:
                 rbac.log_rbac(actor, 'user_activated' if user.is_active else 'user_deactivated',
                               'user', user, user.username, {'fields': {'is_active': [not user.is_active, user.is_active]}})
