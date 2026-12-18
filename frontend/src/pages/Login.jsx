@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock, User } from 'lucide-react';
+import { BRAND_NAME } from '../constants/brand';
 
 // Only same-site paths are allowed as a post-login destination.
 const safePath = (value) =>
@@ -59,7 +60,7 @@ const Login = () => {
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
           <img
             src="/img/logo.webp"
-            alt="Admission CRM"
+            alt={BRAND_NAME}
             width="112"
             height="96"
             style={{ margin: '0 auto 16px', display: 'block' }}

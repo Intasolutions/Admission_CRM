@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Routes, Route, Navigate, Outlet, useLocation, useNavigate, matchPath, Link } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
+import { BRAND_NAME, BRAND_TAG } from './constants/brand';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
@@ -48,7 +49,7 @@ const SiteCourses = lazy(() => import('./pages/public/SiteCourses'));
 const SiteCourse = lazy(() => import('./pages/public/SiteCourse'));
 const SiteCompare = lazy(() => import('./pages/public/SiteCompare'));
 
-const APP_NAME = 'Admission CRM';
+const APP_NAME = BRAND_NAME;
 
 // Most specific patterns first.
 const ROUTE_TITLES = [
@@ -544,7 +545,7 @@ const AppShell = ({ user, logout }) => {
           <img src="/img/logo.webp" alt="" width="48" height="48" className="sidebar-brand__logo" />
           <div style={{ minWidth: 0 }}>
             <div className="sidebar-brand__name">{APP_NAME}</div>
-            <div className="sidebar-brand__tag">Enterprise</div>
+            <div className="sidebar-brand__tag">{BRAND_TAG}</div>
           </div>
         </div>
 

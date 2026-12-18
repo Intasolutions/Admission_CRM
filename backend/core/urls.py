@@ -6,9 +6,9 @@ from rest_framework_simplejwt.views import TokenBlacklistView, TokenRefreshView
 from leads.views import ThrottledTokenObtainPairView
 
 # Admin Site Customization
-admin.site.site_header = "INTA CRM Administration"
-admin.site.site_title = "INTA CRM Admin Portal"
-admin.site.index_title = "Welcome to INTA CRM Management"
+admin.site.site_header = "Demo Administration"
+admin.site.site_title = "Demo Admin Portal"
+admin.site.index_title = "Welcome to Demo Management"
 
 # Uploaded lead documents are NOT served from /media/: the API hands out short-lived signed
 # links to /api/documents/<id>/download/ instead (see leads/utils_documents.py).

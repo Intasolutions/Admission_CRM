@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { useCompare } from './usePublic';
+import { BRAND_NAME } from '../../constants/brand';
 import './public.css';
 
 const PublicLayout = () => {
@@ -10,7 +11,7 @@ const PublicLayout = () => {
     <div className="site">
       <header className="site-header">
         <div className="inner">
-          <Link to="/site" className="site-brand"><img src="/img/logo-192.png" alt="" width="36" height="36" /> Admission Consultancy</Link>
+          <Link to="/site" className="site-brand"><img src="/img/logo-192.png" alt="" width="36" height="36" /> {BRAND_NAME}</Link>
           <nav className="site-nav" aria-label="Website">
             <NavLink to="/site" end className={nav}>Home</NavLink>
             <NavLink to="/site/colleges" className={nav}>Colleges</NavLink>
@@ -25,7 +26,7 @@ const PublicLayout = () => {
       </header>
       <main className="site-main"><Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense></main>
       <footer className="site-footer">
-        © Admission Consultancy · <Link to="/login" style={{ color: '#93c5fd' }}>Staff login</Link>
+        © {BRAND_NAME} · <Link to="/login" style={{ color: '#93c5fd' }}>Staff login</Link>
       </footer>
     </div>
   );

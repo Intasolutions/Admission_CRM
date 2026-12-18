@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { BRAND_NAME } from '../../constants/brand';
 
 // Basic SEO: a title and a description for every public page.
 export function usePageMeta(title, description) {
   useEffect(() => {
-    if (title) document.title = `${title} · Admission Consultancy`;
+    if (title) document.title = `${title} · ${BRAND_NAME}`;
     if (description) {
       let tag = document.querySelector('meta[name="description"]');
       if (!tag) { tag = document.createElement('meta'); tag.name = 'description'; document.head.appendChild(tag); }
