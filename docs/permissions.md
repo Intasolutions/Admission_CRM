@@ -120,6 +120,7 @@ sequential order. Set a stage's kind under **Settings → Pipeline Stages**
 | **Assign leads to people** (`leads.assign`) | Choose or change who handles a lead, and move a lead to another campaign. | *See leads* |  |
 | **Move leads to another stage** (`leads.change_stage`) | Update a lead's stage, for example from New to Contacted. | *See leads* |  |
 | **Skip stage rules** (`leads.skip_stage_rules`) | Move a lead to any stage without following the stage order or uploading proof first. | *Move leads to another stage* | ⚠ |
+| **Move a lead to another pipeline** (`leads.change_pipeline`) | Move a lead from one pipeline to another (its stage changes to one of the new pipeline's stages). The reason is saved in the lead's history. Not possible once the seat is converted. | *Move leads to another stage* | ⚠ |
 | **Change the fee amount** (`leads.edit_deal_value`) | Edit the fee or deal amount recorded for a lead. | *Edit lead details* |  |
 | **See phone numbers and emails** (`leads.view_contact`) | Without this, contact details are partly hidden (like ••••••1234) and calling or WhatsApp is not available. | *See leads* |  |
 | **Work on lost and next-intake leads** (`leads.view_closed`) | See leads marked Lost, Next intake or Domestic, and bring them back into the pipeline. | *See leads* |  |

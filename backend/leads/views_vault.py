@@ -71,6 +71,8 @@ class LostVaultViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewset
             raise ValidationError({'stage': 'Choose the stage to restore the lead into.'})
         if stage.kind in EXIT_KINDS or stage.kind == 'closed':
             raise ValidationError({'stage': 'Choose an active pipeline stage, not a Lost, Next intake, Domestic or Closed one.'})
+        if stage.pipeline_ref_id != lead.pipeline_id:
+            raise ValidationError({'stage': f"Choose a stage of this lead's pipeline ({lead.pipeline.name})."})
         old_reason = lead.lost_reason
         with transaction.atomic():
             lead._audit_user = request.user

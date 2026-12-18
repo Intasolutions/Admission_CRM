@@ -24,6 +24,7 @@ CATALOG = [
         ('leads.assign', 'Assign leads to people', 'Choose or change who handles a lead, and move a lead to another campaign.', ['leads.view'], False),
         ('leads.change_stage', 'Move leads to another stage', "Update a lead's stage, for example from New to Contacted.", ['leads.view'], False),
         ('leads.skip_stage_rules', 'Skip stage rules', 'Move a lead to any stage without following the stage order or uploading proof first.', ['leads.change_stage'], True),
+        ('leads.change_pipeline', 'Move a lead to another pipeline', "Move a lead from one pipeline to another (its stage changes to one of the new pipeline's stages). The reason is saved in the lead's history. Not possible once the seat is converted.", ['leads.change_stage'], True),
         ('leads.edit_deal_value', 'Change the fee amount', 'Edit the fee or deal amount recorded for a lead.', ['leads.edit'], False),
         ('leads.view_contact', 'See phone numbers and emails', 'Without this, contact details are partly hidden (like ••••••1234) and calling or WhatsApp is not available.', ['leads.view'], False),
         ('leads.view_closed', 'Work on lost and next-intake leads', 'See leads marked Lost, Next intake or Domestic, and bring them back into the pipeline.', ['leads.view'], False),

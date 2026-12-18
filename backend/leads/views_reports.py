@@ -20,7 +20,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import IncentiveEntry, Lead, LeadAuditLog, LeadStage, Reminder, Settlement
+from .models import IncentiveEntry, Lead, LeadAuditLog, LeadStage, Pipeline, Reminder, Settlement, default_pipeline_id
 from .permissions import HasPerm
 from .rbac import EXIT_KINDS, has_perm, is_admin, lead_scope, lead_scope_q, pipeline_access
 
@@ -37,6 +37,17 @@ def money(value):
 
 def scoped_leads(user):
     return Lead.objects.filter(lead_scope_q(user))
+
+
+def pipeline_filter(queryset, request, field='pipeline_id'):
+    """``?pipeline_id=<id>`` narrows a lead queryset to one pipeline (a bad value is a 400, not silence)."""
+    raw = request.query_params.get('pipeline_id')
+    if raw in (None, ''):
+        return queryset
+    try:
+        return queryset.filter(**{field: int(raw)})
+    except (TypeError, ValueError):
+        raise ValidationError({'pipeline_id': 'Send the pipeline number.'})
 
 
 def _is_open(prefix='stage__'):
@@ -67,7 +78,7 @@ class Overview(APIView):
         now = timezone.now()
         today = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
         d7, d30 = now - timedelta(days=7), now - timedelta(days=30)
-        leads = scoped_leads(user)
+        leads = pipeline_filter(scoped_leads(user), request)
         won, lost, open_ = Q(stage__kind__in=WON_KINDS), Q(stage__kind__in=EXIT_KINDS), _is_open()
 
         # One query for every headline number
@@ -145,9 +156,15 @@ class Funnel(ReportBase):
         pipeline = request.query_params.get('pipeline', 'sales')
         if pipeline not in ('sales', 'paperwork'):
             raise ValidationError({'pipeline': 'Use sales or paperwork.'})
-        leads = scoped_leads(request.user)
+        # The funnel is for ONE pipeline: the chosen one, else the CRM's default
+        raw = request.query_params.get('pipeline_id')
+        try:
+            chosen = Pipeline.objects.get(pk=int(raw)) if raw not in (None, '') else Pipeline.objects.get(pk=default_pipeline_id())
+        except (TypeError, ValueError, Pipeline.DoesNotExist):
+            raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+        leads = scoped_leads(request.user).filter(pipeline=chosen)
         per_stage = {r['stage']: r['n'] for r in leads.values('stage').annotate(n=Count('id'))}
-        all_stages = list(LeadStage.objects.order_by('order', 'id'))
+        all_stages = list(LeadStage.objects.filter(pipeline_ref=chosen).order_by('order', 'id'))
         steps = [s for s in all_stages if s.pipeline == pipeline]
         step_ids = {s.id for s in steps}
         # Leads sitting in a LATER stage outside this pipeline have finished every step of it
@@ -162,14 +179,15 @@ class Funnel(ReportBase):
             rows.append({'stage': step.name, 'kind': step.kind, 'now_here': counts[i], 'reached': reached,
                          'percent_of_first': round(reached * 100 / first, 1) if first else 0})
         dropped = {r['stage__kind']: r['n'] for r in leads.filter(stage__kind__in=EXIT_KINDS).values('stage__kind').annotate(n=Count('id'))}
-        return Response({'pipeline': pipeline, 'steps': rows, 'dropped': dropped})
+        return Response({'pipeline': pipeline, 'pipeline_id': chosen.id, 'pipeline_name': chosen.name,
+                         'steps': rows, 'dropped': dropped})
 
 
 class Sources(ReportBase):
     perm_map = {'get': 'reports.view'}
 
     def get(self, request):
-        rows = (scoped_leads(request.user).values('source')
+        rows = (pipeline_filter(scoped_leads(request.user), request).values('source')
                 .annotate(leads=Count('id'), converted=Count('id', filter=Q(stage__kind__in=WON_KINDS)),
                           lost=Count('id', filter=Q(stage__kind__in=EXIT_KINDS)),
                           open=Count('id', filter=_is_open()))
@@ -188,7 +206,7 @@ class LostReasons(ReportBase):
     perm_map = {'get': 'reports.lost'}
 
     def get(self, request):
-        leads = scoped_leads(request.user).filter(stage__kind__in=EXIT_KINDS)
+        leads = pipeline_filter(scoped_leads(request.user), request).filter(stage__kind__in=EXIT_KINDS)
         by_kind = {r['stage__kind']: r['n'] for r in leads.values('stage__kind').annotate(n=Count('id'))}
         reasons = (leads.filter(stage__kind='lost').values('lost_reason_ref__name').annotate(n=Count('id')).order_by('-n', 'lost_reason_ref__name'))
         return Response({

@@ -14,7 +14,8 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadStage
+from . import pipelines
+from .models import Brochure, College, Course, Lead, LeadAuditLog
 from .utils_phone import InvalidPhone, normalize_phone
 
 PUBLIC = dict(authentication_classes=[], permission_classes=[AllowAny])
@@ -254,8 +255,7 @@ def inquiry(request):
         LeadAuditLog.objects.create(lead=existing, user=None, action='Website Inquiry Repeated', new_value=note[:500] or 'Asked again on the website')
         return Response({'ok': True, 'message': THANKS}, status=201)
 
-    stage = LeadStage.objects.filter(pipeline__in=['sales', 'none'], kind='open').order_by('order').first() \
-        or LeadStage.objects.order_by('order').first()
+    stage = pipelines.first_stage(pipelines.resolve_pipeline(course=course))   # the course's pipeline, else the default
     try:
         with transaction.atomic():
             lead = Lead.objects.create(

@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    LeadViewSet, LeadStageViewSet, ActivityViewSet, 
+    LeadViewSet, LeadStageViewSet, PipelineViewSet, ActivityViewSet,
     ReminderViewSet, UserViewSet, CustomFieldViewSet, CampaignViewSet,
     LeadDocumentViewSet, IntegrationViewSet, WorkflowViewSet, WorkflowLogViewSet,
     CallRecordViewSet, InternalTaskViewSet,
@@ -16,6 +16,7 @@ from . import views_public, views_partner, views_student, views_reports
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
 router.register(r'stages', LeadStageViewSet)
+router.register(r'pipelines', PipelineViewSet, basename='pipeline')
 router.register(r'activities', ActivityViewSet, basename='activity')
 router.register(r'reminders', ReminderViewSet, basename='reminder')
 router.register(r'users', UserViewSet)

@@ -28,9 +28,10 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
     LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course, StudentAccount, Role, UserProfile,
+    Pipeline, IncentiveAccrual,
 )
 from .models_integrations import IntegrationSetting
-from . import rbac
+from . import pipelines, rbac
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import (
     CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, is_admin, lead_scope, lead_scope_q,
@@ -40,6 +41,7 @@ from .serializers import (
     ReminderSerializer, UserSerializer, CustomFieldSerializer, CampaignSerializer,
     LeadDocumentSerializer, IntegrationSettingSerializer, LeadAuditLogSerializer,
     WorkflowSerializer, WorkflowLogSerializer, CallRecordSerializer, InternalTaskSerializer,
+    PipelineSerializer,
 )
 from .utils_automation import matching_workflows, process_workflows, summarize_lead_activities
 from .utils_documents import (
@@ -239,6 +241,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'pipeline_stats': AnyOf('dashboard.view', 'pipeline.view', 'reports.view'),
         'audit_logs': 'leads.view',
         'export_csv': 'leads.export',
+        'change_pipeline': 'leads.change_pipeline',
     }
 
     # ── Querysets ─────────────────────────────────────────────────────────────
@@ -262,6 +265,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         stage_id = int_param(request, 'stage')
         if stage_id is not None:
             queryset = queryset.filter(stage_id=stage_id)
+        pipeline_id = int_param(request, 'pipeline_id')
+        if pipeline_id is not None:
+            queryset = queryset.filter(pipeline_id=pipeline_id)
         if params.get('assigned_to') == 'unassigned':
             queryset = queryset.filter(assigned_to__isnull=True)
         else:
@@ -313,7 +319,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         params = self.request.query_params
         queryset = self.apply_filters(self.scoped_queryset())
         queryset = queryset.select_related(
-            'stage', 'campaign', 'assigned_to__profile__role', 'last_contacted_by', 'created_by',
+            'stage', 'pipeline', 'campaign', 'assigned_to__profile__role', 'last_contacted_by', 'created_by',
         ).prefetch_related('custom_values__field', 'call_records__user')
 
         # Follow-up state as correlated EXISTS subqueries: no joins, so no duplicated rows
@@ -424,12 +430,13 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if stage_changes and not (skip_rules or works_closed):
             # Exit stages (Lost / Next intake / Domestic) are always allowed
             if new_stage_obj.kind not in EXIT_KINDS:
-                # Only allow moving to the immediate next stage (order + 1)
-                if new_stage_obj.order != old_stage.order + 1:
+                # Only the next stage of THIS pipeline (gaps in the numbering do not matter)
+                expected = pipelines.next_open_stage(old_stage)
+                if expected is None or new_stage_obj.pk != expected.pk:
+                    allowed = f"'{expected.name}'" if expected else 'none (this is the last stage)'
                     raise ValidationError(
                         f"You can only move to the next stage. "
-                        f"Current stage is '{old_stage.name}' (Order {old_stage.order}). "
-                        f"Next allowed stage is Order {old_stage.order + 1}."
+                        f"Current stage is '{old_stage.name}'. Next allowed stage is {allowed}."
                     )
         # Mandatory call/screenshot upload for every stage change
         evidence_documents, evidence_calls = stage_evidence(old_instance) if stage_changes else ([], [])
@@ -607,10 +614,11 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if len(leads_data) > MAX_IMPORT_ROWS:
             raise ValidationError({'leads': f'At most {MAX_IMPORT_ROWS} rows per import. Split the file.'})
         strategy = request.data.get('strategy', 'skip')
+        pipeline = self._pipeline_from(request)
 
         try:
             self._resync_sqlite_sequence()
-            self._run_import(leads_data, strategy, results)
+            self._run_import(leads_data, strategy, results, pipeline=pipeline)
             return Response(results)
         except Exception:
             logger.exception('Bulk import failed (created=%s, updated=%s)', results['created'], results['updated'])
@@ -643,6 +651,66 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         lead.assigned_to = request.user
         lead.save(update_fields=['assigned_to'])
         return Response(LeadSerializer(lead, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=['post'], url_path='change_pipeline')
+    def change_pipeline(self, request, pk=None):
+        """Move a lead to another pipeline (needs leads.change_pipeline, Admin by default). Body:
+        ``{"pipeline_id", "reason", "stage"?}``. The lead lands on `stage` (a stage of the new pipeline), else on the
+        same kind of exit stage / the first stage. The old and new pipeline and the reason are written to its history.
+        A converted lead (seat confirmed, commission calculated, student login) cannot move."""
+        lead = self.get_object()
+        if not can_work_on_lead(request.user, lead):
+            raise PermissionDenied('You cannot work on this lead.')
+        assert_lead_open(request.user, lead)
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            raise ValidationError({'reason': 'Write why this lead is moving to another pipeline.'})
+        try:
+            target = Pipeline.objects.get(pk=request.data.get('pipeline_id'))
+        except (Pipeline.DoesNotExist, TypeError, ValueError):
+            raise ValidationError({'pipeline_id': 'Choose the pipeline to move this lead to.'})
+        if target.pk == lead.pipeline_id:
+            raise ValidationError({'pipeline_id': 'This lead is already in that pipeline.'})
+        pipelines.active_pipeline_or_error(target)
+
+        old_stage, old_pipeline = lead.stage, lead.pipeline
+        if old_stage is not None and old_stage.kind in ('won', 'closed'):
+            raise ValidationError('A converted lead stays in its pipeline: its seat and commission are already recorded.')
+        if IncentiveAccrual.objects.filter(lead=lead, reversed_at__isnull=True).exists():
+            raise ValidationError('Commission has been calculated for this lead, so it stays in its pipeline.')
+        if hasattr(lead, 'student_account'):
+            raise ValidationError('This student already has a login, so the lead stays in its pipeline.')
+
+        raw_stage = request.data.get('stage')
+        if raw_stage in (None, '', 'null'):
+            stage = pipelines.stage_for_move(old_stage, target)
+            if stage is None:
+                kind = old_stage.kind.replace('_', ' ') if old_stage is not None and old_stage.kind in EXIT_KINDS else 'starting'
+                raise ValidationError({'stage': f"Pipeline '{target.name}' has no {kind} stage to put this lead in. Add one in Settings first."})
+        else:
+            try:
+                stage = LeadStage.objects.filter(pk=int(raw_stage), pipeline_ref=target).first()
+            except (TypeError, ValueError):
+                stage = None
+            if stage is None:
+                raise ValidationError({'stage': f"Choose a stage of '{target.name}'."})
+            if stage.kind in ('won', 'closed', 'handoff') or (
+                    stage.kind in EXIT_KINDS and (old_stage is None or old_stage.kind != stage.kind)):
+                raise ValidationError({'stage': 'Choose an open stage. Converted, hand-off and Lost stages are reached the normal way.'})
+
+        with transaction.atomic():
+            lead._audit_user = request.user       # the pre_save signal writes the "Stage Changed" row
+            lead.pipeline = target
+            lead.stage = stage
+            lead.save(update_fields=['pipeline', 'stage', 'updated_at'])
+            LeadAuditLog.objects.create(
+                lead=lead, user=request.user, action='Pipeline Changed',
+                old_value=f"{old_pipeline.name} / {old_stage.name if old_stage else 'No stage'}",
+                new_value=f"{target.name} / {stage.name}. Reason: {reason}")
+            Activity.objects.create(
+                lead=lead, user=request.user, activity_type='task',
+                note=f"Moved from pipeline '{old_pipeline.name}' to '{target.name}' (now in stage '{stage.name}'). Reason: {reason}")
+        return Response(LeadSerializer(Lead.objects.get(pk=lead.pk), context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'], url_path='create_student_login')
     def create_student_login(self, request, pk=None):
@@ -688,9 +756,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             raise ValidationError({'evidence': 'Attach proof that classes have started (PDF, JPG or PNG).'})
         from .portal import validate_certificate
         validate_certificate(upload, 'evidence')
-        target = LeadStage.objects.filter(kind='closed').order_by('order').first()
+        target = LeadStage.objects.filter(kind='closed', pipeline_ref_id=lead.pipeline_id).order_by('order', 'id').first()
         if target is None:
-            raise ValidationError('Add a "Class started" stage (kind: closed) in Settings first.')
+            raise ValidationError('Add a "Class started" stage (kind: closed) to this lead\'s pipeline in Settings first.')
         with transaction.atomic():
             doc = LeadDocument.objects.create(lead=lead, user=request.user, file=upload, file_name=(upload.name or 'proof')[:255],
                                               file_size=upload.size, category='proof')
@@ -720,6 +788,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             raise ValidationError({'mode': 'Use preview or commit.'})
         update_existing = self._update_existing_requested(request)
         campaign = self._campaign_from(request)
+        pipeline = self._pipeline_from(request, campaign)
         try:
             headers, raw_rows = utils_import.read_rows(upload, MAX_IMPORT_ROWS)
         except utils_import.FileProblem as exc:
@@ -780,7 +849,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         self._import_defaults = {'source': 'admin_bulk', 'import_batch': batch}
         try:
             self._resync_sqlite_sequence()
-            self._run_import(leads_data, 'overwrite' if update_existing else 'skip', results)
+            self._run_import(leads_data, 'overwrite' if update_existing else 'skip', results, pipeline=pipeline)
         finally:
             self._import_defaults = {}
         not_sent = [r for r in classified if r['status'] not in sendable]
@@ -814,6 +883,19 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             return Campaign.objects.get(pk=int(raw))
         except (TypeError, ValueError, Campaign.DoesNotExist):
             raise ValidationError({'campaign': 'Choose a campaign from the list.'})
+
+    @staticmethod
+    def _pipeline_from(request, campaign=None):
+        """The pipeline every new lead of an import goes to: the one chosen (`pipeline_id`), else the campaign's
+        default, else the CRM's default pipeline."""
+        raw = request.data.get('pipeline_id')
+        explicit = None
+        if raw not in (None, '', 'null'):
+            try:
+                explicit = Pipeline.objects.get(pk=int(raw))
+            except (TypeError, ValueError, Pipeline.DoesNotExist):
+                raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+        return pipelines.resolve_pipeline(explicit, campaign)
 
     @staticmethod
     def _json_field(request, name):
@@ -907,8 +989,9 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         except Exception as seq_error:
             logger.warning('Bulk import: could not resync sqlite_sequence: %s', seq_error)
 
-    def _run_import(self, leads_data, strategy, results):
+    def _run_import(self, leads_data, strategy, results, pipeline=None):
         request, user = self.request, self.request.user
+        pipeline = pipeline or pipelines.resolve_pipeline()
 
         def row_error(index, data, errors):
             results['error_count'] += 1
@@ -952,12 +1035,12 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             for lead in Lead.objects.filter(email__in=chunk).order_by('id'):
                 by_email.setdefault(lead.email, lead)
 
-        default_stage = LeadStage.objects.order_by('order').first()
         base_context = self.get_serializer_context()
         create_context = {
             **base_context,
             'skip_phone_duplicate_check': True,  # checked above against the database and the batch
             'known_custom_field_ids': set(CustomField.objects.values_list('id', flat=True)),
+            'import_pipeline': pipeline,     # new leads start in this pipeline's first stage
         }
 
         # 3. Validate; overwrite existing leads one by one (keeps audit signals), queue new ones
@@ -992,8 +1075,6 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                     row_error(index, data, {'phone': ['This mobile number is already used by another lead.']})
                 continue
 
-            if not data.get('stage') and default_stage:
-                data['stage'] = default_stage.id
             serializer = LeadSerializer(data=data, context=create_context)
             if not serializer.is_valid():
                 row_error(index, data, serializer.errors)
@@ -1049,13 +1130,18 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def pipeline_stats(self, request):
         base_leads = filter_created_between(Lead.objects.filter(lead_scope_q(request.user)), request)
+        pipeline_id = int_param(request, 'pipeline_id')
+        stages_qs = LeadStage.objects.all()
+        if pipeline_id is not None:
+            base_leads = base_leads.filter(pipeline_id=pipeline_id)
+            stages_qs = stages_qs.filter(pipeline_ref_id=pipeline_id)
 
         per_stage = {
             row['stage']: row
             for row in base_leads.values('stage').annotate(count=Count('id'), value=Sum('deal_value'))
         }
         stage_breakdown, total_forecasted = [], 0
-        for stage in LeadStage.objects.all():
+        for stage in stages_qs.order_by('pipeline_ref__order', 'order', 'id'):
             row = per_stage.get(stage.id, {})
             value = row.get('value') or 0
             forecasted = float((value * stage.probability) / 100)
@@ -1096,16 +1182,16 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="leads_export.csv"'
         writer = csv.writer(response)
-        writer.writerow(['Name', 'Email', 'Phone', 'Company', 'Source', 'Stage', 'Deal Value', 'Created At'])
+        writer.writerow(['Name', 'Email', 'Phone', 'Company', 'Source', 'Pipeline', 'Stage', 'Deal Value', 'Created At'])
         from .serializers import mask_email, mask_phone
         show_contact = has_perm(request.user, 'leads.view_contact')
-        leads = self.apply_filters(self.scoped_queryset()).select_related('stage').order_by('-created_at')
+        leads = self.apply_filters(self.scoped_queryset()).select_related('stage', 'pipeline').order_by('-created_at')
         for lead in leads.iterator(chunk_size=2000):
             email = lead.email if show_contact else mask_email(lead.email)
             phone = lead.phone if show_contact else mask_phone(lead.phone)
             writer.writerow([csv_safe(v) for v in (
                 lead.name, email, phone, lead.company, lead.lead_source,
-                lead.stage.name if lead.stage else 'N/A', lead.deal_value,
+                lead.pipeline.name, lead.stage.name if lead.stage else 'N/A', lead.deal_value,
                 timezone.localtime(lead.created_at).strftime('%Y-%m-%d %H:%M:%S'),
             )])
         return response
@@ -1125,6 +1211,54 @@ class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
     queryset = LeadStage.objects.all()
     serializer_class = LeadStageSerializer
     perm_map = read_open_write('settings.stages')
+
+    def get_queryset(self):
+        # `?pipeline_id=` lists one pipeline's stages (`pipeline` on a stage is the TEAM that works it)
+        queryset = LeadStage.objects.select_related('pipeline_ref').order_by('pipeline_ref__order', 'pipeline_ref_id', 'order', 'id')
+        pipeline_id = int_param(self.request, 'pipeline_id')
+        return queryset.filter(pipeline_ref_id=pipeline_id) if pipeline_id is not None else queryset
+
+
+class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
+    """Pipelines. Everyone signed in can read them (the lead form and the board need the list); managing them
+    needs settings.stages. A pipeline with leads is archived, never deleted."""
+    serializer_class = PipelineSerializer
+    pagination_class = None
+    perm_map = {**read_open_write('settings.stages'), 'duplicate': 'settings.stages', 'health': 'settings.stages'}
+
+    def get_queryset(self):
+        queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True))
+        if has_perm(self.request.user, 'settings.stages'):
+            queryset = queryset.annotate(lead_total=Count('leads', distinct=True))
+        return queryset.order_by('order', 'id')
+
+    def perform_destroy(self, instance):
+        if instance.is_default:
+            raise ValidationError('The default pipeline cannot be deleted. Make another pipeline the default first.')
+        if instance.leads.exists():
+            raise ValidationError('This pipeline has leads. Archive it instead of deleting it, so their history stays readable.')
+        with transaction.atomic():
+            instance.stages.all().delete()   # no leads, so nothing depends on these stages
+            instance.delete()
+
+    @action(detail=True, methods=['post'], url_path='copy')
+    def duplicate(self, request, pk=None):
+        """A new pipeline that starts as a copy of this one (its stages, and its fields once those exist). Body: ``{"name"}``."""
+        source = self.get_object()
+        name = str(request.data.get('name') or '').strip()
+        if not name:
+            raise ValidationError({'name': 'Give the new pipeline a name.'})
+        if Pipeline.objects.filter(name__iexact=name).exists():
+            raise ValidationError({'name': 'A pipeline with this name already exists.'})
+        with transaction.atomic():
+            new = pipelines.copy_pipeline(source, name)
+        return Response(self.get_serializer(Pipeline.objects.annotate(
+            stage_total=Count('stages', distinct=True), lead_total=Count('leads', distinct=True)).get(pk=new.pk)).data, status=201)
+
+    @action(detail=True, methods=['get'])
+    def health(self, request, pk=None):
+        """Plain-words warnings: what this pipeline is missing for everything to work."""
+        return Response(pipelines.health(self.get_object()))
 
 
 class LeadChildViewSetMixin:
@@ -1680,12 +1814,14 @@ class SheetImportView(APIView):
         if existing:
             return Response({'status': 'duplicate', 'lead_id': existing.id}, status=200)
 
-        # 4. Default stage (configured, else first by order)
+        # 4. Default stage: the configured stage, else the first stage of the configured pipeline, else of the default pipeline
         config = integration.config_data or {}
         default_stage_id = config.get('default_stage_id')
         stage = LeadStage.objects.filter(id=default_stage_id).first() if default_stage_id else None
         if stage is None:
-            stage = LeadStage.objects.order_by('order').first()
+            wanted = Pipeline.objects.filter(id=config.get('default_pipeline_id'), is_active=True).first() \
+                if config.get('default_pipeline_id') else None
+            stage = pipelines.first_stage(wanted or pipelines.resolve_pipeline())
 
         # 5. Create the lead
         def sheet_value(*keys):

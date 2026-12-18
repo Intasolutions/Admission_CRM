@@ -42,6 +42,13 @@ def execute_workflow_action(lead, workflow, user=None):
         if stage_id:
             try:
                 stage = LeadStage.objects.get(id=stage_id)
+                if stage.pipeline_ref_id != lead.pipeline_id:
+                    # A workflow cannot pull a lead into another pipeline's stage
+                    logger.warning(f"Workflow {workflow.name}: stage {stage_id} is not in lead {lead.pk}'s pipeline; skipped")
+                    WorkflowLog.objects.create(
+                        workflow=workflow, lead=lead,
+                        action_taken=f"Skipped: stage '{stage.name}' is in another pipeline")
+                    return
                 lead.stage = stage
                 lead._audit_user = user  # recorded in the audit trail by the pre_save signal
                 lead.save(update_fields=['stage']) # Optimized save

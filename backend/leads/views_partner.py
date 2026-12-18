@@ -12,7 +12,8 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .models import IncentiveEntry, Lead, LeadAuditLog, LeadDocument, LeadStage, Settlement
+from . import pipelines
+from .models import IncentiveEntry, Lead, LeadAuditLog, LeadDocument, Settlement
 from .portal import partner_label, validate_certificate
 from .utils_phone import InvalidPhone, normalize_phone
 
@@ -99,8 +100,7 @@ class PartnerLeads(PartnerBase):
             # Same answer whoever owns the lead: we never say who it belongs to
             raise ValidationError({'phone': 'This student is already registered with us.'})
         tier = _tier_for('cert_10th' in files, 'cert_12th' in files)
-        stage = LeadStage.objects.filter(pipeline__in=['sales', 'none'], kind='open').order_by('order').first() \
-            or LeadStage.objects.order_by('order').first()
+        stage = pipelines.first_stage(pipelines.resolve_pipeline())   # partner referrals start in the default pipeline
         try:
             with transaction.atomic():
                 lead = Lead.objects.create(
