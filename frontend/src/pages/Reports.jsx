@@ -8,6 +8,8 @@ import { money } from '../api/incentives';
 import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import TeamOverview from './reports/TeamOverview';
+import usePipelines from '../features/pipelines/usePipelines';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 const TABLE = { minWidth: 420 };
 const Wrap = ({ children, label }) => (
@@ -24,22 +26,34 @@ const Bar = ({ percent, color = '#2563eb' }) => (
   </span>
 );
 
+// The funnel is for ONE pipeline (its own selector, starting on the CRM's default) and one team's steps of it
 const Funnel = () => {
-  const [pipeline, setPipeline] = useState('sales');
+  const { pipelines, defaultPipeline } = usePipelines();
+  const [team, setTeam] = useState('sales');
+  const [chosen, setChosen] = useState('');
+  const pipelineId = chosen || (defaultPipeline ? String(defaultPipeline.id) : '');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    reportsApi.funnel(pipeline).then((d) => { if (live) { setData(d); setError(''); } }).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the funnel')));
+    reportsApi.funnel(team, pipelineId).then((d) => { if (live) { setData(d); setError(''); } }).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the funnel')));
     return () => { live = false; };
-  }, [pipeline]);
+  }, [team, pipelineId]);
   return (
     <>
       <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>“Reached” counts leads now at or beyond each step. Leads that dropped out are listed below the table.</p>
-      <div role="group" aria-label="Pipeline" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        {['sales', 'paperwork'].map((p) => (
-          <button key={p} type="button" className={pipeline === p ? 'btn-primary' : 'btn-secondary'} aria-pressed={pipeline === p} onClick={() => setPipeline(p)}>{p === 'sales' ? 'Sales pipeline' : 'Paperwork pipeline'}</button>
-        ))}
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        {pipelines.length > 1 && (
+          <div>
+            <label htmlFor="funnel-pipeline" className="ui-label">Pipeline</label>
+            <PipelineSelect id="funnel-pipeline" value={pipelineId} onChange={setChosen} pipelines={pipelines} style={{ minWidth: 200 }} />
+          </div>
+        )}
+        <div role="group" aria-label="Team" style={{ display: 'flex', gap: 8 }}>
+          {['sales', 'paperwork'].map((t) => (
+            <button key={t} type="button" className={team === t ? 'btn-primary' : 'btn-secondary'} aria-pressed={team === t} onClick={() => setTeam(t)}>{t === 'sales' ? 'Sales team' : 'Paperwork team'}</button>
+          ))}
+        </div>
       </div>
       {error && <p role="alert">{error}</p>}
       {data && (
@@ -47,7 +61,7 @@ const Funnel = () => {
           <Wrap label="Funnel">
             <thead><tr><th>Step</th><th>Now here</th><th>Reached</th><th>Of the first step</th></tr></thead>
             <tbody>
-              {data.steps.length === 0 && <Empty cols={4}>This pipeline has no steps yet.</Empty>}
+              {data.steps.length === 0 && <Empty cols={4}>This team has no steps in this pipeline yet.</Empty>}
               {data.steps.map((s) => <tr key={s.stage}><td>{s.stage}</td><td>{s.now_here}</td><td>{s.reached}</td><td><Bar percent={s.percent_of_first} /> {s.percent_of_first}%</td></tr>)}
             </tbody>
           </Wrap>
@@ -58,10 +72,10 @@ const Funnel = () => {
   );
 };
 
-const Sources = () => {
+const Sources = ({ pipelineId }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { reportsApi.sources().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the sources'))); }, []);
+  useEffect(() => { reportsApi.sources(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the sources'))); }, [pipelineId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading…</p>;
   return (
@@ -75,10 +89,10 @@ const Sources = () => {
   );
 };
 
-const LostReasons = () => {
+const LostReasons = ({ pipelineId }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { reportsApi.lostReasons().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the Lost reasons'))); }, []);
+  useEffect(() => { reportsApi.lostReasons(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the Lost reasons'))); }, [pipelineId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading…</p>;
   const biggest = Math.max(1, ...data.reasons.map((r) => r.count));
@@ -163,10 +177,11 @@ const Evidence = () => {
 };
 
 const TABS = [
-  { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview },
+  // `byPipeline`: the tab follows the "All pipelines / one pipeline" filter at the top (the Funnel has its own selector)
+  { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview, byPipeline: true },
   { id: 'funnel', label: 'Funnel', perm: 'reports.view', Panel: Funnel },
-  { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources },
-  { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons },
+  { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources, byPipeline: true },
+  { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons, byPipeline: true },
   { id: 'payouts', label: 'Payouts', perm: 'finance.view_ledger', Panel: Payouts },
   { id: 'proof', label: 'Proof completeness', perm: 'audit.view', Panel: Evidence },
 ];
@@ -176,8 +191,12 @@ const TABS = [
 const Reports = () => {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
+  const { pipelines } = usePipelines();
   const tabs = useMemo(() => TABS.filter((t) => can(t.perm)), [can]);
   const current = tabs.find((t) => t.id === params.get('tab')) || tabs[0];
+  // '' = all pipelines
+  const pipelineId = pipelines.some((p) => String(p.id) === params.get('pipeline_id')) ? params.get('pipeline_id') : '';
+  const withPipeline = (tab) => ({ tab, ...(pipelineId ? { pipeline_id: pipelineId } : {}) });
   // CSV export is gated by the leads.export permission (enforced server-side too).
   const canExport = can('leads.export');
   const [exporting, setExporting] = useState(false);
@@ -187,7 +206,7 @@ const Reports = () => {
     setExporting(true);
     try {
       // Through `api` (not a plain link) so the Authorization header is sent.
-      const res = await api.get('leads/export_csv/', { responseType: 'blob', timeout: 120000 });
+      const res = await api.get('leads/export_csv/', { responseType: 'blob', timeout: 120000, params: pipelineId ? { pipeline_id: pipelineId } : undefined });
       const disposition = res.headers?.['content-disposition'] || '';
       const match = disposition.match(/filename="?([^";]+)"?/i);
       const filename = match?.[1] || `leads_export_${new Date().toISOString().slice(0, 10)}.csv`;
@@ -228,10 +247,25 @@ const Reports = () => {
       </header>
       <div role="tablist" aria-label="Reports" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {tabs.map((t) => (
-          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} className={t.id === current.id ? 'btn-primary' : 'btn-secondary'} onClick={() => setParams({ tab: t.id }, { replace: true })}>{t.label}</button>
+          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} className={t.id === current.id ? 'btn-primary' : 'btn-secondary'} onClick={() => setParams(withPipeline(t.id), { replace: true })}>{t.label}</button>
         ))}
       </div>
-      <div role="tabpanel" aria-label={current.label}><Panel key={current.id} /></div>
+      {current.byPipeline && pipelines.length > 1 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+          <label htmlFor="reports-pipeline" className="ui-label" style={{ margin: 0 }}>Pipeline</label>
+          <PipelineSelect
+            id="reports-pipeline"
+            value={pipelineId}
+            onChange={(value) => setParams(value ? { tab: current.id, pipeline_id: value } : { tab: current.id }, { replace: true })}
+            pipelines={pipelines}
+            allowAll
+            style={{ maxWidth: 260 }}
+          />
+        </div>
+      )}
+      <div role="tabpanel" aria-label={current.label}>
+        {current.byPipeline ? <Panel key={`${current.id}-${pipelineId}`} pipelineId={pipelineId} /> : <Panel key={current.id} />}
+      </div>
     </div>
   );
 };

@@ -20,15 +20,16 @@ const TITLES = {
   admin: 'Company overview', manager: 'Team overview', sales: 'My sales work', paperwork: 'Paperwork desk',
   marketer: 'My leads and earnings', finance: 'Payments overview', staff: 'Overview',
 };
-const PIPELINE_LABEL = { sales: 'Sales', paperwork: 'Paperwork', none: 'Other' };
+// The team that works a stage (a real pipeline is a different thing)
+const TEAM_LABEL = { sales: 'Sales team', paperwork: 'Paperwork team', none: 'Any team' };
 
 // What each role sees first. One server call; the numbers are already limited to the leads this person may see.
-const RoleOverview = () => {
+const RoleOverview = ({ pipelineId = '' }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    reportsApi.overview().then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the overview')));
-  }, []);
+    reportsApi.overview(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the overview')));
+  }, [pipelineId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status" style={{ color: 'var(--text-secondary)' }}>Loading overview…</p>;
 
@@ -74,7 +75,7 @@ const RoleOverview = () => {
           <ul aria-label="Leads by stage" style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
             {byStage.map((s) => (
               <li key={`${s.stage}-${s.pipeline}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(90px, 200px) 1fr 48px', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                <span>{s.stage} <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>({PIPELINE_LABEL[s.pipeline] || s.pipeline})</span></span>
+                <span>{s.stage} <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>({TEAM_LABEL[s.pipeline] || s.pipeline})</span></span>
                 <span aria-hidden="true" style={{ background: 'var(--bg-tertiary, #e2e8f0)', borderRadius: 999, height: 8 }}>
                   <span style={{ display: 'block', width: `${(s.count / biggest) * 100}%`, height: 8, borderRadius: 999, background: '#2563eb' }} />
                 </span>

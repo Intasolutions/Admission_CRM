@@ -10,7 +10,7 @@ const TEXT_SUCCESS = '#047857';
 const TEXT_BRAND = '#1d4ed8';
 
 // Forecast tiles, campaign performance and the sales-rep table. Shown as a tab of the Reports screen.
-const TeamOverview = () => {
+const TeamOverview = ({ pipelineId = '' }) => {
   const [pipelineStats, setPipelineStats] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
@@ -22,12 +22,14 @@ const TeamOverview = () => {
     const fetchData = async () => {
       try {
         // allSettled: a section the user may not access (e.g. campaigns) must not blank the page
+        // The panel is remounted when the pipeline filter changes, so this runs once per pipeline
+        const pipelineParams = pipelineId ? { pipeline_id: pipelineId } : undefined;
         const [statsRes, campRes, usersRes, leadsRes, stagesRes] = await Promise.allSettled([
-          api.get('leads/pipeline_stats/'),
+          api.get('leads/pipeline_stats/', { params: pipelineParams }),
           api.get('campaigns/'),
           api.get('users/'),
-          api.get('leads/?no_pagination=true'),
-          api.get('stages/')
+          api.get('leads/?no_pagination=true', { params: pipelineParams }),
+          api.get('stages/', { params: pipelineParams })
         ]);
         const list = (r) => (r.status === 'fulfilled' ? asList(r.value.data) : []);
         if (statsRes.status === 'fulfilled') setPipelineStats(statsRes.value.data);
@@ -42,7 +44,7 @@ const TeamOverview = () => {
       }
     };
     fetchData();
-  }, []);
+  }, [pipelineId]);
 
   const employeeStats = useMemo(() => {
     if (!users.length || !leads.length) return [];

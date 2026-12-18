@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
+import usePipelines from './features/pipelines/usePipelines';
 import Login from './pages/Login';
 
 // Route-level code splitting: each page (and the heavy libraries only it uses,
@@ -20,7 +21,8 @@ const LeadDetails = lazy(() => import('./pages/LeadDetails'));
 const Pipeline = lazy(() => import('./pages/Pipeline'));
 const Settings = lazy(() => import('./pages/Settings'));
 const UserManagement = lazy(() => import('./pages/UserManagement'));
-const LeadStageSettings = lazy(() => import('./pages/LeadStageSettings'));
+const PipelineSettings = lazy(() => import('./pages/PipelineSettings'));
+const PipelineDetail = lazy(() => import('./pages/PipelineDetail'));
 const CustomFieldSettings = lazy(() => import('./pages/CustomFieldSettings'));
 const WorkflowSettings = lazy(() => import('./pages/WorkflowSettings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
@@ -74,7 +76,9 @@ const ROUTE_TITLES = [
   ['/archive', 'Lost & Next Intake'],
   ['/marketing', 'Marketing Analytics'],
   ['/settings/roles', 'Roles & Permissions'],
-  ['/settings/stages', 'Pipeline Stages'],
+  ['/settings/pipelines/:id', 'Pipeline'],
+  ['/settings/pipelines', 'Pipelines'],
+  ['/settings/stages', 'Pipelines'],
   ['/settings/users', 'Users'],
   ['/settings/custom-fields', 'Custom Fields'],
   ['/settings/workflows', 'Workflows'],
@@ -99,6 +103,13 @@ const PageLoader = () => (
     Loading…
   </div>
 );
+
+// The old "Pipeline Stages" address now opens the stages of the default pipeline
+const StagesRedirect = () => {
+  const { defaultPipeline, loading } = usePipelines();
+  if (loading) return <PageLoader />;
+  return <Navigate to={defaultPipeline ? `/settings/pipelines/${defaultPipeline.id}?tab=stages` : '/settings/pipelines'} replace />;
+};
 
 const MessagePage = ({ icon: Icon, title, message }) => (
   <div className="page-container" style={{ textAlign: 'center', paddingTop: '80px' }}>
@@ -182,7 +193,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/settings/users', icon: UserCog, label: 'Users', perm: 'users.view' },
       { to: '/settings/roles', icon: KeyRound, label: 'Roles & Permissions', perm: 'roles.view' },
-      { to: '/settings/stages', icon: Layers, label: 'Pipeline Stages', perm: 'settings.stages' },
+      { to: '/settings/pipelines', icon: Layers, label: 'Pipelines', perm: 'settings.stages' },
       { to: '/settings/custom-fields', icon: SlidersHorizontal, label: 'Custom Fields', perm: 'settings.custom_fields' },
       { to: '/settings/workflows', icon: Workflow, label: 'Workflows', perm: 'settings.workflows' },
       { to: '/settings/integrations', icon: Plug, label: 'Integrations', perm: 'settings.integrations' },
@@ -731,7 +742,9 @@ function App() {
             <Route path="settings" element={<Settings />} />
           </Route>
           <Route element={<RequirePerm perm="settings.stages" />}>
-            <Route path="settings/stages" element={<LeadStageSettings />} />
+            <Route path="settings/pipelines" element={<PipelineSettings />} />
+            <Route path="settings/pipelines/:id" element={<PipelineDetail />} />
+            <Route path="settings/stages" element={<StagesRedirect />} />
           </Route>
           <Route element={<RequirePerm perm="users.view" />}>
             <Route path="settings/users" element={<UserManagement />} />

@@ -5,6 +5,8 @@ import { toast } from 'react-hot-toast';
 import api from '../api/client';
 import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
+import usePipelines from '../features/pipelines/usePipelines';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 const STATUS_LABEL = { ok: 'Will import', invalid: 'Needs fixing', duplicate_db: 'Already in CRM', duplicate_file: 'Repeated in file' };
 const UPDATE_LABEL = { ...STATUS_LABEL, duplicate_db: 'Already in CRM (will be updated)' };
@@ -18,6 +20,9 @@ const BulkUpload = () => {
   const [assignIds, setAssignIds] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
   const [campaignId, setCampaignId] = useState('');
+  const { pipelines, active: activeOnes, defaultPipeline } = usePipelines();
+  // '' = "use the campaign's default pipeline, else the CRM's default" (the server decides the same way)
+  const [pipelineChoice, setPipelineChoice] = useState('');
   const [updateExisting, setUpdateExisting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -27,15 +32,26 @@ const BulkUpload = () => {
     api.get('campaigns/').then((res) => setCampaigns(asList(res.data))).catch(() => {});
   }, []);
 
-  const send = async (mode, mappingToUse = mapping, update = updateExisting) => {
+  // The pipeline the leads will really go to: the one chosen, else the campaign's default, else the CRM's default
+  const pipelineFor = (choice, campaign) => {
+    if (choice) return choice;
+    const fromCampaign = campaigns.find((c) => String(c.id) === String(campaign))?.default_pipeline_id;
+    return fromCampaign ? String(fromCampaign) : (defaultPipeline ? String(defaultPipeline.id) : '');
+  };
+  const effectivePipelineId = pipelineFor(pipelineChoice, campaignId);
+  const effectivePipeline = pipelines.find((p) => String(p.id) === effectivePipelineId) || null;
+
+  const send = async (mode, mappingToUse = mapping, update = updateExisting, pipelineId = effectivePipelineId) => {
     const form = new FormData();
     form.append('file', file);
     form.append('mode', mode);
     if (Object.keys(mappingToUse).length) form.append('mapping', JSON.stringify(mappingToUse));
     if (update) form.append('strategy', 'overwrite');
+    if (pipelineId) form.append('pipeline_id', pipelineId);
+    // The campaign is also sent with the preview: it can decide the pipeline
+    if (campaignId) form.append('campaign', campaignId);
     if (mode === 'commit') {
       form.append('assign', JSON.stringify({ mode: assignMode, user_ids: assignIds }));
-      if (campaignId) form.append('campaign', campaignId);
     }
     return api.post('leads/import_file/', form);
   };
@@ -51,6 +67,40 @@ const BulkUpload = () => {
       toast.error(apiErrorMessage(err, 'Could not read this file'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // The pipeline changed after a preview: the columns of its own fields are different, so read the file again.
+  // Columns matched by hand for the standard details (name, phone ...) are kept; the pipeline's own fields are matched by name.
+  const previewAgainFor = async (pipelineId) => {
+    setBusy(true);
+    try {
+      const guessed = await send('preview', {}, updateExisting, pipelineId);
+      const kept = Object.fromEntries(Object.entries(mapping).filter(([key]) => !key.startsWith('custom_')));
+      const merged = { ...guessed.data.mapping, ...kept };
+      const same = JSON.stringify(merged) === JSON.stringify(guessed.data.mapping);
+      const res = same ? guessed : await send('preview', merged, updateExisting, pipelineId);
+      setPreview(res.data);
+      setMapping(res.data.mapping || {});
+    } catch (err) {
+      toast.error(apiErrorMessage(err, 'Could not read this file again for the new pipeline'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changePipeline = (value) => {
+    const next = pipelineFor(value, campaignId);
+    setPipelineChoice(value);
+    if (preview && file && next && next !== effectivePipelineId) previewAgainFor(next);
+  };
+
+  const changeCampaign = (value) => {
+    const next = pipelineFor(pipelineChoice, value);
+    setCampaignId(value);
+    if (preview && file && next && next !== effectivePipelineId) {
+      // `send` reads the campaign from state, which is not updated yet: pass the pipeline explicitly
+      previewAgainFor(next);
     }
   };
 
@@ -112,10 +162,43 @@ const BulkUpload = () => {
         }}><Download size={14} aria-hidden="true" /> Template</a>
       </div>
 
+      <div className="glass-card" style={{ padding: 16, marginBottom: 16, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        {campaigns.length > 0 && (
+          <label style={{ display: 'block', flex: '1 1 240px', maxWidth: 360 }}>
+            <span className="ui-label">Campaign (optional)</span>
+            <select className="glass-input" value={campaignId} onChange={(e) => changeCampaign(e.target.value)}>
+              <option value="">— none —</option>
+              {campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+        )}
+        {activeOnes.length > 1 && (
+          <div style={{ flex: '1 1 240px', maxWidth: 360 }}>
+            <label htmlFor="import-pipeline" className="ui-label">Pipeline for these leads</label>
+            <PipelineSelect
+              id="import-pipeline"
+              value={pipelineChoice}
+              onChange={changePipeline}
+              pipelines={pipelines}
+              onlyActive
+              emptyLabel={`Default${effectivePipeline ? ` (${effectivePipeline.name})` : ''}`}
+            />
+          </div>
+        )}
+        {activeOnes.length <= 1 && effectivePipeline && (
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>Leads go to the <strong>{effectivePipeline.name}</strong> pipeline.</p>
+        )}
+      </div>
+
       {preview && (
         <>
           <div className="glass-card" style={{ padding: 16, marginBottom: 16 }}>
             <h2 style={{ marginTop: 0, fontSize: 16 }}>1. Match your columns</h2>
+            {preview.pipeline_name && (
+              <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                These leads will go to the <strong>{preview.pipeline_name}</strong> pipeline, so the columns of its own fields are listed below.
+              </p>
+            )}
             <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
               {preview.targets.map((t) => (
                 // The name is tied to the select with aria-labelledby. A wrapping <label> would also read out every
@@ -136,7 +219,19 @@ const BulkUpload = () => {
             </div>
             <button type="button" className="btn-secondary" style={{ marginTop: 12 }} disabled={busy} onClick={() => runPreview(mapping)}>Update preview</button>
             {preview.missing_columns?.length > 0 && (
-              <p role="alert" className="ui-field-error">Still needed: {preview.missing_columns.join(', ')}.</p>
+              <p role="alert" className="ui-field-error">
+                Still needed: {preview.missing_columns.join(', ')}.
+                {preview.pipeline_name ? ` Leads of the ${preview.pipeline_name} pipeline cannot be saved without these.` : ''}
+              </p>
+            )}
+            {preview.other_pipeline_columns?.length > 0 && (
+              <div className="rbac-banner rbac-banner--warning" role="note" style={{ marginTop: 12, marginBottom: 0 }}>
+                <span>
+                  These columns will be ignored: {preview.other_pipeline_columns.map((c) => c.column).join(', ')}.
+                  {' '}The {preview.pipeline_name || 'chosen'} pipeline does not use {preview.other_pipeline_columns.length === 1 ? 'that field' : 'those fields'}.
+                  Choose another pipeline, or add the field to this one in Settings, if you want to keep {preview.other_pipeline_columns.length === 1 ? 'it' : 'them'}.
+                </span>
+              </div>
             )}
           </div>
 
@@ -202,15 +297,6 @@ const BulkUpload = () => {
                     </label>
                   ))}
                 </div>
-              )}
-              {campaigns.length > 0 && (
-                <label style={{ display: 'block', maxWidth: 360, marginBottom: 12 }}>
-                  <span className="ui-label">Campaign (optional)</span>
-                  <select className="glass-input" value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
-                    <option value="">— none —</option>
-                    {campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
-                </label>
               )}
               <button type="button" className="btn-primary" disabled={busy} onClick={commit}>
                 {busy ? 'Importing…' : `Import ${counts.will_import} leads${willUpdate ? ` and update ${willUpdate}` : ''}`}

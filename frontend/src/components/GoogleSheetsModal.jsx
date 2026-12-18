@@ -7,6 +7,7 @@ import {
   Shield, AlertCircle, CheckCircle2
 } from 'lucide-react';
 import api from '../api/client';
+import { hasSeveralPipelines, stageLabel } from '../api/pipelines';
 import { useAuth } from '../context/AuthContext';
 
 // Public URL of the API that Google Apps Script will call. Set VITE_PUBLIC_API_URL
@@ -394,7 +395,7 @@ function importNewRowToCRM(e) {
                     Default Stage for Imported Leads
                   </label>
                   <p style={{ fontSize: '12px', color: '#64748b', marginBottom: '10px' }}>
-                    All leads from the sheet will start in this stage.
+                    All leads from the sheet will start in this stage (and so in the pipeline that stage belongs to).
                   </p>
                   <select
                     aria-label="Default stage for imported leads"
@@ -407,7 +408,7 @@ function importNewRowToCRM(e) {
                     }}
                   >
                     {stages.map(s => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
+                      <option key={s.id} value={s.id}>{stageLabel(s, hasSeveralPipelines(stages))}</option>
                     ))}
                   </select>
                 </div>

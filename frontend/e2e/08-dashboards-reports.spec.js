@@ -196,7 +196,7 @@ test.describe('Reports', () => {
     expect((await download).suggestedFilename()).toMatch(/\.csv$/);
   });
 
-  test('the funnel shows each step and switches between the two pipelines', async ({ page }) => {
+  test('the funnel shows each step and switches between the Sales and Paperwork team', async ({ page }) => {
     await loginUI(page, 'admin');
     await page.goto('/reports?tab=funnel');
     const api = (await admin.get('reports/funnel/?pipeline=sales')).body;
@@ -204,7 +204,7 @@ test.describe('Reports', () => {
     await expect(table.getByRole('row')).toHaveCount(api.steps.length + 1);
     const first = api.steps[0];
     await expect(table.getByRole('row', { name: new RegExp(first.stage) })).toContainText(String(first.reached));
-    await page.getByRole('button', { name: 'Paperwork pipeline' }).click();
+    await page.getByRole('button', { name: 'Paperwork team' }).click();
     await expect(table.getByRole('row', { name: /Document Collection/ })).toBeVisible();
     await expect(table.getByRole('row', { name: /Contact Initiated/ })).toHaveCount(0);
   });

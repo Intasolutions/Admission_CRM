@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, List as ListIcon, Search, Filter } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
@@ -9,6 +9,8 @@ import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
 import { askExitReason } from '../api/lostReasons';
+import { nextOpenStage, pipelineLabel } from '../api/pipelines';
+import usePipelines from '../features/pipelines/usePipelines';
 
 const PHONE_MAX = 768;      // below this, stages stack vertically
 const SHELL_COMPACT = 1024; // at/below this the app shell shows the mobile header instead of the desktop top bar
@@ -29,6 +31,12 @@ const Pipeline = () => {
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [isTouch, setIsTouch] = useState(isCoarsePointer());
   const { can } = useAuth();
+  const { pipelines, defaultPipeline, loading: pipelinesLoading } = usePipelines();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The board shows ONE pipeline at a time: the one in the address (?pipeline=), else the CRM's default
+  const chosenId = searchParams.get('pipeline');
+  const selectedPipeline = pipelines.find(p => String(p.id) === chosenId) || defaultPipeline;
+  const selectedId = selectedPipeline ? selectedPipeline.id : null;
   const canChangeStage = can('leads.change_stage');
   const canSkipStageRules = can('leads.skip_stage_rules');
   const canViewClosed = can('leads.view_closed');
@@ -55,14 +63,15 @@ const Pipeline = () => {
   }, []);
 
   const fetchData = useCallback(async () => {
+    if (!selectedId) return;
     setLoading(true);
     try {
-      let leadsUrl = 'leads/?no_pagination=true';
+      let leadsUrl = `leads/?no_pagination=true&pipeline_id=${selectedId}`;
       if (dateRange.startDate) leadsUrl += `&start_date=${dateRange.startDate}`;
       if (dateRange.endDate) leadsUrl += `&end_date=${dateRange.endDate}`;
 
       const [stagesRes, leadsRes] = await Promise.all([
-        api.get('stages/'),
+        api.get('stages/', { params: { pipeline_id: selectedId } }),
         api.get(leadsUrl)
       ]);
 
@@ -79,7 +88,7 @@ const Pipeline = () => {
     } finally {
       setLoading(false);
     }
-  }, [dateRange.startDate, dateRange.endDate]);
+  }, [selectedId, dateRange.startDate, dateRange.endDate]);
 
   useEffect(() => {
     fetchData();
@@ -171,11 +180,11 @@ const Pipeline = () => {
     if (!canViewClosed && CLOSED_KINDS.includes(kindOf(lead)) && targetStage.kind === 'next_intake') {
       return 'Leads in Lost or Next Intake stages cannot be moved to Next Intake.';
     }
-    // Sequential order applies to open stages unless the user may bypass stage rules
+    // Only the next stage of this pipeline can be chosen, unless the user may bypass stage rules
     const currentStageObj = stageOf(lead);
-    if (!canSkipStageRules && currentStageObj && !EXIT_KINDS.includes(targetStage.kind)
-        && targetStage.order !== currentStageObj.order + 1) {
-      return 'You can only move to the next sequential stage.';
+    if (!canSkipStageRules && currentStageObj && !EXIT_KINDS.includes(targetStage.kind)) {
+      const expected = nextOpenStage(currentStageObj, stages);
+      if (!expected || String(expected.id) !== String(targetStage.id)) return 'You can only move to the next stage of this pipeline.';
     }
     return null;
   };
@@ -244,9 +253,14 @@ const Pipeline = () => {
     moveLead(leadId, stageId);
   };
 
-  if (loading && leads.length === 0 && stages.length === 0) {
-    return <div className="page-container" role="status">Loading Pipeline...</div>;
-  }
+  const showPipelineTabs = pipelines.length > 1;
+  const pickPipeline = (id) => {
+    if (String(id) === String(selectedId)) return;
+    setStages([]);
+    setLeads([]);
+    setSearchParams({ pipeline: String(id) }, { replace: true });
+  };
+  const boardLoading = pipelinesLoading || (Boolean(selectedId) && loading && stages.length === 0);
 
   // On desktop/tablet the board fills the remaining viewport height so only the columns scroll.
   // On phones the stages stack vertically and the page scrolls normally.
@@ -264,7 +278,7 @@ const Pipeline = () => {
     }}>
       <header className="page-header-responsive" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', padding: isMobile ? '8px 0' : '16px 0', gap: '16px', flexWrap: 'wrap', flexShrink: 0 }}>
         <div>
-          <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>Pipeline</h1>
+          <h1 style={{ fontSize: isMobile ? '24px' : '28px', marginBottom: '4px' }}>Pipeline{selectedPipeline && showPipelineTabs ? `: ${selectedPipeline.name}` : ''}</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
             {!canChangeStage
               ? (isMobile ? 'Stages listed top to bottom · view only' : 'Kanban Board View · view only')
@@ -298,6 +312,24 @@ const Pipeline = () => {
           )}
         </div>
       </header>
+
+      {showPipelineTabs && (
+        <div role="tablist" aria-label="Pipelines" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px', flexShrink: 0 }}>
+          {pipelines.map(p => (
+            <button
+              key={p.id}
+              type="button"
+              role="tab"
+              aria-selected={p.id === selectedId}
+              className={p.id === selectedId ? 'btn-primary' : 'btn-secondary'}
+              style={{ fontSize: '13px', padding: '8px 16px' }}
+              onClick={() => pickPipeline(p.id)}
+            >
+              {pipelineLabel(p)}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Search and Filters Bar */}
       <AnimatePresence>
@@ -404,6 +436,10 @@ const Pipeline = () => {
           WebkitOverflowScrolling: 'touch',
           minHeight: 0
         }}>
+        {boardLoading && <p role="status" style={{ padding: '24px', color: 'var(--text-secondary)' }}>Loading Pipeline...</p>}
+        {!boardLoading && stages.length === 0 && (
+          <p style={{ padding: '24px', color: 'var(--text-secondary)' }}>This pipeline has no stages yet. Add some in Settings &gt; Pipelines.</p>
+        )}
         {stages.map(stage => {
           const bucket = leadsByStage.get(String(stage.id)) || { leads: [], total: 0 };
           const stageLeads = bucket.leads;
@@ -544,7 +580,7 @@ const Pipeline = () => {
 
       <div style={{ padding: '12px 20px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#ffffff', borderBottomLeftRadius: '16px', borderBottomRightRadius: '16px', flexShrink: 0 }}>
         <p style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>
-          Showing all {pagination.count} leads in the pipeline view.
+          Showing all {pagination.count} leads in {showPipelineTabs && selectedPipeline ? `the ${selectedPipeline.name} pipeline` : 'the pipeline view'}.
         </p>
       </div>
 
@@ -552,6 +588,7 @@ const Pipeline = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onRefresh={() => fetchData()}
+        defaultPipelineId={selectedId}
       />
     </div>
   );

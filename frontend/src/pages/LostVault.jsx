@@ -10,7 +10,9 @@ import Dialog from '../components/ui/Dialog';
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
-const RestoreDialog = ({ lead, stages, onClose, onDone }) => {
+const RestoreDialog = ({ lead, stages: allStages, onClose, onDone }) => {
+  // A restored lead stays in its own pipeline, so only that pipeline's stages are offered
+  const stages = lead.pipeline_id ? allStages.filter((s) => String(s.pipeline_id) === String(lead.pipeline_id)) : allStages;
   const [stageId, setStageId] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,7 +49,9 @@ const RestoreDialog = ({ lead, stages, onClose, onDone }) => {
       )}
     >
       <form id="restore-form" onSubmit={submit} noValidate>
-        <p className="ui-dialog-message">The lead goes back into the pipeline and the team can see it again. The restore is recorded in its history.</p>
+        <p className="ui-dialog-message">
+          The lead goes back into {lead.pipeline_name ? <>the <strong>{lead.pipeline_name}</strong> pipeline</> : 'its pipeline'} and the team can see it again. The restore is recorded in its history.
+        </p>
         <label htmlFor="restore-stage" className="ui-label">Restore into stage *</label>
         <select id="restore-stage" className="glass-input" value={stageId} onChange={(e) => setStageId(e.target.value)} data-autofocus="">
           <option value="">Choose a stage…</option>

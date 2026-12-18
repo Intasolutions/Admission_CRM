@@ -9,6 +9,8 @@ import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
+import usePipelines from '../features/pipelines/usePipelines';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 // Text colours chosen for >= 4.5:1 contrast on their tinted backgrounds
 const STATUS_COLORS = {
@@ -58,6 +60,7 @@ const Campaigns = () => {
   const canSeeBudget = canEdit || can('reports.marketing');
   const needsUserList = canAny(['campaigns.create', 'campaigns.edit']);
   const navigate = useNavigate();
+  const { pipelines } = usePipelines();
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -72,7 +75,8 @@ const Campaigns = () => {
     assigned_users: [],
     start_date: '',
     end_date: '',
-    collect_demographics: true
+    collect_demographics: true,
+    default_pipeline_id: ''
   });
 
   useEffect(() => {
@@ -108,7 +112,9 @@ const Campaigns = () => {
         ...formData,
         budget: parseFloat(formData.budget) || 0,
         start_date: formData.start_date || null,
-        end_date: formData.end_date || null
+        end_date: formData.end_date || null,
+        // empty = "use the CRM's default pipeline"
+        default_pipeline_id: formData.default_pipeline_id ? Number(formData.default_pipeline_id) : null
       };
 
       if (editingCampaign) {
@@ -151,7 +157,8 @@ const Campaigns = () => {
       assigned_users: camp.assigned_users || [],
       start_date: camp.start_date || '',
       end_date: camp.end_date || '',
-      collect_demographics: camp.collect_demographics !== false
+      collect_demographics: camp.collect_demographics !== false,
+      default_pipeline_id: camp.default_pipeline_id ? String(camp.default_pipeline_id) : ''
     });
     setIsModalOpen(true);
   };
@@ -187,7 +194,7 @@ const Campaigns = () => {
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px' }}
             onClick={() => {
               setEditingCampaign(null);
-              setFormData({ name: '', description: '', status: 'planned', budget: 0, assigned_users: [], start_date: '', end_date: '' });
+              setFormData({ name: '', description: '', status: 'planned', budget: 0, assigned_users: [], start_date: '', end_date: '', collect_demographics: true, default_pipeline_id: '' });
               setIsModalOpen(true);
             }}
           >
@@ -237,6 +244,11 @@ const Campaigns = () => {
                 <StatusBadge status={camp.status} />
                 <h3 style={{ fontSize: '20px', fontWeight: '700', marginTop: '12px', marginBottom: '4px', overflowWrap: 'anywhere' }}>{camp.name}</h3>
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)', minHeight: '40px' }}>{camp.description || 'No description provided.'}</p>
+                {camp.default_pipeline_name && (
+                  <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                    Default pipeline: <strong>{camp.default_pipeline_name}</strong>
+                  </p>
+                )}
               </div>
               <div style={{ display: 'flex', gap: '4px', flexShrink: 0, margin: '-10px -10px 0 0' }}>
                 {canEdit && (
@@ -349,6 +361,21 @@ const Campaigns = () => {
                   value={formData.budget} onChange={e => setFormData({ ...formData, budget: e.target.value })}
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="camp-pipeline" style={labelStyle}>Default pipeline</label>
+              <PipelineSelect
+                id="camp-pipeline"
+                value={formData.default_pipeline_id}
+                onChange={(value) => setFormData({ ...formData, default_pipeline_id: value })}
+                pipelines={pipelines}
+                onlyActive
+                emptyLabel="The CRM's default pipeline"
+              />
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                New leads of this campaign start in this pipeline (staff can still pick another one).
+              </p>
             </div>
 
             <div role="group" aria-labelledby="camp-team-label">

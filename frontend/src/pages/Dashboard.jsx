@@ -12,6 +12,8 @@ import { asList } from '../api/lists';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import LeadModal from '../components/LeadModal';
 import RoleOverview from '../components/RoleOverview';
+import usePipelines from '../features/pipelines/usePipelines';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 
 // Prefer the lead payload's stage_kind; fall back to the stage's kind by id.
@@ -38,6 +40,8 @@ const Dashboard = () => {
   const [users, setUsers] = useState([]);
   const [reminders, setReminders] = useState([]);
   const [pipelineStats, setPipelineStats] = useState(null);
+  const { pipelines } = usePipelines();
+  const [pipelineId, setPipelineId] = useState('');   // '' = all pipelines
   const [briefing, setBriefing] = useState(null);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -66,11 +70,11 @@ const Dashboard = () => {
   const fetchStats = useCallback(async () => {
       try {
         const results = await Promise.allSettled([
-          ask(can('leads.view'), 'leads/?no_pagination=true'),
+          ask(can('leads.view'), `leads/?no_pagination=true${pipelineId ? `&pipeline_id=${pipelineId}` : ''}`),
           ask(can('reminders.view'), 'reminders/'),
           api.get('stages/'),
           ask(canAny(USER_LIST_PERMS), 'users/'),
-          api.get('leads/pipeline_stats/'),
+          api.get(`leads/pipeline_stats/${pipelineId ? `?pipeline_id=${pipelineId}` : ''}`),
           api.get('internal-tasks/daily_briefing/')
         ]);
 
@@ -110,7 +114,7 @@ const Dashboard = () => {
       } finally {
         setLoading(false);
       }
-  }, [can, canAny]);
+  }, [can, canAny, pipelineId]);
 
   useEffect(() => {
     fetchStats();
@@ -179,19 +183,28 @@ const Dashboard = () => {
             Overview of your sales activities, pipeline value, and conversion performance.
           </p>
         </div>
-        {can('leads.create') && (
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => setIsLeadModalOpen(true)}
-          >
-            <Plus size={16} aria-hidden="true" /> New Lead
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          {pipelines.length > 1 && (
+            <div>
+              <label htmlFor="dashboard-pipeline" className="ui-label">Pipeline</label>
+              <PipelineSelect id="dashboard-pipeline" value={pipelineId} onChange={setPipelineId} pipelines={pipelines} allowAll style={{ minWidth: 200 }} />
+            </div>
+          )}
+          {can('leads.create') && (
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setIsLeadModalOpen(true)}
+            >
+              <Plus size={16} aria-hidden="true" /> New Lead
+            </button>
+          )}
+        </div>
       </header>
-      <RoleOverview />
+      <RoleOverview key={pipelineId} pipelineId={pipelineId} />
 
       <LeadModal
+        defaultPipelineId={pipelineId || null}
         isOpen={isLeadModalOpen}
         onClose={() => setIsLeadModalOpen(false)}
         onRefresh={fetchStats}

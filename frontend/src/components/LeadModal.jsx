@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
 import api from '../api/client';
 import { asList } from '../api/lists';
@@ -7,6 +7,9 @@ import { useAuth } from '../context/AuthContext';
 import Dialog from './ui/Dialog';
 import { fetchLostReasons } from '../api/lostReasons';
 import { incentivesApi } from '../api/incentives';
+import { customFieldErrors, defaultPipelineOf, pipelinesApi } from '../api/pipelines';
+import CustomFieldInput from '../features/pipelines/CustomFieldInput';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 const EMPTY_FORM = {
   name: '',
@@ -14,6 +17,7 @@ const EMPTY_FORM = {
   phone: '',
   company: '',
   lead_source: '',
+  pipeline_id: '',   // '' = not chosen by hand: the board's pipeline, the campaign's default or the CRM default is used
   stage: '',
   assigned_to: '',
   deal_value: 0,
@@ -39,21 +43,45 @@ const leadErrorMessage = (err, fallback) => {
   return parts.length ? parts.join(' | ') : fallback;
 };
 
+const byOrderThenId = (a, b) => ((a.order || 0) - (b.order || 0)) || (a.id - b.id);
+
+// Where a new lead starts: the first open stage worked by Sales (or by nobody in particular), else the first stage.
+// The server uses the same rule when no stage is sent.
+const firstStageOf = (list) => {
+  const sorted = [...list].sort(byOrderThenId);
+  return sorted.find((s) => s.kind === 'open' && ['sales', 'none'].includes(s.pipeline)) || sorted[0] || null;
+};
+
+// Fields in the order of the form, grouped by their section name ('' = the plain "Custom Information" block)
+const groupBySection = (fields) => {
+  const groups = [];
+  fields.forEach((field) => {
+    const name = field.section || '';
+    let group = groups.find((g) => g.name === name);
+    if (!group) { group = { name, fields: [] }; groups.push(group); }
+    group.fields.push(field);
+  });
+  return groups;
+};
+
 /**
  * Create / edit lead dialog.
- * Optional props `stages`, `users`, `campaigns`, `customFields`: when the parent already has
- * them, pass them in and the modal skips its own fetch for that list (backward compatible:
- * anything not passed is fetched when the modal opens).
+ * Optional props `stages`, `users`, `campaigns`: when the parent already has them, pass them in and the modal
+ * skips its own fetch for that list (anything not passed is fetched when the modal opens).
+ * `defaultPipelineId`: the pipeline a new lead starts in when the person has not chosen one (the board passes the
+ * pipeline it is showing). Without it the campaign's default pipeline, then the CRM's default pipeline, is used.
+ * The extra fields come from the lead's pipeline (GET /pipelines/{id}/fields/) and change when the pipeline changes.
+ * A lead keeps its pipeline for life: on edit the pipeline is only shown (an Admin moves it from the lead page).
  */
 const LeadModal = ({
   isOpen,
   onClose,
   onRefresh,
   editLead = null,
+  defaultPipelineId = null,
   stages: stagesProp,
   users: usersProp,
   campaigns: campaignsProp,
-  customFields: customFieldsProp,
 }) => {
   const { can } = useAuth();
   const canAssign = can('leads.assign');
@@ -66,23 +94,24 @@ const LeadModal = ({
   const [fetchedStages, setFetchedStages] = useState([]);
   const [fetchedUsers, setFetchedUsers] = useState([]);
   const [fetchedCampaigns, setFetchedCampaigns] = useState([]);
-  const [fetchedCustomFields, setFetchedCustomFields] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
+  const [fieldsState, setFieldsState] = useState({ pipelineId: null, list: [] });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [phoneDuplicateError, setPhoneDuplicateError] = useState(null);
   const [isCheckingPhone, setIsCheckingPhone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lostReasons, setLostReasons] = useState([]);
   const [courses, setCourses] = useState([]);
+  const formRef = useRef(null);
 
-  const stages = stagesProp ?? fetchedStages;
+  const allStages = stagesProp ?? fetchedStages;
   const users = usersProp ?? fetchedUsers;
   const campaigns = campaignsProp ?? fetchedCampaigns;
-  const customFields = customFieldsProp ?? fetchedCustomFields;
 
   const hasStagesProp = stagesProp !== undefined;
   const hasUsersProp = usersProp !== undefined;
   const hasCampaignsProp = campaignsProp !== undefined;
-  const hasCustomFieldsProp = customFieldsProp !== undefined;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -95,17 +124,17 @@ const LeadModal = ({
     if (!isOpen) return undefined;
     let cancelled = false;
     const jobs = [];
+    jobs.push(pipelinesApi.list().then(list => !cancelled && setPipelines(list)));
     if (!hasStagesProp) jobs.push(api.get('stages/').then(r => !cancelled && setFetchedStages(asList(r.data))));
     if (!hasUsersProp && canAssign) jobs.push(api.get('users/').then(r => !cancelled && setFetchedUsers(asList(r.data))));
     if (!hasCampaignsProp) jobs.push(api.get('campaigns/').then(r => !cancelled && setFetchedCampaigns(asList(r.data))));
-    if (!hasCustomFieldsProp) jobs.push(api.get('custom-fields/').then(r => !cancelled && setFetchedCustomFields(asList(r.data))));
     Promise.allSettled(jobs).then(results => {
       if (!cancelled && results.some(r => r.status === 'rejected')) {
         toast.error('Some form options could not be loaded.');
       }
     });
     return () => { cancelled = true; };
-  }, [isOpen, hasStagesProp, hasUsersProp, hasCampaignsProp, hasCustomFieldsProp, canAssign]);
+  }, [isOpen, hasStagesProp, hasUsersProp, hasCampaignsProp, canAssign]);
 
   // (Re)initialise the form each time the dialog opens or a different lead is edited.
   // Keyed on the lead id, not the object, so a parent re-render does not wipe the user's edits.
@@ -116,6 +145,7 @@ const LeadModal = ({
     if (!isOpen) return;
     const lead = editLeadRef.current;
     setPhoneDuplicateError(null);
+    setFieldErrors({});
     if (lead) {
       const customDataMap = {};
       (lead.custom_values || []).forEach(cv => { customDataMap[cv.field] = cv.value; });
@@ -125,6 +155,7 @@ const LeadModal = ({
         phone: lead.phone || '',
         company: lead.company || '',
         lead_source: lead.lead_source || '',
+        pipeline_id: lead.pipeline_id ? String(lead.pipeline_id) : '',
         stage: lead.stage || '',
         assigned_to: lead.assigned_to || '',
         deal_value: lead.deal_value || 0,
@@ -139,12 +170,45 @@ const LeadModal = ({
     }
   }, [isOpen, editLeadId]);
 
-  // Default the stage to the first one once stages are known
+  // Which pipeline the lead is in: the lead's own (edit), else the one picked by hand, else the board's pipeline,
+  // else the chosen campaign's default, else the CRM default. Archived pipelines are never chosen for you.
+  const activePipelines = useMemo(() => pipelines.filter(p => p.is_active), [pipelines]);
+  const pipelineId = useMemo(() => {
+    if (editLead) return editLead.pipeline_id ? String(editLead.pipeline_id) : '';
+    if (formData.pipeline_id) return String(formData.pipeline_id);
+    const usable = (id) => (id && activePipelines.some(p => String(p.id) === String(id)) ? String(id) : '');
+    const campaign = campaigns.find(c => String(c.id) === String(formData.campaign));
+    return usable(defaultPipelineId) || usable(campaign?.default_pipeline_id) || String(defaultPipelineOf(activePipelines)?.id || '');
+  }, [editLead, formData.pipeline_id, formData.campaign, defaultPipelineId, campaigns, activePipelines]);
+
+  // Only this pipeline's stages are offered; the stage follows the pipeline
+  const stages = useMemo(
+    () => (pipelineId ? allStages.filter(s => String(s.pipeline_id) === pipelineId) : allStages),
+    [allStages, pipelineId]
+  );
+  const stageId = useMemo(() => {
+    if (formData.stage && stages.some(s => String(s.id) === String(formData.stage))) return formData.stage;
+    return editLead ? formData.stage : (firstStageOf(stages)?.id ?? '');
+  }, [formData.stage, stages, editLead]);
+
+  // The extra fields of this lead's pipeline (reloaded when the pipeline changes)
   useEffect(() => {
-    if (isOpen && stages.length > 0) {
-      setFormData(prev => (prev.stage ? prev : { ...prev, stage: stages[0].id }));
-    }
-  }, [isOpen, stages]);
+    if (!isOpen || !pipelineId) return undefined;
+    let cancelled = false;
+    pipelinesApi.fields(pipelineId)
+      .then(list => { if (!cancelled) setFieldsState({ pipelineId, list }); })
+      .catch(() => {
+        if (cancelled) return;
+        setFieldsState({ pipelineId, list: [] });
+        toast.error('The extra fields for this pipeline could not be loaded.');
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, pipelineId]);
+  const customFields = useMemo(
+    () => (fieldsState.pipelineId === pipelineId ? fieldsState.list : []),
+    [fieldsState, pipelineId]
+  );
+  const fieldGroups = useMemo(() => groupBySection(customFields), [customFields]);
 
   // Debounced duplicate-phone check
   useEffect(() => {
@@ -185,6 +249,17 @@ const LeadModal = ({
     onClose();
   };
 
+  // What the person sees in a field: what they typed, else what the lead already has, else the field's default (new leads only)
+  const customValue = (field) => {
+    const typed = formData.custom_data[field.id];
+    if (typed !== undefined) return typed;
+    return editLead ? '' : (field.default_value ?? '');
+  };
+
+  const selectedStage = stages.find(s => String(s.id) === String(stageId));
+  const isExitStage = Boolean(selectedStage && EXIT_KINDS.includes(selectedStage.kind));
+  const isLostStage = Boolean(selectedStage && selectedStage.kind === 'lost');
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
@@ -193,16 +268,30 @@ const LeadModal = ({
       return;
     }
     setSaving(true);
+    setFieldErrors({});
     try {
       // Clean up empty strings for IDs so Django doesn't error
       const submissionData = {
         ...formData,
-        stage: formData.stage === "" ? null : formData.stage,
+        stage: stageId === "" ? null : stageId,
         assigned_to: formData.assigned_to === "" ? null : formData.assigned_to,
         campaign: formData.campaign === "" ? null : formData.campaign,
         course: formData.course === "" ? null : formData.course,
         lost_reason_ref: formData.lost_reason_ref === "" ? null : formData.lost_reason_ref
       };
+      // A lead keeps its pipeline: it is chosen when the lead is created and never sent again
+      if (editLead || !pipelineId) delete submissionData.pipeline_id;
+      else submissionData.pipeline_id = Number(pipelineId);
+      // Extra fields: only this pipeline's own. On edit only what changed (so an old lead that lacks a newly
+      // required field is not blocked by an unrelated edit); on create everything that has a value.
+      const original = {};
+      (editLead?.custom_values || []).forEach(cv => { original[cv.field] = cv.value; });
+      const custom = {};
+      customFields.forEach(field => {
+        const value = customValue(field);
+        if (editLead ? String(value) !== String(original[field.id] ?? '') : String(value) !== '') custom[field.id] = value;
+      });
+      submissionData.custom_data = custom;
       // Only send what this user may change; never send masked contact values back
       if (contactMasked) { delete submissionData.phone; delete submissionData.email; }
       if (!canAssign) delete submissionData.assigned_to;
@@ -228,16 +317,34 @@ const LeadModal = ({
       onClose();
     } catch (err) {
       setSaving(false);
-      toast.error(leadErrorMessage(err, editLead ? 'Failed to update lead' : 'Failed to create lead'));
+      const perField = customFieldErrors(err);
+      if (Object.keys(perField).length) {
+        // Each message is shown under its own field; jump to the first one
+        setFieldErrors(perField);
+        toast.error('Please check the highlighted fields.');
+        const firstId = Object.keys(perField)[0];
+        requestAnimationFrame(() => formRef.current?.querySelector(`#lead-cf-${firstId}`)?.focus());
+      } else {
+        toast.error(leadErrorMessage(err, editLead ? 'Failed to update lead' : 'Failed to create lead'));
+      }
     }
   };
 
-  const selectedStage = stages.find(s => String(s.id) === String(formData.stage));
-  const isExitStage = Boolean(selectedStage && EXIT_KINDS.includes(selectedStage.kind));
-  const isLostStage = Boolean(selectedStage && selectedStage.kind === 'lost');
-
   const setField = (key, value) => setFormData(prev => ({ ...prev, [key]: value }));
-  const setCustom = (fieldId, value) => setFormData(prev => ({ ...prev, custom_data: { ...prev.custom_data, [fieldId]: value } }));
+  const setCustom = (fieldId, value) => {
+    setFormData(prev => ({ ...prev, custom_data: { ...prev.custom_data, [fieldId]: value } }));
+    setFieldErrors(prev => {
+      if (!prev[fieldId]) return prev;
+      const next = { ...prev };
+      delete next[fieldId];
+      return next;
+    });
+  };
+  // Picking another pipeline by hand: the stage starts again from that pipeline's first stage
+  const pickPipeline = (value) => setFormData(prev => ({ ...prev, pipeline_id: value, stage: '' }));
+  // With only one pipeline there is nothing to choose, so the picker stays out of the way
+  const showPipelinePicker = pipelines.length > 1;
+  const editPipelineName = editLead?.pipeline_name || pipelines.find(p => String(p.id) === pipelineId)?.name || '';
 
   return (
     <Dialog
@@ -261,7 +368,7 @@ const LeadModal = ({
         </>
       )}
     >
-      <form id="lead-modal-form" onSubmit={handleSubmit}>
+      <form id="lead-modal-form" ref={formRef} onSubmit={handleSubmit}>
         <div style={{ marginBottom: '16px' }}>
           <label htmlFor="lead-name" style={labelStyle}>Full Name <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
           <input
@@ -344,12 +451,29 @@ const LeadModal = ({
               onChange={e => setField('lead_source', e.target.value)}
             />
           </div>
+          {showPipelinePicker && (
+            <div>
+              <label htmlFor="lead-pipeline" style={labelStyle}>Pipeline</label>
+              {editLead ? (
+                <>
+                  <select id="lead-pipeline" className="glass-input" value={pipelineId} disabled aria-describedby="lead-pipeline-note">
+                    <option value={pipelineId}>{editPipelineName}</option>
+                  </select>
+                  <p id="lead-pipeline-note" style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                    A lead stays in its pipeline. An Admin can move it from the lead&apos;s page.
+                  </p>
+                </>
+              ) : (
+                <PipelineSelect id="lead-pipeline" pipelines={pipelines} onlyActive value={pipelineId} onChange={pickPipeline} />
+              )}
+            </div>
+          )}
           <div>
             <label htmlFor="lead-stage" style={labelStyle}>{editLead ? 'Stage' : 'Initial Stage'}</label>
             <select
               id="lead-stage"
               className="glass-input"
-              value={formData.stage}
+              value={stageId}
               onChange={e => setField('stage', e.target.value)}
               disabled={!canPickStage}
               title={!canPickStage ? 'You do not have permission to change the stage' : undefined}
@@ -445,45 +569,22 @@ const LeadModal = ({
           </div>
         )}
 
-        {customFields.length > 0 && (
-          <fieldset style={{ marginBottom: '8px', border: 'none', borderTop: '1px solid var(--border-color)', padding: '16px 0 0', minWidth: 0 }}>
-            <legend style={{ fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase', padding: '0 8px 0 0' }}>Custom Information</legend>
+        {fieldGroups.map(group => (
+          <fieldset key={group.name || 'custom-information'} style={{ marginBottom: '8px', border: 'none', borderTop: '1px solid var(--border-color)', padding: '16px 0 0', minWidth: 0 }}>
+            <legend style={{ fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase', padding: '0 8px 0 0' }}>{group.name || 'Custom Information'}</legend>
             <div style={gridStyle}>
-              {customFields.map(field => (
-                <div key={field.id}>
-                  <label htmlFor={`lead-cf-${field.id}`} style={labelStyle}>{field.label}</label>
-                  {field.field_type === 'dropdown' ? (
-                    <select
-                      id={`lead-cf-${field.id}`}
-                      className="glass-input"
-                      value={formData.custom_data[field.id] || ''}
-                      onChange={e => setCustom(field.id, e.target.value)}
-                    >
-                      <option value="">Select...</option>
-                      {field.options?.split(',').map(opt => <option key={opt.trim()} value={opt.trim()}>{opt.trim()}</option>)}
-                    </select>
-                  ) : field.field_type === 'textarea' ? (
-                    <textarea
-                      id={`lead-cf-${field.id}`}
-                      className="glass-input"
-                      style={{ minHeight: '72px', resize: 'vertical' }}
-                      value={formData.custom_data[field.id] || ''}
-                      onChange={e => setCustom(field.id, e.target.value)}
-                    />
-                  ) : (
-                    <input
-                      id={`lead-cf-${field.id}`}
-                      type={({ number: 'number', currency: 'number', date: 'date', email: 'email', phone: 'tel' })[field.field_type] || 'text'}
-                      className="glass-input"
-                      value={formData.custom_data[field.id] || ''}
-                      onChange={e => setCustom(field.id, e.target.value)}
-                    />
-                  )}
-                </div>
+              {group.fields.map(field => (
+                <CustomFieldInput
+                  key={field.id}
+                  field={field}
+                  value={customValue(field)}
+                  error={fieldErrors[field.id]}
+                  onChange={value => setCustom(field.id, value)}
+                />
               ))}
             </div>
           </fieldset>
-        )}
+        ))}
       </form>
     </Dialog>
   );

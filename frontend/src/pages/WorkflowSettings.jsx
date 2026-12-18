@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Zap, Trash2, Edit3, ChevronRight } from 'lucide-react';
 import api from '../api/client';
 import { asList } from '../api/lists';
+import { hasSeveralPipelines, stageLabel } from '../api/pipelines';
 import { toast } from 'react-hot-toast';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
@@ -25,6 +26,7 @@ const WorkflowSettings = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingWorkflow, setEditingWorkflow] = useState(null);
   const [stages, setStages] = useState([]);
+  const severalPipelines = hasSeveralPipelines(stages);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null); // workflow currently being toggled/deleted
@@ -213,7 +215,7 @@ const WorkflowSettings = () => {
                   <div style={{ fontSize: 'var(--font-sm)', fontWeight: '600' }}>
                     {wf.trigger_type === 'stage_change' ? 'Stage moves to ' : wf.trigger_type === 'lead_created' ? 'A new lead is ' : 'Lead is '}
                     <span style={{ color: 'var(--accent-primary)' }}>
-                      {wf.trigger_type === 'stage_change' ? (stages.find(s => s.id == wf.trigger_value)?.name || 'Any Stage') : wf.trigger_type === 'lead_created' ? 'Created' : 'Inactive'}
+                      {wf.trigger_type === 'stage_change' ? ((stages.find(s => s.id == wf.trigger_value) ? stageLabel(stages.find(s => s.id == wf.trigger_value), severalPipelines) : 'Any Stage')) : wf.trigger_type === 'lead_created' ? 'Created' : 'Inactive'}
                     </span>
                   </div>
                 </div>
@@ -230,7 +232,7 @@ const WorkflowSettings = () => {
                   <div style={{ fontSize: 'var(--font-sm)', fontWeight: '600' }}>
                     {wf.action_type === 'update_stage' ? 'Update stage to ' : wf.action_type === 'create_task' ? 'Create follow-up: ' : 'Send alert'}
                     <span style={{ color: 'var(--success-text)' }}>
-                      {wf.action_type === 'update_stage' ? (stages.find(s => s.id == actionData.stage_id)?.name || 'Next Stage') : wf.action_type === 'create_task' ? actionData.note : ''}
+                      {wf.action_type === 'update_stage' ? ((stages.find(s => s.id == actionData.stage_id) ? stageLabel(stages.find(s => s.id == actionData.stage_id), severalPipelines) : 'Next Stage')) : wf.action_type === 'create_task' ? actionData.note : ''}
                     </span>
                   </div>
                 </div>
@@ -365,7 +367,7 @@ const WorkflowSettings = () => {
                   onChange={e => setFormData({ ...formData, trigger_value: e.target.value })}
                 >
                   <option value="">Any Stage</option>
-                  {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {stages.map(s => <option key={s.id} value={s.id}>{stageLabel(s, severalPipelines)}</option>)}
                 </select>
               </div>
             )}
@@ -395,7 +397,7 @@ const WorkflowSettings = () => {
                   onChange={e => setFormData({ ...formData, action_data: { ...formData.action_data, stage_id: e.target.value } })}
                 >
                   <option value="">Select Target Stage</option>
-                  {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {stages.map(s => <option key={s.id} value={s.id}>{stageLabel(s, severalPipelines)}</option>)}
                 </select>
               </>
             )}

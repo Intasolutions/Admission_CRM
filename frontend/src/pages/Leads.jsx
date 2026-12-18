@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Plus, Search, Filter, MoreHorizontal, User, Mail, Phone,
   Users, Upload, Trash2, AlertCircle, CheckCircle2, Clock,
@@ -15,6 +15,8 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
+import { pipelinesApi } from '../api/pipelines';
+import PipelineSelect from '../features/pipelines/PipelineSelect';
 
 // Visually hidden but still focusable / keyboard operable
 const visuallyHidden = {
@@ -73,9 +75,10 @@ const Leads = () => {
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') || '');
   const [activeDropdown, setActiveDropdown] = useState(null);
   const [stages, setStages] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
-  const [filters, setFilters] = useState({ stage: '', assigned_to: '', campaign: '' });
+  const [filters, setFilters] = useState({ stage: '', assigned_to: '', campaign: '', pipeline_id: '' });
   const [dateRange, setDateRange] = useState({ startDate: '', endDate: '' });
   const [isBulkStageModalOpen, setIsBulkStageModalOpen] = useState(false);
   const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
@@ -108,6 +111,7 @@ const Leads = () => {
       const stageId = searchParams.get('stage');
       const assignedToId = searchParams.get('assigned_to');
       const campaignId = searchParams.get('campaign');
+      const pipelineFilter = searchParams.get('pipeline_id');
       const atRisk = searchParams.get('at_risk');
       const missedFollowups = searchParams.get('missed_followups_only');
       const pendingFollowups = searchParams.get('pending_followups');
@@ -129,6 +133,7 @@ const Leads = () => {
       const createdById = searchParams.get('created_by');
       if (createdById) url += `&created_by=${createdById}`;
       if (campaignId) url += `&campaign=${campaignId}`;
+      if (pipelineFilter) url += `&pipeline_id=${pipelineFilter}`;
       if (atRisk) url += `&at_risk=true`;
       if (missedFollowups) url += `&missed_followups_only=true`;
       if (pendingFollowups) url += `&pending_followups=true`;
@@ -166,6 +171,14 @@ const Leads = () => {
     }
   };
 
+  const fetchPipelines = async () => {
+    try {
+      setPipelines(await pipelinesApi.list());
+    } catch (err) {
+      console.error('Fetch pipelines error:', err);
+    }
+  };
+
   const fetchUsers = useCallback(async () => {
     try {
       const res = await api.get('users/');
@@ -190,6 +203,7 @@ const Leads = () => {
     const handleResize = () => setIsMobile(window.innerWidth < 1024);
     window.addEventListener('resize', handleResize);
     fetchStages();
+    fetchPipelines();
     fetchCampaigns();
     return () => window.removeEventListener('resize', handleResize);
   }, []);
@@ -229,8 +243,9 @@ const Leads = () => {
     const stageId = searchParams.get('stage') || '';
     const assignedToId = searchParams.get('assigned_to') || '';
     const campaignId = searchParams.get('campaign') || '';
-    setFilters({ stage: stageId, assigned_to: assignedToId, campaign: campaignId });
-    if (stageId || assignedToId || campaignId) setShowFilters(true);
+    const pipelineFilter = searchParams.get('pipeline_id') || '';
+    setFilters({ stage: stageId, assigned_to: assignedToId, campaign: campaignId, pipeline_id: pipelineFilter });
+    if (stageId || assignedToId || campaignId || pipelineFilter) setShowFilters(true);
   }, [searchParams]);
 
   useEffect(() => {
@@ -379,7 +394,7 @@ const Leads = () => {
     if (exporting) return;
     setExporting(true);
     try {
-      const res = await api.get('leads/export_csv/', { responseType: 'blob' });
+      const res = await api.get('leads/export_csv/', { responseType: 'blob', params: filters.pipeline_id ? { pipeline_id: filters.pipeline_id } : undefined });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
@@ -400,6 +415,22 @@ const Leads = () => {
     setIsBulkStageModalOpen(false);
     setIsBulkAssignModalOpen(false);
   };
+
+  // More than one pipeline: show the pipeline filter and column, and name the pipeline next to each stage
+  const multiPipeline = pipelines.length > 1;
+  const columnCount = 6 + (canSelect ? 1 : 0) + (multiPipeline ? 1 : 0);
+  const stageGroups = useMemo(() => {
+    if (filters.pipeline_id) return [{ name: '', stages: stages.filter(s => String(s.pipeline_id) === String(filters.pipeline_id)) }];
+    if (pipelines.length < 2) return [{ name: '', stages }];
+    return pipelines
+      .map(p => ({ name: p.name, stages: stages.filter(s => s.pipeline_id === p.id) }))
+      .filter(g => g.stages.length > 0);
+  }, [stages, pipelines, filters.pipeline_id]);
+
+  // A bulk stage change works inside one pipeline: offer that pipeline's stages (and say so when the leads are mixed)
+  const selectedPipelineIds = [...new Set(leads.filter(l => selectedLeads.includes(l.id)).map(l => l.pipeline_id))];
+  const bulkStages = selectedPipelineIds.length === 1 ? stages.filter(s => s.pipeline_id === selectedPipelineIds[0]) : stages;
+  const bulkStageMixed = isBulkStageModalOpen && selectedPipelineIds.length > 1;
 
   const hasActiveFilters = !!(searchQuery || dateRange.startDate || dateRange.endDate || searchParams.toString());
 
@@ -455,7 +486,7 @@ const Leads = () => {
             </div>
             <div style={{ fontWeight: '800', color: colors.primary, fontSize: '12px', flexShrink: 0 }}>{lead.lead_score}%</div>
           </div>
-          <div style={{ fontSize: '13px', color: colors.textSub, marginBottom: '12px', overflowWrap: 'anywhere' }}>{lead.company || 'No Course'}</div>
+          <div style={{ fontSize: '13px', color: colors.textSub, marginBottom: '12px', overflowWrap: 'anywhere' }}>{lead.company || 'No Course'}{multiPipeline && lead.pipeline_name ? ` · ${lead.pipeline_name}` : ''}</div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <StatusBadge isAtRisk={lead.is_at_risk} lastContacted={lead.last_contacted_at} isFinal={lead.is_final} />
             <Link to={`/leads/${lead.id}`} aria-label={`Open ${lead.name || 'lead'}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minWidth: '36px', minHeight: '36px' }}><ChevronRight size={18} color={colors.textSub} /></Link>
@@ -499,7 +530,7 @@ const Leads = () => {
         </div>
       </header>
 
-      <LeadModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onRefresh={fetchLeads} />
+      <LeadModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onRefresh={fetchLeads} defaultPipelineId={filters.pipeline_id || null} />
 
       {/* Main Table Card */}
       <div className="glass-card" style={{ padding: 0, border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background: 'white', boxShadow: '0 1px 3px 0 rgba(0,0,0,0.05)' }}>
@@ -536,15 +567,39 @@ const Leads = () => {
               style={{ overflow: 'hidden', background: '#f8fafc', borderBottom: '1px solid #f1f5f9' }}
             >
               <div style={{ padding: '24px', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
+                {multiPipeline && (
+                  <div style={{ minWidth: '200px', flex: 1 }}>
+                    <label htmlFor="leads-filter-pipeline" style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>PIPELINE</label>
+                    <PipelineSelect
+                      id="leads-filter-pipeline"
+                      pipelines={pipelines}
+                      allowAll
+                      value={filters.pipeline_id}
+                      style={{ width: '100%', background: 'white' }}
+                      onChange={value => {
+                        // A stage belongs to one pipeline, so the stage filter starts again
+                        const newParams = new URLSearchParams(searchParams);
+                        if (value) newParams.set('pipeline_id', value); else newParams.delete('pipeline_id');
+                        newParams.delete('stage');
+                        navigate(`/leads?${newParams.toString()}`);
+                      }}
+                    />
+                  </div>
+                )}
+
                 <div style={{ minWidth: '200px', flex: 1 }}>
-                  <label style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>PIPELINE STAGE</label>
-                  <select className="glass-input" style={{ width: '100%', background: 'white' }} value={filters.stage} onChange={e => {
+                  <label htmlFor="leads-filter-stage" style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>STAGE</label>
+                  <select id="leads-filter-stage" className="glass-input" style={{ width: '100%', background: 'white' }} value={filters.stage} onChange={e => {
                     const newParams = new URLSearchParams(searchParams);
                     if (e.target.value) newParams.set('stage', e.target.value); else newParams.delete('stage');
                     navigate(`/leads?${newParams.toString()}`);
                   }}>
                     <option value="">All Stages</option>
-                    {stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {stageGroups.map(group => (
+                      group.name
+                        ? <optgroup key={group.name} label={group.name}>{group.stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>
+                        : group.stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)
+                    ))}
                   </select>
                 </div>
 
@@ -687,6 +742,7 @@ const Leads = () => {
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Health</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Contact</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Value</th>
+                  {multiPipeline && <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Pipeline</th>}
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Current Stage</th>
                   <th style={{ padding: '16px' }}><span style={visuallyHidden}>Actions</span></th>
                 </tr>
@@ -694,10 +750,10 @@ const Leads = () => {
               <tbody>
                 {loading ? (
                   Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i}><td colSpan="7" style={{ padding: '20px' }}><div className="animate-pulse" style={{ height: '40px', background: '#f1f5f9', borderRadius: '8px' }}></div></td></tr>
+                    <tr key={i}><td colSpan={columnCount} style={{ padding: '20px' }}><div className="animate-pulse" style={{ height: '40px', background: '#f1f5f9', borderRadius: '8px' }}></div></td></tr>
                   ))
                 ) : leads.length === 0 ? (
-                  <tr><td colSpan="7" style={{ padding: 0 }}>{renderEmptyState()}</td></tr>
+                  <tr><td colSpan={columnCount} style={{ padding: 0 }}>{renderEmptyState()}</td></tr>
                 ) : leads.map((lead) => (
                   <tr
                     key={lead.id}
@@ -754,6 +810,9 @@ const Leads = () => {
                     <td style={{ padding: '16px' }}>
                       <div style={{ fontWeight: '800', color: '#0f172a', fontSize: '15px' }}>₹{(parseFloat(lead.deal_value) || 0).toLocaleString('en-IN')}</div>
                     </td>
+                    {multiPipeline && (
+                      <td style={{ padding: '16px', fontSize: '13px', color: '#334155', fontWeight: '500' }}>{lead.pipeline_name || '—'}</td>
+                    )}
                     <td style={{ padding: '16px' }}>
                       <span style={{
                         padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '700',
@@ -966,6 +1025,11 @@ const Leads = () => {
         }
       >
         <p style={{ color: colors.textSub, marginBottom: '16px', fontSize: '14px' }}>This will affect {selectedLeads.length} selected record{selectedLeads.length === 1 ? '' : 's'}.</p>
+        {bulkStageMixed && (
+          <p role="alert" className="ui-field-error" style={{ marginBottom: '12px' }}>
+            The selected leads are in different pipelines, and a stage belongs to one pipeline. Select leads from one pipeline to change their stage.
+          </p>
+        )}
         <label htmlFor="bulk-target" style={{ display: 'block', fontSize: '13px', fontWeight: '600', marginBottom: '6px', color: colors.textMain }}>
           {isBulkStageModalOpen ? 'Target stage' : 'Assign to'}
         </label>
@@ -977,7 +1041,7 @@ const Leads = () => {
           onChange={e => isBulkStageModalOpen ? setTargetStageId(e.target.value) : setTargetUserId(e.target.value)}
         >
           <option value="">Choose target...</option>
-          {(isBulkStageModalOpen ? stages : users).map(item => (
+          {(isBulkStageModalOpen ? (bulkStageMixed ? [] : bulkStages) : users).map(item => (
             <option key={item.id} value={item.id}>
               {isBulkStageModalOpen ? item.name : `${item.username}${item.role_name ? ` (${item.role_name})` : ''}`}
             </option>

@@ -16,6 +16,8 @@ import { asList } from '../api/lists';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
+import ChangePipelineDialog from '../features/pipelines/ChangePipelineDialog';
+import { nextOpenStage, pipelinesApi } from '../api/pipelines';
 import Dialog from '../components/ui/Dialog';
 import StudentPanel from '../components/StudentPanel';
 import { confirmDialog } from '../components/ui/confirm';
@@ -42,6 +44,7 @@ const LeadDetails = () => {
   const canDeleteDocuments = can('documents.delete');
   const canViewCalls = can('calls.view');
   const canViewAudit = can('audit.view');
+  const canChangePipeline = can('leads.change_pipeline');
   // The catalog has no audit-delete code; deleting audit history stays superuser-only.
   const canDeleteAudit = Boolean(user?.is_superuser);
   const [lead, setLead] = useState(null);
@@ -68,6 +71,8 @@ const LeadDetails = () => {
   const [savingDealValue, setSavingDealValue] = useState(false);
   const [savingAssignee, setSavingAssignee] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isPipelineDialogOpen, setIsPipelineDialogOpen] = useState(false);
+  const [pipelineFields, setPipelineFields] = useState([]);
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
   const [age, setAge] = useState('');
   const [place, setPlace] = useState('');
@@ -199,6 +204,12 @@ const LeadDetails = () => {
 
     const leadData = leadRes.value.data;
     setLead(leadData);
+    // The extra fields of this lead's pipeline (the "Custom Information" block follows them, in their order)
+    if (leadData.pipeline_id) {
+      pipelinesApi.fields(leadData.pipeline_id)
+        .then((list) => { if (mountedRef.current) setPipelineFields(list); })
+        .catch(() => { if (mountedRef.current) setPipelineFields([]); });
+    }
     setDealValue(leadData.deal_value || '0.00');
     setAssignedTo(leadData.assigned_to || '');
     setAge(leadData.age || '');
@@ -238,6 +249,8 @@ const LeadDetails = () => {
   };
 
   const leadKind = lead?.stage_kind ?? stages.find(s => String(s.id) === String(lead?.stage))?.kind ?? 'open';
+  // A lead only ever moves between the stages of its own pipeline
+  const pipelineStages = stages.filter(s => String(s.pipeline_id) === String(lead?.pipeline_id));
   const isExitLead = EXIT_KINDS.includes(leadKind);
   const isClosedLead = CLOSED_KINDS.includes(leadKind);
   // Follow-ups are blocked on exit stages unless the user may work closed leads
@@ -258,8 +271,9 @@ const LeadDetails = () => {
     if (EXIT_KINDS.includes(targetStage.kind)) return null; // exit stages are always selectable
     const currentStageObj = stages.find(s => String(s.id) === String(lead.stage));
     if (!currentStageObj) return null;
-    // Only the immediate next stage (current order + 1)
-    if (targetStage.order !== currentStageObj.order + 1) return 'You can only move to the next sequential stage.';
+    // Only the next stage of this lead's pipeline (gaps in the numbering do not matter)
+    const expected = nextOpenStage(currentStageObj, stages);
+    if (!expected || String(targetStage.id) !== String(expected.id)) return 'You can only move to the next stage of this pipeline.';
     return null;
   };
   const isStageUpdateDisabled = (targetStage) => Boolean(stageMoveBlockedReason(targetStage));
@@ -617,6 +631,22 @@ const LeadDetails = () => {
   };
   const inSharedQueue = !lead.assigned_to && !isExitLead && !isClosedLead && (canEditLead || canChangeStage);
 
+  // The extra fields of this lead's pipeline, grouped by section, each with the value the lead has
+  // (values saved for another pipeline's fields stay stored but are not shown)
+  const valueByField = new Map((lead.custom_values || []).map(v => [String(v.field), v.value]));
+  const customValueText = (field) => {
+    const raw = valueByField.get(String(field.id)) ?? '';
+    if (field.field_type === 'checkbox') return raw === '' ? '' : (String(raw).toLowerCase() === 'true' ? 'Yes' : 'No');
+    return raw;
+  };
+  const customInfoGroups = [];
+  pipelineFields.forEach(field => {
+    const name = field.section || '';
+    let group = customInfoGroups.find(g => g.name === name);
+    if (!group) { group = { name, fields: [] }; customInfoGroups.push(group); }
+    group.fields.push(field);
+  });
+
   return (
     <div className="page-container" style={{ maxWidth: '1400px', margin: '0 auto' }}>
       {inSharedQueue && (
@@ -668,7 +698,7 @@ const LeadDetails = () => {
                   <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 0' }} />
                   <p style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text-secondary)', padding: '8px 12px', textTransform: 'uppercase', margin: 0 }}>Change Stage</p>
                   <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                    {stages.map(s => {
+                    {pipelineStages.map(s => {
                       const isDisabled = updatingStage || lead.stage === s.id || isStageUpdateDisabled(s);
                       return (
                         <button 
@@ -776,6 +806,17 @@ const LeadDetails = () => {
         </motion.div>
       )}
 
+      {lead.missing_required?.length > 0 && (
+        <div role="note" aria-label="Missing required details" style={{ marginBottom: '24px', padding: '12px 16px', background: 'var(--warning-soft, #fef3c7)', border: '1px solid #fde68a', borderRadius: '12px', color: '#78350f', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+          <span>
+            <strong>Missing required details:</strong> {lead.missing_required.map(m => m.label).join(', ')}.
+          </span>
+          {canEditLead && (
+            <button type="button" className="btn-secondary" onClick={() => setIsEditModalOpen(true)} style={{ padding: '6px 14px' }}>Fill them in</button>
+          )}
+        </div>
+      )}
+
       <div className="lead-details-grid">
         {/* Left Column: Profile */}
         <motion.div 
@@ -833,7 +874,7 @@ const LeadDetails = () => {
                       backgroundPosition: 'right 8px center',
                     }}
                   >
-                    {stages.map((s) => (
+                    {pipelineStages.map((s) => (
                       <option 
                         key={s.id} 
                         value={s.id}
@@ -873,6 +914,28 @@ const LeadDetails = () => {
                 }}>
                   {lead.campaign_name || 'Direct Lead'}
                 </span>
+                {lead.pipeline_name && (
+                  <span style={{ 
+                    fontSize: '11px', 
+                    fontWeight: '700', 
+                    padding: '4px 10px', 
+                    borderRadius: '12px', 
+                    background: 'rgba(99, 102, 241, 0.1)', 
+                    color: '#4338ca'
+                  }}>
+                    Pipeline: {lead.pipeline_name}
+                  </span>
+                )}
+                {canChangePipeline && (
+                  <button
+                    type="button"
+                    onClick={() => setIsPipelineDialogOpen(true)}
+                    className="btn-text"
+                    style={{ fontSize: '12px', fontWeight: '700', color: 'var(--brand-blue)', padding: '2px 6px' }}
+                  >
+                    Change pipeline
+                  </button>
+                )}
               </div>
 
               {lead.ai_status_summary && (
@@ -1138,16 +1201,28 @@ const LeadDetails = () => {
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {lead.custom_values?.length > 0 ? (
-                lead.custom_values.map(val => (
-                  <div key={val.id}>
-                    <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>{val.field_label}</p>
-                    <p style={{ fontSize: '14px', fontWeight: '500', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{val.value}</p>
+              {pipelineFields.length > 0 ? (
+                customInfoGroups.map(group => (
+                  <div key={group.name || 'custom-information'} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    {group.name && <h4 style={{ fontSize: '12px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-secondary)', margin: 0 }}>{group.name}</h4>}
+                    {group.fields.map(field => {
+                      const missing = lead.missing_required?.some(m => String(m.field_id) === String(field.id));
+                      const shown = customValueText(field);
+                      return (
+                        <div key={field.id}>
+                          <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                            {field.label}
+                            {missing && <span style={{ color: '#b45309', fontWeight: '700' }}> · required, not filled in yet</span>}
+                          </p>
+                          <p style={{ fontSize: '14px', fontWeight: '500', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown || '—'}</p>
+                        </div>
+                      );
+                    })}
                   </div>
                 ))
               ) : (
                 <div style={{ padding: '16px', background: 'var(--bg-tertiary)', borderRadius: '8px', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '13px' }}>
-                  No custom fields defined.
+                  {lead.pipeline_name ? `The ${lead.pipeline_name} pipeline has no extra fields.` : 'No custom fields defined.'}
                 </div>
               )}
             </div>
@@ -1763,6 +1838,15 @@ const LeadDetails = () => {
           editLead={lead}
           stages={stages}
           users={users}
+        />
+      )}
+
+      {canChangePipeline && (
+        <ChangePipelineDialog
+          open={isPipelineDialogOpen}
+          lead={lead}
+          onClose={() => setIsPipelineDialogOpen(false)}
+          onDone={() => { setIsPipelineDialogOpen(false); fetchData(); }}
         />
       )}
 
