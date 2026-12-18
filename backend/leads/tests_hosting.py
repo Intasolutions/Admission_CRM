@@ -349,3 +349,26 @@ class PasswordGuardTests(SimpleTestCase):
 
     def test_the_admin_password_alone_is_not_checked(self):
         self.check({'SEED_ADMIN_PASSWORD': 'admin123'})
+
+
+class BootOrderTests(CRMTestCase):
+    """deploy_boot.main: the extra Admin survives a failure in the demo step; the demo step still rolls back whole."""
+
+    ENV = {'SEED_DEMO_DATA': 'true', 'DEMO_PASSWORD': 'Str0ng-Demo-Pass-7',
+           'SEED_ADMIN_USERNAME': 'demoadmin', 'SEED_ADMIN_PASSWORD': 'Str0ng-Admin-Pass-7'}
+
+    def test_a_failing_demo_step_keeps_the_new_admin_and_leaves_no_demo_people(self):
+        import os
+        import deploy_boot
+        from django.contrib.auth.models import User
+
+        def fail_halfway():
+            User.objects.create_user('half.made', password='x')      # something the demo step had already written
+            raise RuntimeError('boom')
+
+        with patch.dict(os.environ, self.ENV), override_settings(SECURE_SSL_REDIRECT=True), \
+                patch.object(deploy_boot.seed_demo_data, 'run', side_effect=fail_halfway):
+            with self.assertRaises(RuntimeError):
+                deploy_boot.main()
+        self.assertTrue(User.objects.filter(username='demoadmin').exists())
+        self.assertFalse(User.objects.filter(username='half.made').exists())

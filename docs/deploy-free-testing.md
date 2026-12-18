@@ -33,7 +33,7 @@ I did not check Neon's or Cloudinary's terms for commercial use, and free plans 
 | `backend/deploy_boot.py` | End of the build: stops it if debug is on or no hosted database is set, checks the Cloudinary keys, adds the admin login, lead stages and demo data **only if missing** |
 | `backend/core/deploy_config.py`, `backend/core/settings.py` | Read `DATABASE_URL` (Neon) and `CLOUDINARY_URL`; trust the Render address automatically; `DJANGO_SERVE_STATIC=True` styles the Django admin |
 | `backend/leads/storage.py` | The private Cloudinary file storage |
-| `backend/leads/tests_hosting.py` | 32 tests: the database address, the storage, the real upload, download and delete endpoints with Cloudinary as the disk, the Render build guard, the extra Admin login, and the password check |
+| `backend/leads/tests_hosting.py` | 33 tests: the database address, the storage, the real upload, download and delete endpoints with Cloudinary as the disk, the Render build guard, the extra Admin login, and the password check |
 | `frontend/vercel.json` | Makes page addresses such as `/leads` open the app instead of a 404 |
 | `seed_data.py`, `seed_demo_data.py` | Read `SEED_ADMIN_PASSWORD` / `DEMO_PASSWORD` when set, so the public site does not use `admin123` / `Demo@12345`. Unset (local runs) they behave as before |
 
@@ -91,7 +91,7 @@ The first-time seed only creates `admin` when the database has no users at all. 
 
 | Add | Effect |
 |---|---|
-| `SEED_ADMIN_USERNAME` = `demoadmin` and `SEED_ADMIN_PASSWORD` = a password you choose | Adds an Admin login with that name, **only if no user has it**. An existing user is never changed, so repeating the deploy does nothing |
+| `SEED_ADMIN_USERNAME` = `demoadmin` and `SEED_ADMIN_PASSWORD` = a password you choose | Adds an Admin login with that name, **only if no user has it**. An existing user is never changed, so repeating the deploy does nothing. It is saved before the demo step, so a failed demo step does not take it away |
 | `SEED_DEMO_DATA` = `true` and `DEMO_PASSWORD` = a password you choose | Adds the demo people and about 70 leads, **only if the demo people are not there yet**, in one transaction (a failure adds nothing and stops the build with the reason). The demo people's usernames are in `docs/demo-data.md` |
 
 Afterwards the password variables can be removed; nothing reads them again once the users exist. To change a password later, use the app. Demo data is added on top of whatever the database holds, so on a database with real records use it only if that is what you want.

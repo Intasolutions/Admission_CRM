@@ -137,9 +137,12 @@ def main():
     # The demo seeder drives the real API inside this process over plain http, so the
     # "redirect http to https" rule (meant for the public site) must not answer it.
     settings.SECURE_SSL_REDIRECT = False
+    # The Admin login is made first and saved on its own, so a problem in the (long) demo step never leaves the
+    # database without a login you know. seed() is repeated by the demo step; that is harmless.
+    seed()
+    ensure_admin()
     with transaction.atomic():
-        seed_demo_data.run()    # starts with seed() itself
-        ensure_admin()
+        seed_demo_data.run()
 
 
 if __name__ == '__main__':
