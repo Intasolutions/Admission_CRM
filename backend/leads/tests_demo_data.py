@@ -11,6 +11,10 @@ So is the Phase 10 part ("a campaign is connected to a pipeline, and the pipelin
 "Weekend Batch" made from some of the Admissions stages, its campaign and leads, a second campaign that shares the Short
 Diploma pipeline, a campaign whose pipeline was changed (its leads moved along), and one old lead that does not match its
 campaign. It can be added to a database that already has Short Diploma (the live demo), safely and only once.
+
+And the Phase 11 part (the Stage library): every demo stage is linked to a library stage, a few library stages are not used
+by any pipeline, and one library stage was changed after it was copied (its copies "look different"). It can be added to a
+database that has the older demo data but no library, safely and only once.
 """
 import contextlib
 import io
@@ -26,7 +30,7 @@ import seed_demo_data
 from . import pipeline_fields
 from .models import (
     Activity, Campaign, Course, CustomField, IncentiveAccrual, IncentiveEntry, Lead, LeadAuditLog, LeadStage, LedgerEntry,
-    Pipeline, PipelineField, Reminder, StudentAccount,
+    LibraryStage, Pipeline, PipelineField, Reminder, StudentAccount,
 )
 
 SCREENS = {
@@ -35,7 +39,7 @@ SCREENS = {
               'lost-vault/', 'incentives/master/', 'incentives/pending/', 'incentives/needs-allocation/',
               'incentives/ledger/', 'courses/', 'colleges/', 'workflows/', 'users/', 'roles/', 'custom-fields/',
               'audit-logs/', 'reminders/', 'leads/marketer_analytics/', 'stages/', 'lost-reasons/',
-              'pipelines/', 'pipeline-fields/'],
+              'pipelines/', 'pipeline-fields/', 'stage-library/'],
     'meera.manager': ['leads/', 'dashboard/overview/', 'reports/funnel/', 'internal-tasks/'],
     'rahul.sales': ['leads/', 'leads/pipeline_stats/', 'dashboard/overview/', 'reminders/', 'incentives/my/'],
     'tara.sales': ['leads/', 'leads/pipeline_stats/', 'dashboard/overview/', 'reminders/', 'incentives/my/', 'pipelines/', 'stages/'],
@@ -54,6 +58,7 @@ WEEKEND = 'Weekend Batch Open Day'
 AUTUMN = 'Autumn Trial Intake'
 OLD_LEAD = 'Harini Subramanian'     # the one lead made as old data would be: in Admissions, but its campaign uses Short Diploma
 PHASE10_CAMPAIGNS = [WEEKEND, EVENING, AUTUMN]
+UNUSED_LIBRARY = ['Campus Visit', 'Parent Meeting', 'Scholarship Review']   # library stages no demo pipeline uses
 
 
 def login(username):
@@ -531,6 +536,83 @@ class DemoDataTests(TestCase):
         for lead in Lead.objects.select_related('stage'):
             self.assertEqual(lead.stage.pipeline_ref_id, lead.pipeline_id)
         self.assertFalse(seed_demo_data.run())                          # and a repeat changes nothing
+
+    # ── the Stage library (Phase 11) ─────────────────────────────────────────
+    def test_every_demo_stage_is_linked_to_the_stage_library(self):
+        self.assertFalse(LeadStage.objects.filter(library_stage__isnull=True).exists())
+        # one library stage can be used by several pipelines, and no pipeline has the same library stage twice
+        entry = LibraryStage.objects.get(name='Counseling Done', kind='open', team='sales')
+        self.assertEqual(sorted(entry.copies.values_list('pipeline_ref__name', flat=True)), ['Admissions', 'Weekend Batch'])
+        self.assertEqual(LibraryStage.objects.get(name='New Lead').copies.count(), 2)
+        self.assertGreaterEqual(LibraryStage.objects.get(name='Lost').copies.count(), 3)    # every pipeline has its Lost stage
+        for stage in LeadStage.objects.select_related('library_stage'):
+            self.assertTrue(stage.library_stage.copies.filter(pipeline_ref_id=stage.pipeline_ref_id).count() == 1, stage.name)
+
+    def test_some_library_stages_are_not_used_by_any_pipeline(self):
+        admin = login('admin')
+        found = rows_of(admin.get('/api/stage-library/?unused=true'))
+        self.assertEqual(sorted(row['name'] for row in found), sorted(UNUSED_LIBRARY))
+        for row in found:
+            self.assertEqual((row['used_in_count'], row['differs_count']), (0, 0))
+        # the search finds them, and a stage a pipeline already has is marked for that pipeline
+        self.assertEqual(rows_of(admin.get('/api/stage-library/?q=campus'))[0]['name'], 'Campus Visit')
+        home = Pipeline.objects.get(is_default=True)
+        marked = {row['name']: row['in_pipeline'] for row in rows_of(admin.get(f'/api/stage-library/?pipeline_id={home.id}'))}
+        self.assertTrue(marked['New Lead'])
+        self.assertFalse(marked['Campus Visit'])
+
+    def test_one_library_stage_was_changed_so_its_copies_look_different_and_the_update_has_a_preview(self):
+        admin = login('admin')
+        entry = LibraryStage.objects.get(name='Counseling Done', kind='open', team='sales')
+        self.assertEqual((entry.color, entry.partner_label), ('#0ea5e9', 'Counselling session completed'))
+        row = next(r for r in rows_of(admin.get('/api/stage-library/?q=Counseling')) if r['id'] == entry.id)
+        self.assertEqual((row['used_in_count'], row['differs_count']), (2, 2))
+        preview = admin.post(f'/api/stage-library/{entry.id}/update_pipelines/', {'dry_run': True}, format='json').json()
+        self.assertEqual(preview['stages_to_change'], 2)
+        self.assertEqual(sorted(r['pipeline_name'] for r in preview['copies']), ['Admissions', 'Weekend Batch'])
+        changed = {c['field'] for r in preview['copies'] for c in r['changes']}
+        self.assertIn('color', changed)
+        self.assertGreater(preview['leads_in_those_stages'], 0)
+        # and nothing else is out of step by accident, except the renamed copy "First call" (its name differs on purpose)
+        others = [r for r in rows_of(admin.get('/api/stage-library/')) if r['id'] != entry.id and r['differs_count']]
+        self.assertEqual([r['name'] for r in others], ['Contact Initiated'])
+
+    @staticmethod
+    def _remove_phase11():
+        """Turn the seeded database back into one that has the older demo data but no Stage library at all."""
+        LibraryStage.objects.all().delete()       # the stages stay, only their link is cleared
+
+    def test_the_stage_library_part_can_be_added_to_a_database_that_has_the_older_demo_data(self):
+        self._remove_phase11()
+        self.assertEqual(LeadStage.objects.filter(library_stage__isnull=True).count(), LeadStage.objects.count())
+        before = self._snapshot()
+        # a failure at the last step leaves everything as it was, the stages the earlier steps linked or added included
+        out = io.StringIO()
+        with mock.patch.object(seed_demo_data, 'LIB_CHANGED', 'No Such Stage'), contextlib.redirect_stdout(out):
+            self.assertFalse(seed_demo_data.run())
+        self.assertIn('Could not add the Stage library demo part', out.getvalue())
+        self.assertIn('The existing demo data was not changed', out.getvalue())
+        self.assertFalse(LibraryStage.objects.exists())
+        self.assertFalse(LeadStage.objects.filter(library_stage__isnull=False).exists())
+        self.assertEqual(before, self._snapshot())
+        # the real run adds it, and no lead, campaign, pipeline or stage is added with it
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn('The Stage library demo part is added', out.getvalue())
+        self.assertEqual(before, self._snapshot())
+        self.assertFalse(LeadStage.objects.filter(library_stage__isnull=True).exists())
+        self.assertEqual(sorted(LibraryStage.objects.filter(copies__isnull=True).values_list('name', flat=True)), sorted(UNUSED_LIBRARY))
+        entry = LibraryStage.objects.get(name='Counseling Done', kind='open', team='sales')
+        self.assertEqual(entry.color, '#0ea5e9')
+        self.assertEqual(entry.copies.count(), 2)
+        library_before = sorted(LibraryStage.objects.values_list('id', 'name', 'color', 'partner_label'))
+        # and a second run adds nothing, whatever it prints
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(seed_demo_data.run())
+        self.assertIn('Demo data is already in this database', out.getvalue())
+        self.assertEqual(library_before, sorted(LibraryStage.objects.values_list('id', 'name', 'color', 'partner_label')))
 
     @staticmethod
     def _remove_phase10():

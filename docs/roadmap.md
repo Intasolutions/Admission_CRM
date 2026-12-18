@@ -524,12 +524,13 @@ The owner's rule: **a campaign is connected to a pipeline and the pipeline has t
 the old stages; changing a campaign's pipeline moves its leads along (preview first, Admin only). Plan, decisions and test
 scenarios: `docs/plan-campaign-stages.md`; progress: the Phase 10 checklist in `docs/PROGRESS.md`.
 
-### Phase 11 — Stage library (PLANNED 18 Dec 2026, waiting for the go-ahead; branches `feat/stage-library-l1` to `-l3`)
+### Phase 11 — Stage library (BUILT 18 Dec 2026, waiting for the owner to test; branches `feat/stage-library-l1` to `-l3`)
 
 The owner's rule: **stages are searchable and addable, and can be shared across pipelines.** One Stage library; a pipeline's
 stages are linked copies of library stages (each pipeline keeps its own order, forecast % and rules); single stages only, no
 ready-made sets; a change to a library stage reaches the pipelines only when Admin presses Update pipelines after a preview
-(never the type, team, order or forecast %). Plan, decisions and test scenarios: `docs/plan-stage-library.md`.
+(never the type, team, order or forecast %). Plan, decisions and test scenarios: `docs/plan-stage-library.md` (section 8: what was decided while building).
+Built in three steps: L1 backend (migrations 0052 and 0053, `/api/stage-library/`, add from the library, update with a preview), L2 screens (Settings > Stage library, the Add Stage search, Update pipelines), L3 demo data and docs. 605 backend tests, 150 browser tests in 12 specs.
 
 ## 5. Summary schedule (one developer, indicative)
 
@@ -546,7 +547,7 @@ ready-made sets; a change to a library stage reaches the pipelines only when Adm
 | 8 | WhatsApp and AI | Separate plan |
 | 9 | Multiple pipelines and fields per pipeline | DONE (built in five stacked steps P1 to P5) |
 | 10 | Campaign, pipeline, stages (campaigns own a pipeline, leads stay linked) | DONE (C1 rules, C2 screens, C3 finish; needs owner review) |
-| 11 | Stage library (searchable stages, linked copies in pipelines, update together) | PLANNED (L1 backend, L2 screens, L3 finish) |
+| 11 | Stage library (searchable stages, linked copies in pipelines, update together) | DONE (L1 backend, L2 screens, L3 finish; needs owner review) |
 
 Phases 3 and 4 can run in parallel with two developers. Phase 1 must finish first because every later phase depends on its visibility rules.
 

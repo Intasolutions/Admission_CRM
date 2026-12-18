@@ -8,7 +8,9 @@ The one exception: a database that already holds the older demo data but not the
 parts added, one after the other: the second pipeline ("Short Diploma", with its own stages, fields, courses,
 campaign and leads), then the Phase 10 part ("Campaign > Pipeline > Stages": the third pipeline "Weekend Batch"
 made from some of the Admissions stages, three more campaigns, a shared pipeline, one old lead that does not match
-its campaign and a campaign whose pipeline was changed). If a part fails the older data is left exactly as it was.
+its campaign and a campaign whose pipeline was changed), then the Phase 11 part (the Stage library: every stage linked to a library
+entry, a few library stages no pipeline uses yet, and one library stage that was changed so its copies "look different").
+If a part fails the older data is left exactly as it was.
 
 Everything is created through the real API, in-process, as the right person (a Sales rep moves their
 own lead, Paperwork does the paperwork stages, Finance pays, ...). So every business rule runs: proof
@@ -43,8 +45,9 @@ from leads.models import (  # noqa: E402
     Activity, Brochure, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
     LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Pipeline, Reminder, Role,
     SplitRule, UserProfile, Workflow, WorkflowLog, IncentiveAccrual, IncentiveAllocation,
-    IncentiveEntry,
+    IncentiveEntry, LibraryStage,
 )
+from leads import stage_library  # noqa: E402
 from seed_data import seed  # noqa: E402
 
 PASSWORD = os.environ.get('DEMO_PASSWORD') or 'Demo@12345'  # DEMO_PASSWORD: public test deployments only
@@ -134,6 +137,22 @@ WB_CAMPAIGN = 'Weekend Batch Open Day'
 SD_SECOND_CAMPAIGN = 'Skill Up: Evening Classes'
 AUTUMN_CAMPAIGN = 'Autumn Trial Intake'
 OLD_LEAD_NAME = 'Harini Subramanian'
+
+# The Phase 11 demo: the Stage library. Every demo pipeline stage is linked to a library stage (in several pipelines the
+# same library stage is "used in N pipelines"); three library stages no pipeline uses yet (so "not used in any pipeline"
+# and "add from the library" have something to show); and one library stage changed AFTER it was copied, so its copies in
+# Admissions and Weekend Batch "look different" and the Update pipelines preview has content. Nothing here adds a lead.
+LIB_MARKER = 'Campus Visit'          # the top-up on an older database is keyed on this library stage
+LIB_UNUSED = [
+    {'name': LIB_MARKER, 'color': '#0ea5e9', 'probability': 45, 'kind': 'open', 'team': 'sales',
+     'partner_label': 'Visiting the campus', 'student_label': 'Campus visit'},
+    {'name': 'Parent Meeting', 'color': '#f59e0b', 'probability': 55, 'kind': 'open', 'team': 'sales',
+     'partner_label': 'Meeting the family', 'student_label': 'Family meeting'},
+    {'name': 'Scholarship Review', 'color': '#8b5cf6', 'probability': 65, 'kind': 'open', 'team': 'paperwork',
+     'partner_label': 'Scholarship being checked', 'student_label': 'Scholarship review', 'student_step': 4},
+]
+LIB_CHANGED = 'Counseling Done'      # an Admissions stage that Weekend Batch also has
+LIB_CHANGES = {'color': '#0ea5e9', 'partner_label': 'Counselling session completed'}
 
 _state = {'phone': 9800000100, 'name': 0, 'ages': {}}
 _clients = {}
@@ -1242,11 +1261,47 @@ def add_phase10_to_existing_data():
     return True
 
 
+def phase11_demo():
+    """The Phase 11 demo: link every demo stage to the Stage library (stages made through the API are not linked yet), add the
+    library stages nobody uses yet, and change one library stage so its copies differ. All through the API as Admin."""
+    if not User.objects.filter(username='admin').exists():
+        raise RuntimeError("The Admin login is missing, so the Stage library demo cannot be added.")
+    stage_library.link_existing_stages(LeadStage, LibraryStage)
+    for entry in LIB_UNUSED:
+        call('admin', 'post', 'stage-library/', entry, expect=(201,))
+    changed = LibraryStage.objects.filter(name=LIB_CHANGED, kind='open', team='sales', is_archived=False).first()
+    if changed is None:
+        raise RuntimeError(f"The library stage '{LIB_CHANGED}' is missing, so the Stage library demo cannot be added.")
+    call('admin', 'patch', f'stage-library/{changed.id}/', LIB_CHANGES)
+
+
+def add_phase11_to_existing_data():
+    """A database that has the older demo data but not the Stage library part, for example the live demo: add just that part,
+    in a savepoint. If anything goes wrong the older data is left exactly as it was and the reason is printed. Keyed on the
+    library stage 'Campus Visit': a second run adds nothing."""
+    if LibraryStage.objects.filter(name__iexact=LIB_MARKER).exists():
+        return False
+    print('Adding the Stage library demo (linked stages, three unused library stages, one changed library stage) to the demo data already in this database...')
+    prepare()
+    try:
+        with transaction.atomic():
+            phase11_demo()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f'Could not add the Stage library demo part ({error!r}). The existing demo data was not changed.')
+        return False
+    print('The Stage library demo part is added. Look at Settings > Stage library; what to look at is listed in docs/demo-data.md.')
+    return True
+
+
 def add_to_existing_data():
     """The older demo data is already here: add whichever newer parts are missing, one after the other."""
     added = add_short_diploma_to_existing_data()
     added = add_phase10_to_existing_data() or added
-    if not added and Pipeline.objects.filter(name=SD_NAME).exists() and Pipeline.objects.filter(name=WB_NAME).exists():
+    added = add_phase11_to_existing_data() or added
+    if added:
+        stage_library.link_existing_stages(LeadStage, LibraryStage)   # stages an earlier part made through the API (safe to repeat)
+    if (not added and Pipeline.objects.filter(name=SD_NAME).exists() and Pipeline.objects.filter(name=WB_NAME).exists()
+            and LibraryStage.objects.filter(name__iexact=LIB_MARKER).exists()):
         print('Demo data is already in this database. To start again run reset_local_db.py.')
     return added
 
@@ -1282,7 +1337,8 @@ def run():
     internal_work()
     automation(courses)
     with workflows_paused():
-        phase10_demo()           # last, so the older data above is exactly what it was before this part existed
+        phase10_demo()           # after the older data, so that is exactly what it was before this part existed
+    phase11_demo()               # last: links every demo stage to the Stage library, then adds / changes library stages
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()

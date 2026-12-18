@@ -1,7 +1,8 @@
-# Plan: a stage library you can search, add from, and share across pipelines (OWNER ANSWERED, waiting for the go-ahead)
+# Plan: a stage library you can search, add from, and share across pipelines (BUILT 18 Dec 2026 in three steps L1 to L3, waiting for the owner to test)
 
 Written for the owner. Same working rules as before: phase by phase, you approve each phase, every old test stays green,
-`docs/PROGRESS.md` is updated at the end of each phase. Nothing in this plan is built yet.
+`docs/PROGRESS.md` is updated at the end of each phase. **Built on 18 Dec 2026 (L1 backend, L2 screens, L3 demo data and docs);
+what changed from this plan while building is in section 8 at the end.**
 
 You asked: **the stages should be searchable and addable, you should be able to get a preset, and stages can be shared across
 pipelines.** Your three answers (18 Dec 2026) are built into this plan:
@@ -189,4 +190,18 @@ One branch per phase, stacked, one additive reversible migration.
 | "Used in 3" and an update surprise someone | Nothing is ever pushed without a preview and a confirm; type and team are never pushed |
 | A renamed copy still counts as the library stage | The row shows the name used in each pipeline; **Stop following the library** unlinks it |
 | The automatic step guesses wrong when it groups today's stages | It only merges stages with the same name, type and team; everything else stays separate; it can be undone |
-| Slow search or "used in" counts with many stages | Counts come from one query; the list is paged; tested with a large library |
+| Slow search or "used in" counts with many stages | Counts come from one query; the list is capped at 500 rows (see section 8); tested with a large library |
+
+## 8. What was decided while building (18 Dec 2026)
+
+The plan above is what the owner approved. These details were settled during the build; none of them changes an answer the owner gave.
+
+- **Where an added stage lands.** An open stage goes after the pipeline's last open stage; a converted or other non-exit stage goes after the last non-exit stage (so before Lost / Next Intake / Domestic); a Lost / Next Intake / Domestic stage goes at the very end. Later stages move down by one.
+- **The library list is a capped list, not paged.** `GET /api/stage-library/` returns at most 500 rows, with the search narrowing it. (Section 7 first said "paged".)
+- **What counts as the same library stage.** The name (any capitals), the type and the team together. "Counseling Done" for Sales and "Counseling Done" for Paperwork are two library stages. A pipeline holds a library stage once, and its stage names stay unique inside the pipeline.
+- **A new pipeline starts with the three exit stages.** A tick in the New pipeline dialog, on by default (`start_with_exit_stages` in the API). Because of that the browser spec for pipelines (`09-pipelines.spec.js`) was adjusted on purpose: two checks now look at the open stages only.
+- **What an update can change.** Colour, the words partners see, the words students see, the student step, and the name only when ticked (it is never ticked for you). Never the type, team, order or forecast %. All ticked stages change in one step or none do.
+- **What editing a library stage's type or team does.** Only stages added afterwards; the copies already in pipelines keep theirs.
+- **Archived and used stages.** An archived library stage cannot be added to a pipeline but the pipelines that have it keep it. A library stage that any pipeline uses cannot be deleted (archive it).
+- **People limited to some pipelines** see and update only the copies in pipelines they may use.
+- **Demo data.** Every demo stage is linked; three library stages are unused (Campus Visit, Parent Meeting, Scholarship Review); "Counseling Done" was changed after it was copied, so its two copies look different. The live demo gets the same added at the next deploy (`docs/demo-data.md`).

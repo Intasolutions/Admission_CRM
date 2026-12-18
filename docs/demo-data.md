@@ -15,8 +15,9 @@ Sign out and sign in again afterwards (an old login token can point at a differe
 
 A database that already holds the older demo data (for example the hosted demo) but not Short Diploma gets just that part added the next time
 `seed_demo_data.py` runs (on Render: at the next deploy), and right after it the **Weekend Batch part** (the third pipeline, its campaigns and
-leads, the shared pipeline, the old lead and the changed campaign: "Campaign, pipeline and stages" below) if that is missing too. Each part is
-added only once (a second run changes nothing), and if adding one fails, the older data is left exactly as it was and the reason is printed.
+leads, the shared pipeline, the old lead and the changed campaign: "Campaign, pipeline and stages" below) if that is missing too, and after that the
+**Stage library part** (every stage linked to the library, three library stages nobody uses yet and one changed library stage: "The Stage library" below).
+Each part is added only once (a second run changes nothing), and if adding one fails, the older data is left exactly as it was and the reason is printed.
 The browser tests use their own throw-away database in `frontend/e2e/.tmp`; it is rebuilt on every run and is
 not part of your data.
 
@@ -88,7 +89,7 @@ Where the leads came from (all three pipelines): website inquiry form (5), marke
 | **Settings > Incentives** (Admin) | Courses and their shared amount, the split rule, and "Shares waiting for your decision" (Kritika Reddy and Anjali Bhat, below) |
 | **Reports** | Team & campaigns, Funnel (one pipeline at a time), Lead sources (7 of the 8 sources used), Lost reasons, Payouts, Proof completeness (3 stage changes **without** proof: two Admin moves and one Vault restore; a lead that lands on another pipeline's first stage when Admin moves it, or its campaign, is not counted) |
 | **Campaigns** / **Marketing Analytics** | 9 campaigns, each connected to one pipeline: Admissions (5: Nursing Admissions Drive 2027, Instagram Reels, Diwali Early-Bird (completed), Regional Newspaper Ads (planned, no leads), Parent Seminars (paused, no leads)), Short Diploma (2: Skill Up: Short Diplomas 2027 and Skill Up: Evening Classes), Weekend Batch (2: Weekend Batch Open Day and Autumn Trial Intake). Six are active |
-| **Settings** | Users (incl. an inactive one and Tara, who is limited to one pipeline), Roles & Permissions, Pipelines (Admissions, Short Diploma and Weekend Batch, each with its own stages and fields), Pipeline Stages, Custom Fields (9: 5 for every pipeline, 4 for Short Diploma), Workflows (3 on, 1 off), Integrations (empty: needs outside accounts), Catalog (courses, intakes, one brochure), Lost Reasons, Incentives |
+| **Settings** | Users (incl. an inactive one and Tara, who is limited to one pipeline), Roles & Permissions, Pipelines (Admissions, Short Diploma and Weekend Batch, each with its own stages and fields), Pipeline Stages, **Stage library** (see "The Stage library" below), Custom Fields (9: 5 for every pipeline, 4 for Short Diploma), Workflows (3 on, 1 off), Integrations (empty: needs outside accounts), Catalog (courses, intakes, one brochure), Lost Reasons, Incentives |
 | **Public website** `/site` | 4 colleges and 9 courses (two of them Short Diploma courses, whose inquiry form asks an extra question), with intakes and a brochure. **Riverside Law College** is a draft: it must NOT appear |
 | **Partner portal** / **Student portal** | Log in as the partner or student logins above |
 
@@ -210,6 +211,27 @@ lead page with **Move to its campaign's pipeline** (a reason is required; it lan
 4. On a campaign (for example **Skill Up: Evening Classes**) use **Change pipeline**: it shows a preview (how many leads move, from which stage to which, how many stay) before anything changes. Cancel to leave everything as it is, or confirm and run `npm run db:reset` afterwards for fresh demo data.
 5. Settings > Pipelines > **Weekend Batch**: its stages (the renamed "First call"), its description and the campaigns that use it; a pipeline that a campaign uses cannot be archived or deleted.
 6. Sign in as `nikhil.marketer` and add a lead to "Weekend Batch Open Day": there is no pipeline to choose, and it starts in New Lead.
+
+## The Stage library (Phase 11)
+
+The demo links **every** stage of the three pipelines to a library stage, so Settings > **Stage library** is never empty and "used in N pipelines" is real:
+New Lead and Counseling Done are used in two pipelines (Admissions and Weekend Batch), Lost in all three. The demo adds no leads for this part.
+
+| What | Where to see it |
+|---|---|
+| **Campus Visit**, **Parent Meeting**, **Scholarship Review** | Library stages no pipeline uses yet (tick "Not used in any pipeline"). Add one to a pipeline from the pipeline's **Add Stage** panel (search "campus"). Scholarship Review is a Paperwork-team stage with student step 4 |
+| **Counseling Done** | Changed in the library after it was copied (a new colour, new words for partners). It says "2 copies look different" (Admissions and Weekend Batch). **Update pipelines** shows a preview of the 2 stages and the leads in them; nothing changes until you tick and press Update |
+| **Contact Initiated** | Its copy in Weekend Batch is called **First call**. The library shows it as different (the name), but the name is **not ticked** in the preview, so a rename is never undone by accident |
+| Short Diploma stages (Enquiry, Counselling, Documents, ...) | Each is its own library stage, used in 1 pipeline |
+
+### Try this
+1. Settings > **Stage library**: search "visit" and tick "Not used in any pipeline"; open **Counseling Done** and look at where it is used and how many leads sit in each stage.
+2. On **Counseling Done** press **Update pipelines**: read the preview (colour and words), update only one of the two stages, and see the other one still "looks different".
+3. Settings > Pipelines > **Weekend Batch** > Stages > **Add Stage**: search "Parent" and add **Parent Meeting**; it lands after the last open stage and before Lost. Then open its row: it says where it came from and can **Stop following the library**.
+4. In the same panel type a name that is not in the library, keep the tick "Also keep it in the Stage library", and add it: it is now in the library too.
+5. Settings > Pipelines > **New pipeline**: it starts with Lost, Next Intake and Domestic (a tick you can switch off).
+
+Run `npm run db:reset` afterwards for fresh demo data.
 
 ## The incentive cases (Settings > Incentives, Finance, My Earnings, Partner earnings)
 
