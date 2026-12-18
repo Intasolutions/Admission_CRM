@@ -277,6 +277,8 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         created_by_id = int_param(request, 'created_by')
         if created_by_id is not None:
             queryset = queryset.filter(created_by_id=created_by_id)
+        if params.get('source'):   # where the lead came from (website, marketer, ...); an unknown value matches nothing
+            queryset = queryset.filter(source=params['source'])
 
         queryset = filter_created_between(queryset, request)
 

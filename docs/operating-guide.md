@@ -18,7 +18,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 10. **Settings → Stage library** is the shared list of stages, so you do not retype the same stage for every pipeline. **Search** it by name (or by the words partners and students see), narrow it by type and team, tick **Not used in any pipeline** to see what is waiting, and see for each stage **where it is used** and how many leads sit in it. To use a stage, open the pipeline's **Add Stage** panel and search: pick the library stage (a stage a pipeline already has says "already here"), or make a brand-new stage there and leave **Also keep it in the Stage library** ticked so other pipelines can use it later. A stage you add lands after the pipeline's last open stage, or before Lost / Next Intake / Domestic for other types. A new pipeline starts with Lost, Next Intake and Domestic (a tick you can switch off). **A pipeline's stage is its own copy**: editing it changes only that pipeline. Editing a library stage changes only the library, and shows "2 copies look different". To pass that change on, press **Update pipelines**: you see a preview of every stage that would change and the leads in it, tick the ones you want, and only then is anything changed (colour, the words partners and students see, student step; the name only if you tick it). The type, team, order and forecast % of a pipeline's stage are never changed by an update. A stage can **Stop following the library** (edit the stage in its pipeline). A library stage that pipelines use cannot be deleted, **archive** it instead (it can no longer be added, the pipelines keep it).
 
 **Every day**
-- **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload.
+- **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload. In **All Leads** every lead shows where it came from (Website, Marketer, Admin, Bulk upload, B2B partner, WhatsApp, Google Sheets / ads) and the **Source** filter narrows the list (the CSV download follows it).
 - **Incentives → Shares waiting for your decision**: when several people worked on a lead, you choose who earns the Sales or Paperwork share. Nothing can be paid until you decide.
 - **Reports** (left menu): the first tab shows the forecast and how each campaign and sales rep is doing (with an Export Report button); the other tabs show the funnel per team, which sources bring students, why leads are lost, what was paid, and how many stage changes had proof.
 - **Lost Vault**: only you can bring a lost lead back, and you must write why.
@@ -26,7 +26,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 ## Sales team
 1. Open **Dashboard**: your open leads, the **shared queue** (leads nobody owns yet: website inquiries, partner referrals) and overdue follow-ups.
 2. Open a queue lead and press **Claim this lead**. It is now yours. When you add a lead by hand you choose its **campaign** (the campaign decides the pipeline, its stages and its questions); with no campaign you choose the pipeline yourself.
-3. Work the lead. **Before every stage change attach proof** (a call recording or screenshot). Without it the move is refused.
+3. Work the lead. **Before every stage change attach proof** (a call recording or screenshot). Without it the move is refused. When you upload a file on the lead page, first choose **what it is** in the little list beside **Upload** (Proof, Offer letter, **Fee receipt**, Other; Paperwork and Admin also see the 10th and 12th certificates). Paperwork cannot confirm the seat until a file of the type *Fee receipt* is on the lead. The **Upload Recording** button always saves the file as a call recording.
 4. Pick the **course** on the lead; the commission is calculated from it.
 5. Moving a lead to **Handoff to Paperwork** passes it to the Paperwork team. You can no longer see it.
 6. To mark a lead **Lost**, choose a reason from the list and attach proof. Only Admin can bring it back.
@@ -35,7 +35,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 ## Paperwork team
 1. You only see leads that Sales has handed over.
 2. Collect the 10th and 12th certificates (upload them with the right *category*; they are visible to Paperwork and Admin only), then move the lead step by step. Every move needs proof.
-3. Before **Fee Paid & Seat Converted**, upload the **fee receipt** (category *Fee receipt*). Converting creates the commission entries.
+3. Before **Fee Paid & Seat Converted**, upload the **fee receipt**: on the lead page choose the type *Fee receipt* in the list beside **Upload**, then upload the file. Converting creates the commission entries.
 4. After conversion, open the lead and use the **Student portal** box:
    - **Create student login**: the student signs in with their phone number. Leave the password empty to have one generated; it is shown once, so copy it and give it to the student.
    - **Pending action for the student**: a short note such as "Please upload your marksheet by Friday". The student sees it on their page.

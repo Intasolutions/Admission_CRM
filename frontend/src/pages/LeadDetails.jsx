@@ -14,6 +14,7 @@ import toast from 'react-hot-toast';
 import api from '../api/client';
 import { asList } from '../api/lists';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
+import { DOCUMENT_TYPES, documentTypeLabel } from '../constants/documentTypes';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import ChangePipelineDialog from '../features/pipelines/ChangePipelineDialog';
@@ -43,6 +44,7 @@ const LeadDetails = () => {
   const canViewDocuments = can('documents.view');
   const canUploadDocuments = can('documents.upload');
   const canDeleteDocuments = can('documents.delete');
+  const canSeeCertificates = can('documents.view_certificates');
   const canViewCalls = can('calls.view');
   const canViewAudit = can('audit.view');
   const canChangePipeline = can('leads.change_pipeline');
@@ -66,6 +68,7 @@ const LeadDetails = () => {
   const [auditLogs, setAuditLogs] = useState([]);
   const [activeTab, setActiveTab] = useState('activity'); // 'activity' | 'audit' | 'calls'
   const [uploading, setUploading] = useState(false);
+  const [documentType, setDocumentType] = useState('proof');   // what the next uploaded file is (the server keeps it with the file)
   const [postingActivity, setPostingActivity] = useState(false);
   const [savingReminder, setSavingReminder] = useState(false);
   const [savingLeadData, setSavingLeadData] = useState(false);
@@ -420,6 +423,7 @@ const LeadDetails = () => {
     }
     formData.append('file_name', finalName);
     formData.append('file_size', file.size);
+    formData.append('category', isRecording ? 'call_recording' : documentType);
 
     const uploadToast = toast.loading(isRecording ? 'Uploading recording...' : 'Uploading document...');
     setUploading(true);
@@ -1276,7 +1280,18 @@ const LeadDetails = () => {
                 <Paperclip size={16} color="var(--brand-blue)" /> Documents
               </h3>
               {canUploadDocuments && (
-              <div style={{ display: 'flex', gap: '12px' }}>
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                <select
+                  aria-label="Type of the next document"
+                  value={documentType}
+                  onChange={(e) => setDocumentType(e.target.value)}
+                  disabled={uploading}
+                  style={{ fontSize: '12px', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'white', maxWidth: '220px' }}
+                >
+                  {DOCUMENT_TYPES.filter((t) => !t.certificate || canSeeCertificates).map((t) => (
+                    <option key={t.value} value={t.value}>{t.label}</option>
+                  ))}
+                </select>
                 <label aria-disabled={uploading || undefined} style={{ cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.5 : 1, color: 'var(--text-secondary)', fontSize: '12px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Phone size={14} aria-hidden="true" /> {uploading ? 'Uploading…' : 'Upload Recording'}
                   <input type="file" accept="audio/*,video/mp4" style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }} onChange={(e) => handleFileUpload(e, true)} disabled={uploading} />
@@ -1298,7 +1313,7 @@ const LeadDetails = () => {
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <p style={{ fontSize: '13px', fontWeight: '600', marginBottom: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{doc.file_name}</p>
-                      <p style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{(doc.file_size / 1024).toFixed(1)} KB</p>
+                      <p style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{documentTypeLabel(doc.category)} · {(doc.file_size / 1024).toFixed(1)} KB</p>
                     </div>
                     <div style={{ display: 'flex', gap: '4px' }}>
                       <a href={doc.file} target="_blank" rel="noreferrer" aria-label={`Open ${doc.file_name}`} style={{ color: 'var(--text-secondary)', padding: '6px', display: 'inline-flex' }}>

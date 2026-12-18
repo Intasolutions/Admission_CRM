@@ -53,6 +53,29 @@ class SourceTests(PipelineBase):
         lead = Lead.objects.get(pk=r.json()['id'])
         self.assertEqual((lead.source, lead.source_user), ('admin_single', None))
 
+    def test_the_lead_list_and_the_export_can_be_filtered_by_source(self):
+        by_admin = Lead.objects.get(pk=self.create(self.admin, '9700000011').json()['id'])
+        by_marketer = Lead.objects.get(pk=self.create(self.marketer, '9700000012').json()['id'])
+        admin = self.as_user(self.admin)
+
+        def ids(query=''):
+            return {row['id'] for row in admin.get(f'/api/leads/?no_pagination=true{query}').json()}
+        self.assertEqual(ids(), {by_admin.id, by_marketer.id})
+        self.assertEqual(ids('&source=marketer'), {by_marketer.id})
+        self.assertEqual(ids('&source=admin_single'), {by_admin.id})
+        self.assertEqual(ids('&source=website'), set())
+        self.assertEqual(ids('&source=not_a_source'), set())          # an unknown value matches nothing, it is not an error
+        # the list says where each lead came from, in words
+        row = admin.get('/api/leads/?no_pagination=true&source=marketer').json()[0]
+        self.assertEqual((row['source'], row['source_label']), ('marketer', 'Marketer'))
+        # the filter never widens what a person may see: the marketer still sees only their own lead
+        mine = self.as_user(self.marketer).get('/api/leads/?no_pagination=true&source=admin_single').json()
+        self.assertEqual(mine, [])
+        # the CSV export follows the same filter (a header line and one row)
+        lines = self.as_user(self.admin).get('/api/leads/export_csv/?source=marketer').content.decode().strip().splitlines()   # signed in as Admin again
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[1].startswith('N,'))
+
     def test_marketer_sees_what_they_added_and_nothing_else(self):
         mine = Lead.objects.get(pk=self.create(self.marketer, '9700000004').json()['id'])
         other = self.make_lead('Other', '9700000005', assigned_to=self.sales1)

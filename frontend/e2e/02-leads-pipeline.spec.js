@@ -1,6 +1,6 @@
 // Phase 0 + 1: creating leads, the proof rule, Lost + Vault, handoff between the Sales and Paperwork teams.
 import { test, expect } from '@playwright/test';
-import { loginUI, client, makeLead, stageId, uniq, phone, png, advance, SALES_STAGES } from './helpers.js';
+import { loginUI, client, makeLead, stageId, uniq, phone, png, pdf, advance, SALES_STAGES } from './helpers.js';
 
 async function uploadProofOnPage(page) {
   await page.locator('input[type="file"]').last().setInputFiles({ name: 'proof.png', mimeType: 'image/png', buffer: png.buffer });
@@ -166,5 +166,55 @@ test.describe('Pipeline board', () => {
     await loginUI(page, 'sales1');
     await page.goto('/pipeline');
     await expect(page.getByText('New Lead').first()).toBeVisible();
+  });
+});
+
+test.describe('the type of an uploaded file (UI)', () => {
+  const documentsOf = async (api, leadId) => {
+    const { body } = await api.get(`documents/?lead=${leadId}`);
+    return Array.isArray(body) ? body : body.results;
+  };
+
+  test('Admin chooses what a file is before uploading it, and the list says so', async ({ page }) => {
+    const admin = await client('admin');
+    const lead = await makeLead(admin, { name: uniq('FileTypes ') });
+    await loginUI(page, 'admin');
+    await page.goto(`/leads/${lead.id}`);
+    const picker = page.getByLabel('Type of the next document');
+    await expect(picker).toHaveValue('proof');                       // a file with no choice made is proof, as before
+
+    await picker.selectOption({ label: 'Fee receipt' });
+    await page.locator('input[type="file"]').last().setInputFiles({ name: 'receipt.pdf', mimeType: pdf.mimeType, buffer: pdf.buffer });
+    await expect(page.getByText('Fee receipt · ').first()).toBeVisible();
+
+    await picker.selectOption({ label: '10th certificate' });          // Admin may see certificates, so it is offered
+    await page.locator('input[type="file"]').last().setInputFiles({ name: 'tenth.png', mimeType: png.mimeType, buffer: png.buffer });
+    await expect(page.getByText('10th certificate · ').first()).toBeVisible();
+
+    // the recording button always saves "Call recording", whatever the picker says
+    await page.locator('input[type="file"]').first().setInputFiles({ name: 'call.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000') });
+    await expect(page.getByText('Call recording · ').first()).toBeVisible();
+
+    const saved = Object.fromEntries((await documentsOf(admin, lead.id)).map((d) => [d.file_name, d.category]));
+    expect(saved['receipt.pdf']).toBe('fee_receipt');
+    expect(saved['tenth.png']).toBe('cert_10th');
+    expect(saved['[Recording] call.mp3']).toBe('call_recording');
+    await admin.dispose();
+  });
+
+  test('a Sales rep is not offered the certificate types, and a fee receipt they upload is kept as one', async ({ page }) => {
+    const sales = await client('sales1');
+    const lead = await makeLead(sales, { name: uniq('SalesFiles ') });
+    await loginUI(page, 'sales1');
+    await page.goto(`/leads/${lead.id}`);
+    const picker = page.getByLabel('Type of the next document');
+    await expect(picker.locator('option')).toHaveText(['Proof (screenshot, receipt, slip)', 'Offer letter', 'Fee receipt', 'Other']);
+
+    await picker.selectOption({ label: 'Fee receipt' });
+    await page.locator('input[type="file"]').last().setInputFiles({ name: 'fees.pdf', mimeType: pdf.mimeType, buffer: pdf.buffer });
+    await expect(page.getByText('Fee receipt · ').first()).toBeVisible();
+    const [saved] = (await documentsOf(sales, lead.id)).filter((d) => d.file_name === 'fees.pdf');
+    expect(saved.category).toBe('fee_receipt');
+    await sales.dispose();
   });
 });

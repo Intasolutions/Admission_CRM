@@ -232,3 +232,37 @@ test.describe('the shared Sales queue', () => {
     await admin.dispose(); await pw.dispose();
   });
 });
+
+test.describe('the Source column and filter in All Leads', () => {
+  test('each lead says where it came from, and the Source filter narrows the list and the address', async ({ page }) => {
+    const prefix = uniq('SrcList');
+    const admin = await client('admin');
+    const mkt = await client('mkt');
+    const byAdmin = await makeLead(admin, { name: `${prefix} Admin lead` });
+    const byMarketer = await makeLead(mkt, { name: `${prefix} Marketer lead` });
+    expect([byAdmin.source, byMarketer.source]).toEqual(['admin_single', 'marketer']);
+
+    await loginUI(page, 'admin');
+    await page.goto(`/leads?search=${encodeURIComponent(prefix)}`);
+    const rowOf = (name) => page.getByRole('row').filter({ hasText: name });
+    await expect(rowOf(byAdmin.name)).toContainText('Admin (single)');
+    await expect(rowOf(byMarketer.name)).toContainText('Marketer');
+
+    // from the address: only that source is listed, and the filter shows it
+    await page.goto(`/leads?search=${encodeURIComponent(prefix)}&source=marketer`);
+    await expect(page.getByLabel('SOURCE', { exact: true })).toHaveValue('marketer');
+    await expect(rowOf(byMarketer.name)).toBeVisible();
+    await expect(rowOf(byAdmin.name)).toHaveCount(0);
+
+    // from the screen: pick another source, then all of them again
+    await page.getByLabel('SOURCE', { exact: true }).selectOption('admin_single');
+    await expect(page).toHaveURL(/source=admin_single/);
+    await expect(rowOf(byAdmin.name)).toBeVisible();
+    await expect(rowOf(byMarketer.name)).toHaveCount(0);
+    await page.getByLabel('SOURCE', { exact: true }).selectOption('');
+    await expect(page).not.toHaveURL(/source=/);
+    await expect(rowOf(byAdmin.name)).toBeVisible();
+    await expect(rowOf(byMarketer.name)).toBeVisible();
+    await admin.dispose(); await mkt.dispose();
+  });
+});

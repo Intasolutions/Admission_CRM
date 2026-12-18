@@ -8,6 +8,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import api from '../api/client';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
+import { LEAD_SOURCES } from '../constants/leadSources';
 import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
@@ -78,7 +79,7 @@ const Leads = () => {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
-  const [filters, setFilters] = useState({ stage: '', assigned_to: '', campaign: '', pipeline_id: '' });
+  const [filters, setFilters] = useState({ stage: '', assigned_to: '', campaign: '', pipeline_id: '', source: '' });
   const [dateRange, setDateRange] = useState({ startDate: '', endDate: '' });
   const [isBulkStageModalOpen, setIsBulkStageModalOpen] = useState(false);
   const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
@@ -112,6 +113,7 @@ const Leads = () => {
       const assignedToId = searchParams.get('assigned_to');
       const campaignId = searchParams.get('campaign');
       const pipelineFilter = searchParams.get('pipeline_id');
+      const sourceFilter = searchParams.get('source');
       const atRisk = searchParams.get('at_risk');
       const missedFollowups = searchParams.get('missed_followups_only');
       const pendingFollowups = searchParams.get('pending_followups');
@@ -134,6 +136,7 @@ const Leads = () => {
       if (createdById) url += `&created_by=${createdById}`;
       if (campaignId) url += `&campaign=${campaignId}`;
       if (pipelineFilter) url += `&pipeline_id=${pipelineFilter}`;
+      if (sourceFilter) url += `&source=${encodeURIComponent(sourceFilter)}`;
       if (atRisk) url += `&at_risk=true`;
       if (missedFollowups) url += `&missed_followups_only=true`;
       if (pendingFollowups) url += `&pending_followups=true`;
@@ -244,8 +247,9 @@ const Leads = () => {
     const assignedToId = searchParams.get('assigned_to') || '';
     const campaignId = searchParams.get('campaign') || '';
     const pipelineFilter = searchParams.get('pipeline_id') || '';
-    setFilters({ stage: stageId, assigned_to: assignedToId, campaign: campaignId, pipeline_id: pipelineFilter });
-    if (stageId || assignedToId || campaignId || pipelineFilter) setShowFilters(true);
+    const sourceFilter = searchParams.get('source') || '';
+    setFilters({ stage: stageId, assigned_to: assignedToId, campaign: campaignId, pipeline_id: pipelineFilter, source: sourceFilter });
+    if (stageId || assignedToId || campaignId || pipelineFilter || sourceFilter) setShowFilters(true);
   }, [searchParams]);
 
   useEffect(() => {
@@ -394,7 +398,10 @@ const Leads = () => {
     if (exporting) return;
     setExporting(true);
     try {
-      const res = await api.get('leads/export_csv/', { responseType: 'blob', params: filters.pipeline_id ? { pipeline_id: filters.pipeline_id } : undefined });
+      const exportFilters = {};
+      if (filters.pipeline_id) exportFilters.pipeline_id = filters.pipeline_id;
+      if (filters.source) exportFilters.source = filters.source;
+      const res = await api.get('leads/export_csv/', { responseType: 'blob', params: Object.keys(exportFilters).length ? exportFilters : undefined });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
@@ -418,7 +425,7 @@ const Leads = () => {
 
   // More than one pipeline: show the pipeline filter and column, and name the pipeline next to each stage
   const multiPipeline = pipelines.length > 1;
-  const columnCount = 6 + (canSelect ? 1 : 0) + (multiPipeline ? 1 : 0);
+  const columnCount = 7 + (canSelect ? 1 : 0) + (multiPipeline ? 1 : 0);
   const stageGroups = useMemo(() => {
     if (filters.pipeline_id) return [{ name: '', stages: stages.filter(s => String(s.pipeline_id) === String(filters.pipeline_id)) }];
     if (pipelines.length < 2) return [{ name: '', stages }];
@@ -659,6 +666,24 @@ const Leads = () => {
                   </select>
                 </div>
 
+                <div style={{ minWidth: '200px', flex: 1 }}>
+                  <label htmlFor="leads-filter-source" style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>SOURCE</label>
+                  <select
+                    id="leads-filter-source"
+                    className="glass-input"
+                    style={{ width: '100%', background: 'white' }}
+                    value={filters.source}
+                    onChange={e => {
+                      const newParams = new URLSearchParams(searchParams);
+                      if (e.target.value) newParams.set('source', e.target.value); else newParams.delete('source');
+                      navigate(`/leads?${newParams.toString()}`);
+                    }}
+                  >
+                    <option value="">All Sources</option>
+                    {LEAD_SOURCES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                </div>
+
                 <div style={{ minWidth: '180px', flex: 1 }}>
                   <label style={{ fontSize: '12px', fontWeight: '700', color: colors.textSub, marginBottom: '8px', display: 'block' }}>START DATE (CREATED)</label>
                   <input
@@ -743,6 +768,7 @@ const Leads = () => {
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Contact</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Value</th>
                   {multiPipeline && <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Pipeline</th>}
+                  <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Source</th>
                   <th style={{ textAlign: 'left', padding: '16px', fontSize: '13px', color: colors.textSub }}>Current Stage</th>
                   <th style={{ padding: '16px' }}><span style={visuallyHidden}>Actions</span></th>
                 </tr>
@@ -813,6 +839,7 @@ const Leads = () => {
                     {multiPipeline && (
                       <td style={{ padding: '16px', fontSize: '13px', color: '#334155', fontWeight: '500' }}>{lead.pipeline_name || '—'}</td>
                     )}
+                    <td style={{ padding: '16px', fontSize: '13px', color: '#334155', fontWeight: '500' }}>{lead.source_label || '—'}</td>
                     <td style={{ padding: '16px' }}>
                       <span style={{
                         padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '700',
