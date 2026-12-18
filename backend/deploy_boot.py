@@ -12,6 +12,9 @@ It is safe to repeat on every deploy:
   * on Render (RENDER is set) it stops the build when DJANGO_DEBUG is on or no hosted database is configured;
   * with CLOUDINARY_URL set it first checks the Cloudinary keys and stops with a plain message if they are wrong;
   * the admin login and the lead stages are added only when missing (`seed_data.seed`);
+  * with SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD set, one more Admin login with that name is added if no user
+    has it yet (`ensure_admin`; an existing user is never changed), which gives a database that already has
+    users a login you know;
   * with SEED_DEMO_DATA=true the demo data (docs/demo-data.md) is added only when it is not there yet
     (`seed_demo_data.run`), all in ONE database transaction, so a failure leaves nothing half-made in the
     database and the next deploy simply tries again. (Files already sent to Cloudinary by a failed try stay
@@ -29,9 +32,11 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
 django.setup()
 
 from django.conf import settings  # noqa: E402
+from django.contrib.auth.models import User  # noqa: E402
 from django.db import transaction  # noqa: E402
 
 import seed_demo_data  # noqa: E402
+from leads.models import Role, UserProfile  # noqa: E402
 from seed_data import seed  # noqa: E402
 
 
@@ -71,17 +76,41 @@ def check_cloudinary():
     print('Cloudinary keys work; uploaded files will be stored there.')
 
 
+def ensure_admin(environ=os.environ):
+    """Add one more Admin login when SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD are both set.
+
+    The first-time seed only creates `admin` into an EMPTY database, so a database that already has users
+    (and an `admin` whose password nobody remembers) has no way to get a known login. This adds one:
+    set both variables in Render > Environment and deploy. It never changes an existing user, so it is safe on
+    every deploy (a repeat does nothing); to change a password later, use the app. Remove the password
+    variable afterwards if you like: nothing needs it once the user exists.
+    """
+    username = (environ.get('SEED_ADMIN_USERNAME') or '').strip()
+    password = environ.get('SEED_ADMIN_PASSWORD') or ''
+    if not username or not password:
+        return None
+    if User.objects.filter(username__iexact=username).exists():
+        print(f"Admin login '{username}' already exists; its password was not changed.")
+        return False
+    user = User.objects.create_superuser(username, f'{username}@example.com', password)
+    UserProfile.objects.update_or_create(user=user, defaults={'role': Role.objects.get(key='admin')})
+    print(f"Admin login created: {username}")
+    return True
+
+
 def main():
     check_hosted_settings()
     check_cloudinary()
     if os.environ.get('SEED_DEMO_DATA', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
         seed()
+        ensure_admin()      # after seed(): on an empty database `admin` must be created first
         return
     # The demo seeder drives the real API inside this process over plain http, so the
     # "redirect http to https" rule (meant for the public site) must not answer it.
     settings.SECURE_SSL_REDIRECT = False
     with transaction.atomic():
-        seed_demo_data.run()
+        seed_demo_data.run()    # starts with seed() itself
+        ensure_admin()
 
 
 if __name__ == '__main__':

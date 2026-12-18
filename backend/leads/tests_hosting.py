@@ -277,3 +277,45 @@ class HostedBuildGuardTests(SimpleTestCase):
         with redirect_stdout(out):
             self.guard()(self.fake_settings(storage='django.core.files.storage.FileSystemStorage'), {'RENDER': 'true'})
         self.assertIn('CLOUDINARY_URL', out.getvalue())
+
+
+class EnsureAdminTests(CRMTestCase):
+    """deploy_boot.ensure_admin: a known Admin login for a database that already has users."""
+
+    @staticmethod
+    def ensure(environ):
+        import deploy_boot
+        return deploy_boot.ensure_admin(environ)
+
+    def test_it_creates_an_admin_with_the_admin_role(self):
+        from django.contrib.auth.models import User
+        self.assertTrue(self.ensure({'SEED_ADMIN_USERNAME': 'demoadmin', 'SEED_ADMIN_PASSWORD': 'Str0ng-pass-99'}))
+        user = User.objects.get(username='demoadmin')
+        self.assertTrue(user.is_superuser)
+        self.assertEqual(user.profile.role.key, 'admin')
+        client = APIClient()
+        login = client.post('/api/token/', {'username': 'demoadmin', 'password': 'Str0ng-pass-99'}, format='json')
+        self.assertEqual(login.status_code, 200)
+
+    def test_an_existing_user_is_never_changed(self):
+        from django.contrib.auth.models import User
+        before = User.objects.get(username=self.admin.username).password
+        result = self.ensure({'SEED_ADMIN_USERNAME': self.admin.username.upper(), 'SEED_ADMIN_PASSWORD': 'Other-pass-12345'})
+        self.assertFalse(result)
+        self.assertEqual(User.objects.get(username=self.admin.username).password, before)
+
+    def test_a_repeat_deploy_does_nothing(self):
+        from django.contrib.auth.models import User
+        env = {'SEED_ADMIN_USERNAME': 'demoadmin', 'SEED_ADMIN_PASSWORD': 'Str0ng-pass-99'}
+        self.ensure(env)
+        count = User.objects.count()
+        self.assertFalse(self.ensure(env))
+        self.assertEqual(User.objects.count(), count)
+
+    def test_nothing_happens_without_both_values(self):
+        from django.contrib.auth.models import User
+        count = User.objects.count()
+        for env in ({}, {'SEED_ADMIN_USERNAME': 'demoadmin'}, {'SEED_ADMIN_PASSWORD': 'Str0ng-pass-99'},
+                    {'SEED_ADMIN_USERNAME': '  ', 'SEED_ADMIN_PASSWORD': 'Str0ng-pass-99'}):
+            self.assertIsNone(self.ensure(env))
+        self.assertEqual(User.objects.count(), count)
