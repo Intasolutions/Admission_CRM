@@ -8,6 +8,7 @@ import { money } from '../api/incentives';
 import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import TeamOverview from './reports/TeamOverview';
+import { campaignsApi } from '../api/pipelines';
 import usePipelines from '../features/pipelines/usePipelines';
 import PipelineSelect from '../features/pipelines/PipelineSelect';
 
@@ -26,24 +27,35 @@ const Bar = ({ percent, color = '#2563eb' }) => (
   </span>
 );
 
-// The funnel is for ONE pipeline (its own selector, starting on the CRM's default) and one team's steps of it
-const Funnel = () => {
+// The funnel is for ONE pipeline (its own selector, starting on the CRM's default) and one team's steps of it.
+// With a campaign chosen it is that campaign's pipeline and only the campaign's leads, so the selector is locked.
+const Funnel = ({ campaign = null }) => {
   const { pipelines, defaultPipeline } = usePipelines();
   const [team, setTeam] = useState('sales');
   const [chosen, setChosen] = useState('');
   const pipelineId = chosen || (defaultPipeline ? String(defaultPipeline.id) : '');
+  const campaignId = campaign ? String(campaign.id) : '';
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    reportsApi.funnel(team, pipelineId).then((d) => { if (live) { setData(d); setError(''); } }).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the funnel')));
+    reportsApi.funnel(team, pipelineId, campaignId).then((d) => { if (live) { setData(d); setError(''); } }).catch((err) => live && setError(apiErrorMessage(err, 'Could not load the funnel')));
     return () => { live = false; };
-  }, [team, pipelineId]);
+  }, [team, pipelineId, campaignId]);
+  const campaignPipelineName = data?.campaign_id ? data.pipeline_name : campaign?.default_pipeline_name;
   return (
     <>
       <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>“Reached” counts leads now at or beyond each step. Leads that dropped out are listed below the table.</p>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
-        {pipelines.length > 1 && (
+        {campaign ? (
+          <div>
+            <label htmlFor="funnel-pipeline" className="ui-label">Pipeline</label>
+            <select id="funnel-pipeline" className="glass-input" style={{ minWidth: 200 }} disabled aria-describedby="funnel-pipeline-note" value="campaign">
+              <option value="campaign">{campaignPipelineName || 'The campaign\'s pipeline'}</option>
+            </select>
+            <p id="funnel-pipeline-note" style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '4px 0 0' }}>Set by the campaign {campaign.name}.</p>
+          </div>
+        ) : pipelines.length > 1 && (
           <div>
             <label htmlFor="funnel-pipeline" className="ui-label">Pipeline</label>
             <PipelineSelect id="funnel-pipeline" value={pipelineId} onChange={setChosen} pipelines={pipelines} style={{ minWidth: 200 }} />
@@ -72,10 +84,10 @@ const Funnel = () => {
   );
 };
 
-const Sources = ({ pipelineId }) => {
+const Sources = ({ pipelineId, campaignId }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { reportsApi.sources(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the sources'))); }, [pipelineId]);
+  useEffect(() => { reportsApi.sources(pipelineId, campaignId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the sources'))); }, [pipelineId, campaignId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading…</p>;
   return (
@@ -89,10 +101,10 @@ const Sources = ({ pipelineId }) => {
   );
 };
 
-const LostReasons = ({ pipelineId }) => {
+const LostReasons = ({ pipelineId, campaignId }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  useEffect(() => { reportsApi.lostReasons(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the Lost reasons'))); }, [pipelineId]);
+  useEffect(() => { reportsApi.lostReasons(pipelineId, campaignId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the Lost reasons'))); }, [pipelineId, campaignId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status">Loading…</p>;
   const biggest = Math.max(1, ...data.reasons.map((r) => r.count));
@@ -177,11 +189,12 @@ const Evidence = () => {
 };
 
 const TABS = [
-  // `byPipeline`: the tab follows the "All pipelines / one pipeline" filter at the top (the Funnel has its own selector)
-  { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview, byPipeline: true },
-  { id: 'funnel', label: 'Funnel', perm: 'reports.view', Panel: Funnel },
-  { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources, byPipeline: true },
-  { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons, byPipeline: true },
+  // `byPipeline`: the tab follows the "All pipelines / one pipeline" filter at the top (the Funnel has its own selector).
+  // `byCampaign`: the tab also follows the Campaign filter
+  { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview, byPipeline: true, byCampaign: true },
+  { id: 'funnel', label: 'Funnel', perm: 'reports.view', Panel: Funnel, byCampaign: true, funnel: true },
+  { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources, byPipeline: true, byCampaign: true },
+  { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons, byPipeline: true, byCampaign: true },
   { id: 'payouts', label: 'Payouts', perm: 'finance.view_ledger', Panel: Payouts },
   { id: 'proof', label: 'Proof completeness', perm: 'audit.view', Panel: Evidence },
 ];
@@ -189,14 +202,29 @@ const TABS = [
 // One Reports screen: each tab is only offered to people who may open it. The server-side tabs (Funnel,
 // Lead sources, ...) are computed in the database, so they stay fast and never include leads the user may not see.
 const Reports = () => {
-  const { can } = useAuth();
+  const { can, canAny } = useAuth();
   const [params, setParams] = useSearchParams();
   const { pipelines } = usePipelines();
+  const [campaigns, setCampaigns] = useState([]);
+  // Only people who may read campaigns ask for them (the server answers 403 otherwise)
+  const canListCampaigns = canAny(['leads.view', 'campaigns.view']);
+  useEffect(() => {
+    if (!canListCampaigns) return undefined;
+    let alive = true;
+    campaignsApi.list().then((list) => { if (alive) setCampaigns(list); }).catch(() => { if (alive) setCampaigns([]); });
+    return () => { alive = false; };
+  }, [canListCampaigns]);
   const tabs = useMemo(() => TABS.filter((t) => can(t.perm)), [can]);
   const current = tabs.find((t) => t.id === params.get('tab')) || tabs[0];
   // '' = all pipelines
   const pipelineId = pipelines.some((p) => String(p.id) === params.get('pipeline_id')) ? params.get('pipeline_id') : '';
-  const withPipeline = (tab) => ({ tab, ...(pipelineId ? { pipeline_id: pipelineId } : {}) });
+  // '' = all campaigns
+  const campaign = campaigns.find((c) => String(c.id) === params.get('campaign')) || null;
+  const campaignId = campaign ? String(campaign.id) : '';
+  const filters = (tab, over = {}) => {
+    const next = { pipeline_id: pipelineId, campaign: campaignId, ...over };
+    return { tab, ...Object.fromEntries(Object.entries(next).filter(([, v]) => v)) };
+  };
   // CSV export is gated by the leads.export permission (enforced server-side too).
   const canExport = can('leads.export');
   const [exporting, setExporting] = useState(false);
@@ -247,24 +275,47 @@ const Reports = () => {
       </header>
       <div role="tablist" aria-label="Reports" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {tabs.map((t) => (
-          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} className={t.id === current.id ? 'btn-primary' : 'btn-secondary'} onClick={() => setParams(withPipeline(t.id), { replace: true })}>{t.label}</button>
+          <button key={t.id} role="tab" type="button" aria-selected={t.id === current.id} className={t.id === current.id ? 'btn-primary' : 'btn-secondary'} onClick={() => setParams(filters(t.id), { replace: true })}>{t.label}</button>
         ))}
       </div>
-      {current.byPipeline && pipelines.length > 1 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-          <label htmlFor="reports-pipeline" className="ui-label" style={{ margin: 0 }}>Pipeline</label>
-          <PipelineSelect
-            id="reports-pipeline"
-            value={pipelineId}
-            onChange={(value) => setParams(value ? { tab: current.id, pipeline_id: value } : { tab: current.id }, { replace: true })}
-            pipelines={pipelines}
-            allowAll
-            style={{ maxWidth: 260 }}
-          />
+      {((current.byPipeline && pipelines.length > 1) || (current.byCampaign && campaigns.length > 0)) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
+          {current.byPipeline && pipelines.length > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="reports-pipeline" className="ui-label" style={{ margin: 0 }}>Pipeline</label>
+              <PipelineSelect
+                id="reports-pipeline"
+                value={pipelineId}
+                onChange={(value) => setParams(filters(current.id, { pipeline_id: value }), { replace: true })}
+                pipelines={pipelines}
+                allowAll
+                style={{ maxWidth: 260 }}
+              />
+            </div>
+          )}
+          {current.byCampaign && campaigns.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label htmlFor="reports-campaign" className="ui-label" style={{ margin: 0 }}>Campaign</label>
+              <select
+                id="reports-campaign"
+                className="glass-input"
+                style={{ maxWidth: 260 }}
+                value={campaignId}
+                onChange={(e) => setParams(filters(current.id, { campaign: e.target.value }), { replace: true })}
+              >
+                <option value="">All campaigns</option>
+                {campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
         </div>
       )}
       <div role="tabpanel" aria-label={current.label}>
-        {current.byPipeline ? <Panel key={`${current.id}-${pipelineId}`} pipelineId={pipelineId} /> : <Panel key={current.id} />}
+        {current.funnel
+          ? <Panel key={`${current.id}-${campaignId}`} campaign={campaign} />
+          : current.byPipeline
+            ? <Panel key={`${current.id}-${pipelineId}-${campaignId}`} pipelineId={pipelineId} campaignId={campaignId} />
+            : <Panel key={current.id} />}
       </div>
     </div>
   );

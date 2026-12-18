@@ -24,12 +24,12 @@ const TITLES = {
 const TEAM_LABEL = { sales: 'Sales team', paperwork: 'Paperwork team', none: 'Any team' };
 
 // What each role sees first. One server call; the numbers are already limited to the leads this person may see.
-const RoleOverview = ({ pipelineId = '' }) => {
+const RoleOverview = ({ pipelineId = '', campaignId = '' }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    reportsApi.overview(pipelineId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the overview')));
-  }, [pipelineId]);
+    reportsApi.overview(pipelineId, campaignId).then(setData).catch((err) => setError(apiErrorMessage(err, 'Could not load the overview')));
+  }, [pipelineId, campaignId]);
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <p role="status" style={{ color: 'var(--text-secondary)' }}>Loading overview…</p>;
 

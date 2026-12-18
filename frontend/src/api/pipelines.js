@@ -13,12 +13,26 @@ export const pipelinesApi = {
   create: (body) => api.post('pipelines/', body).then(unwrap),
   update: (id, body) => api.patch(`pipelines/${id}/`, body).then(unwrap),
   remove: (id) => api.delete(`pipelines/${id}/`),
-  copy: (id, name) => api.post(`pipelines/${id}/copy/`, { name }).then(unwrap),
+  // `stages` (optional) = [{ id, name? }] in the wanted order: only those stages of the source are copied
+  // (Lost / Next intake / Domestic always come along at the end)
+  copy: (id, name, stages) => api.post(`pipelines/${id}/copy/`, stages ? { name, stages } : { name }).then(unwrap),
   health: (id) => api.get(`pipelines/${id}/health/`).then((r) => asList(r.data)),
   // The fields a lead of this pipeline carries, in form order
   fields: (id) => api.get(`pipelines/${id}/fields/`).then((r) => asList(r.data)),
   stages: (id) => api.get('stages/', { params: id ? { pipeline_id: id } : undefined }).then((r) => asList(r.data)),
 };
+
+// Campaigns: each one is connected to a pipeline, and the pipeline has the stages
+export const campaignsApi = {
+  list: () => api.get('campaigns/').then((r) => asList(r.data)),
+  // What WOULD happen if the campaign used another pipeline (nothing changes)
+  previewPipelineChange: (id, pipelineId) => api.post(`campaigns/${id}/change_pipeline/`, { pipeline_id: Number(pipelineId), dry_run: true }).then(unwrap),
+  // Connect the campaign to another pipeline and move its leads along (Admin, reason needed when leads move)
+  changePipeline: (id, pipelineId, reason) => api.post(`campaigns/${id}/change_pipeline/`, { pipeline_id: Number(pipelineId), reason }).then(unwrap),
+};
+
+// Admin: move one lead to another campaign (and so into that campaign's pipeline)
+export const moveLeadToCampaign = (leadId, body) => api.post(`leads/${leadId}/move_campaign/`, body).then(unwrap);
 
 // The shared library of fields (Settings > Custom Fields)
 export const customFieldsApi = {
@@ -43,6 +57,14 @@ export const activePipelines = (list) => list.filter((p) => p.is_active);
 
 /** The CRM's default pipeline (or, failing that, the first active one). */
 export const defaultPipelineOf = (list) => list.find((p) => p.is_default) || list.find((p) => p.is_active) || list[0] || null;
+
+/** "Admissions (used by 3 campaigns)" - for the lists a campaign is connected from */
+export const pipelineUsageLabel = (pipeline) => {
+  if (!pipeline) return '';
+  const n = pipeline.campaign_count ?? 0;
+  const used = n === 0 ? 'not used by a campaign yet' : `used by ${n} ${n === 1 ? 'campaign' : 'campaigns'}`;
+  return `${pipelineLabel(pipeline)} (${used})`;
+};
 
 /** "Study abroad" or "Study abroad (archived)" */
 export const pipelineLabel = (pipeline) => (pipeline ? `${pipeline.name}${pipeline.is_active ? '' : ' (archived)'}` : '');

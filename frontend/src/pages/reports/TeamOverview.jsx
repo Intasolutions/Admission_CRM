@@ -10,7 +10,7 @@ const TEXT_SUCCESS = '#047857';
 const TEXT_BRAND = '#1d4ed8';
 
 // Forecast tiles, campaign performance and the sales-rep table. Shown as a tab of the Reports screen.
-const TeamOverview = ({ pipelineId = '' }) => {
+const TeamOverview = ({ pipelineId = '', campaignId = '' }) => {
   const [pipelineStats, setPipelineStats] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
@@ -22,21 +22,26 @@ const TeamOverview = ({ pipelineId = '' }) => {
     const fetchData = async () => {
       try {
         // allSettled: a section the user may not access (e.g. campaigns) must not blank the page
-        // The panel is remounted when the pipeline filter changes, so this runs once per pipeline
+        // The panel is remounted when the pipeline or campaign filter changes, so this runs once per choice
         const pipelineParams = pipelineId ? { pipeline_id: pipelineId } : undefined;
+        const statsParams = { ...(pipelineId ? { pipeline_id: pipelineId } : {}), ...(campaignId ? { campaign: campaignId } : {}) };
+        const leadParams = { ...(pipelineId ? { pipeline_id: pipelineId } : {}), ...(campaignId ? { campaign: campaignId } : {}) };
         const [statsRes, campRes, usersRes, leadsRes, stagesRes] = await Promise.allSettled([
-          api.get('leads/pipeline_stats/', { params: pipelineParams }),
+          api.get('leads/pipeline_stats/', { params: statsParams }),
           api.get('campaigns/'),
           api.get('users/'),
-          api.get('leads/?no_pagination=true', { params: pipelineParams }),
+          api.get('leads/?no_pagination=true', { params: leadParams }),
           api.get('stages/', { params: pipelineParams })
         ]);
         const list = (r) => (r.status === 'fulfilled' ? asList(r.value.data) : []);
+        const campaignList = list(campRes);
+        const leadList = list(leadsRes);
+        const stageList = list(stagesRes);
         if (statsRes.status === 'fulfilled') setPipelineStats(statsRes.value.data);
-        setCampaigns(list(campRes));
+        setCampaigns(campaignList);
         setUsers(list(usersRes));
-        setLeads(list(leadsRes));
-        setStages(list(stagesRes));
+        setLeads(leadList);
+        setStages(stageList);
       } catch (err) {
         console.error(err);
       } finally {
@@ -44,7 +49,7 @@ const TeamOverview = ({ pipelineId = '' }) => {
       }
     };
     fetchData();
-  }, [pipelineId]);
+  }, [pipelineId, campaignId]);
 
   const employeeStats = useMemo(() => {
     if (!users.length || !leads.length) return [];

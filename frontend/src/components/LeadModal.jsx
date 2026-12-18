@@ -68,10 +68,12 @@ const groupBySection = (fields) => {
  * Create / edit lead dialog.
  * Optional props `stages`, `users`, `campaigns`: when the parent already has them, pass them in and the modal
  * skips its own fetch for that list (anything not passed is fetched when the modal opens).
- * `defaultPipelineId`: the pipeline a new lead starts in when the person has not chosen one (the board passes the
- * pipeline it is showing). Without it the campaign's default pipeline, then the CRM's default pipeline, is used.
+ * A lead WITH a campaign is always in its campaign's pipeline: choosing the campaign decides the pipeline (the pipeline
+ * box is replaced by plain text), the stages and the extra fields, and only `campaign` is sent to the server.
+ * A lead WITHOUT a campaign picks its pipeline by hand; `defaultPipelineId` is where it starts when the person has not
+ * chosen one (the board passes the pipeline it is showing), else the CRM's default pipeline.
  * The extra fields come from the lead's pipeline (GET /pipelines/{id}/fields/) and change when the pipeline changes.
- * A lead keeps its pipeline for life: on edit the pipeline is only shown (an Admin moves it from the lead page).
+ * A lead keeps its pipeline: on edit the pipeline is only shown (an Admin moves the lead from the lead page).
  */
 const LeadModal = ({
   isOpen,
@@ -170,16 +172,21 @@ const LeadModal = ({
     }
   }, [isOpen, editLeadId]);
 
-  // Which pipeline the lead is in: the lead's own (edit), else the one picked by hand, else the board's pipeline,
-  // else the chosen campaign's default, else the CRM default. Archived pipelines are never chosen for you.
+  // Which pipeline the lead is in: the lead's own (edit), else the chosen campaign's, else the one picked by hand, else
+  // the board's pipeline, else the CRM default. Archived pipelines are never chosen for you.
   const activePipelines = useMemo(() => pipelines.filter(p => p.is_active), [pipelines]);
+  const chosenCampaign = useMemo(
+    () => campaigns.find(c => String(c.id) === String(formData.campaign)) || null,
+    [campaigns, formData.campaign]
+  );
+  const campaignPipelineId = chosenCampaign?.default_pipeline_id ? String(chosenCampaign.default_pipeline_id) : '';
   const pipelineId = useMemo(() => {
     if (editLead) return editLead.pipeline_id ? String(editLead.pipeline_id) : '';
+    if (campaignPipelineId) return campaignPipelineId;
     if (formData.pipeline_id) return String(formData.pipeline_id);
     const usable = (id) => (id && activePipelines.some(p => String(p.id) === String(id)) ? String(id) : '');
-    const campaign = campaigns.find(c => String(c.id) === String(formData.campaign));
-    return usable(defaultPipelineId) || usable(campaign?.default_pipeline_id) || String(defaultPipelineOf(activePipelines)?.id || '');
-  }, [editLead, formData.pipeline_id, formData.campaign, defaultPipelineId, campaigns, activePipelines]);
+    return usable(defaultPipelineId) || String(defaultPipelineOf(activePipelines)?.id || '');
+  }, [editLead, campaignPipelineId, formData.pipeline_id, defaultPipelineId, activePipelines]);
 
   // Only this pipeline's stages are offered; the stage follows the pipeline
   const stages = useMemo(
@@ -279,9 +286,6 @@ const LeadModal = ({
         course: formData.course === "" ? null : formData.course,
         lost_reason_ref: formData.lost_reason_ref === "" ? null : formData.lost_reason_ref
       };
-      // A lead keeps its pipeline: it is chosen when the lead is created and never sent again
-      if (editLead || !pipelineId) delete submissionData.pipeline_id;
-      else submissionData.pipeline_id = Number(pipelineId);
       // Extra fields: only this pipeline's own. On edit only what changed (so an old lead that lacks a newly
       // required field is not blocked by an unrelated edit); on create everything that has a value.
       const original = {};
@@ -297,6 +301,12 @@ const LeadModal = ({
       if (!canAssign) delete submissionData.assigned_to;
       if (!canDealValue) delete submissionData.deal_value;
       if (!canChangeCampaign) delete submissionData.campaign;
+      // A campaign that did not change is not sent again (an older lead may sit in another pipeline than its campaign)
+      if (editLead && String(editLead.campaign || '') === String(submissionData.campaign || '')) delete submissionData.campaign;
+      // A lead keeps its pipeline: it is chosen when the lead is created and never sent again. A lead with a campaign
+      // follows the campaign's pipeline, so only the campaign is sent.
+      if (editLead || !pipelineId || submissionData.campaign) delete submissionData.pipeline_id;
+      else submissionData.pipeline_id = Number(pipelineId);
       if (!canPickStage) delete submissionData.stage;
       if (!isExitStage) { delete submissionData.lost_reason; delete submissionData.lost_reason_ref; }
       else if (isLostStage && lostReasons.length) {
@@ -342,9 +352,25 @@ const LeadModal = ({
   };
   // Picking another pipeline by hand: the stage starts again from that pipeline's first stage
   const pickPipeline = (value) => setFormData(prev => ({ ...prev, pipeline_id: value, stage: '' }));
+  // Picking a campaign: its pipeline decides the stages and the fields, so a pipeline picked by hand is dropped
+  const pickCampaign = (value) => setFormData(prev => ({ ...prev, campaign: value, pipeline_id: '' }));
+  // On edit a lead may only move to a campaign of ITS pipeline (an Admin moves it to another one from the lead page)
+  const campaignOtherPipeline = (c) => Boolean(editLead && String(c.id) !== String(editLead.campaign || '')
+    && c.default_pipeline_id && String(c.default_pipeline_id) !== String(editLead.pipeline_id));
   // With only one pipeline there is nothing to choose, so the picker stays out of the way
   const showPipelinePicker = pipelines.length > 1;
   const editPipelineName = editLead?.pipeline_name || pipelines.find(p => String(p.id) === pipelineId)?.name || '';
+  // With a campaign the pipeline is not a choice: it is the campaign's, shown as plain text
+  const pipelineText = (() => {
+    if (!formData.campaign) return '';
+    if (editLead) {
+      return editLead.pipeline_matches_campaign === false && String(editLead.campaign) === String(formData.campaign)
+        ? `Pipeline: ${editPipelineName}. Its campaign uses ${editLead.campaign_pipeline_name}; an Admin can fix this on the lead page.`
+        : `Pipeline: ${editPipelineName} (set by the campaign)`;
+    }
+    const name = chosenCampaign?.default_pipeline_name || pipelines.find(p => String(p.id) === campaignPipelineId)?.name;
+    return name ? `Pipeline: ${name} (set by the campaign)` : '';
+  })();
 
   return (
     <Dialog
@@ -451,7 +477,12 @@ const LeadModal = ({
               onChange={e => setField('lead_source', e.target.value)}
             />
           </div>
-          {showPipelinePicker && (
+          {pipelineText && (
+            <p id="lead-pipeline" data-testid="lead-pipeline-text" style={{ margin: 0, fontSize: 14, alignSelf: 'end', minHeight: 40, display: 'flex', alignItems: 'center', overflowWrap: 'anywhere' }}>
+              {pipelineText}
+            </p>
+          )}
+          {!pipelineText && showPipelinePicker && (
             <div>
               <label htmlFor="lead-pipeline" style={labelStyle}>Pipeline</label>
               {editLead ? (
@@ -517,13 +548,22 @@ const LeadModal = ({
               id="lead-campaign"
               className="glass-input"
               value={formData.campaign}
-              onChange={e => setField('campaign', e.target.value)}
+              onChange={e => pickCampaign(e.target.value)}
               disabled={!canChangeCampaign}
               title={!canChangeCampaign ? 'You do not have permission to change the campaign' : undefined}
+              aria-describedby={editLead ? 'lead-campaign-note' : undefined}
             >
               <option value="">-- No Campaign --</option>
-              {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {campaigns.map(c => {
+                const blocked = campaignOtherPipeline(c);
+                return <option key={c.id} value={c.id} disabled={blocked}>{c.name}{blocked ? ' (other pipeline)' : ''}</option>;
+              })}
             </select>
+            {editLead && canChangeCampaign && (
+              <p id="lead-campaign-note" style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                To move a lead to a campaign of another pipeline, an Admin uses &quot;Move to another campaign&quot; on the lead page.
+              </p>
+            )}
           </div>
           {courses.length > 0 && (
             <div>

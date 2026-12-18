@@ -9,6 +9,7 @@ import {
 } from 'recharts';
 import api from '../api/client';
 import { asList } from '../api/lists';
+import { campaignsApi } from '../api/pipelines';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import LeadModal from '../components/LeadModal';
 import RoleOverview from '../components/RoleOverview';
@@ -39,9 +40,11 @@ const Dashboard = () => {
   const [stages, setStages] = useState([]);
   const [users, setUsers] = useState([]);
   const [reminders, setReminders] = useState([]);
-  const [pipelineStats, setPipelineStats] = useState(null);
+  const [serverStats, setServerStats] = useState(null);
   const { pipelines } = usePipelines();
   const [pipelineId, setPipelineId] = useState('');   // '' = all pipelines
+  const [campaigns, setCampaigns] = useState([]);
+  const [campaignId, setCampaignId] = useState('');     // '' = all campaigns
   const [briefing, setBriefing] = useState(null);
   const [isLeadModalOpen, setIsLeadModalOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -70,11 +73,11 @@ const Dashboard = () => {
   const fetchStats = useCallback(async () => {
       try {
         const results = await Promise.allSettled([
-          ask(can('leads.view'), `leads/?no_pagination=true${pipelineId ? `&pipeline_id=${pipelineId}` : ''}`),
+          ask(can('leads.view'), `leads/?no_pagination=true${pipelineId ? `&pipeline_id=${pipelineId}` : ''}${campaignId ? `&campaign=${campaignId}` : ''}`),
           ask(can('reminders.view'), 'reminders/'),
           api.get('stages/'),
           ask(canAny(USER_LIST_PERMS), 'users/'),
-          api.get(`leads/pipeline_stats/${pipelineId ? `?pipeline_id=${pipelineId}` : ''}`),
+          api.get(`leads/pipeline_stats/${pipelineId || campaignId ? `?${[pipelineId && `pipeline_id=${pipelineId}`, campaignId && `campaign=${campaignId}`].filter(Boolean).join('&')}` : ''}`),
           api.get('internal-tasks/daily_briefing/')
         ]);
 
@@ -85,7 +88,7 @@ const Dashboard = () => {
         const leadsData = leadsRes.status === 'fulfilled' ? asList(leadsRes.value.data) : [];
         const leadKindById = new Map(leadsData.map(l => [String(l.id), leadStageKind(l, kindById)]));
 
-        if (pipelineRes.status === 'fulfilled') setPipelineStats(pipelineRes.value.data);
+        if (pipelineRes.status === 'fulfilled') setServerStats(pipelineRes.value.data);
         if (briefingRes.status === 'fulfilled') {
           setBriefing(briefingRes.value.data);
         } else {
@@ -114,11 +117,23 @@ const Dashboard = () => {
       } finally {
         setLoading(false);
       }
-  }, [can, canAny, pipelineId]);
+  }, [can, canAny, pipelineId, campaignId]);
 
   useEffect(() => {
     fetchStats();
   }, [fetchStats]);
+
+  // The campaigns for the filter next to the pipeline filter (only for people who may read them: the server answers 403 otherwise)
+  const canListCampaigns = canAny(['leads.view', 'campaigns.view']);
+  useEffect(() => {
+    if (!canListCampaigns) return undefined;
+    let alive = true;
+    campaignsApi.list().then(list => { if (alive) setCampaigns(list); }).catch(() => { if (alive) setCampaigns([]); });
+    return () => { alive = false; };
+  }, [canListCampaigns]);
+
+  // The server narrows this forecast by pipeline and by campaign
+  const pipelineStats = serverStats;
 
   // Process data for charts
   const trendData = useMemo(() => {
@@ -190,6 +205,15 @@ const Dashboard = () => {
               <PipelineSelect id="dashboard-pipeline" value={pipelineId} onChange={setPipelineId} pipelines={pipelines} allowAll style={{ minWidth: 200 }} />
             </div>
           )}
+          {campaigns.length > 0 && (
+            <div>
+              <label htmlFor="dashboard-campaign" className="ui-label">Campaign</label>
+              <select id="dashboard-campaign" className="glass-input" style={{ minWidth: 200 }} value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
+                <option value="">All campaigns</option>
+                {campaigns.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
           {can('leads.create') && (
             <button
               type="button"
@@ -201,7 +225,7 @@ const Dashboard = () => {
           )}
         </div>
       </header>
-      <RoleOverview key={pipelineId} pipelineId={pipelineId} />
+      <RoleOverview key={`${pipelineId}-${campaignId}`} pipelineId={pipelineId} campaignId={campaignId} />
 
       <LeadModal
         defaultPipelineId={pipelineId || null}

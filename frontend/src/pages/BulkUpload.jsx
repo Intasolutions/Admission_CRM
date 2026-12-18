@@ -21,7 +21,7 @@ const BulkUpload = () => {
   const [campaigns, setCampaigns] = useState([]);
   const [campaignId, setCampaignId] = useState('');
   const { pipelines, active: activeOnes, defaultPipeline } = usePipelines();
-  // '' = "use the campaign's default pipeline, else the CRM's default" (the server decides the same way)
+  // '' = the standard pipeline. Only used when no campaign is chosen: a campaign decides the pipeline itself
   const [pipelineChoice, setPipelineChoice] = useState('');
   const [updateExisting, setUpdateExisting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,24 +32,31 @@ const BulkUpload = () => {
     api.get('campaigns/').then((res) => setCampaigns(asList(res.data))).catch(() => {});
   }, []);
 
-  // The pipeline the leads will really go to: the one chosen, else the campaign's default, else the CRM's default
+  // The pipeline the leads will really go to: the campaign's when a campaign is chosen, else the one chosen, else the standard one
   const pipelineFor = (choice, campaign) => {
+    if (campaign) {
+      const fromCampaign = campaigns.find((c) => String(c.id) === String(campaign))?.default_pipeline_id;
+      if (fromCampaign) return String(fromCampaign);
+    }
     if (choice) return choice;
-    const fromCampaign = campaigns.find((c) => String(c.id) === String(campaign))?.default_pipeline_id;
-    return fromCampaign ? String(fromCampaign) : (defaultPipeline ? String(defaultPipeline.id) : '');
+    return defaultPipeline ? String(defaultPipeline.id) : '';
   };
   const effectivePipelineId = pipelineFor(pipelineChoice, campaignId);
   const effectivePipeline = pipelines.find((p) => String(p.id) === effectivePipelineId) || null;
+  const chosenCampaign = campaigns.find((c) => String(c.id) === String(campaignId)) || null;
 
-  const send = async (mode, mappingToUse = mapping, update = updateExisting, pipelineId = effectivePipelineId) => {
+  // `over` = { pipelineId, campaign } when the screen has just changed them and the state is not updated yet.
+  // With a campaign only the campaign is sent (it decides the pipeline); without one, the pipeline chosen.
+  const send = async (mode, mappingToUse = mapping, update = updateExisting, over = {}) => {
+    const campaign = over.campaign !== undefined ? over.campaign : campaignId;
+    const pipelineId = over.pipelineId !== undefined ? over.pipelineId : effectivePipelineId;
     const form = new FormData();
     form.append('file', file);
     form.append('mode', mode);
     if (Object.keys(mappingToUse).length) form.append('mapping', JSON.stringify(mappingToUse));
     if (update) form.append('strategy', 'overwrite');
-    if (pipelineId) form.append('pipeline_id', pipelineId);
-    // The campaign is also sent with the preview: it can decide the pipeline
-    if (campaignId) form.append('campaign', campaignId);
+    if (campaign) form.append('campaign', campaign);
+    else if (pipelineId) form.append('pipeline_id', pipelineId);
     if (mode === 'commit') {
       form.append('assign', JSON.stringify({ mode: assignMode, user_ids: assignIds }));
     }
@@ -72,14 +79,14 @@ const BulkUpload = () => {
 
   // The pipeline changed after a preview: the columns of its own fields are different, so read the file again.
   // Columns matched by hand for the standard details (name, phone ...) are kept; the pipeline's own fields are matched by name.
-  const previewAgainFor = async (pipelineId) => {
+  const previewAgainFor = async (over) => {
     setBusy(true);
     try {
-      const guessed = await send('preview', {}, updateExisting, pipelineId);
+      const guessed = await send('preview', {}, updateExisting, over);
       const kept = Object.fromEntries(Object.entries(mapping).filter(([key]) => !key.startsWith('custom_')));
       const merged = { ...guessed.data.mapping, ...kept };
       const same = JSON.stringify(merged) === JSON.stringify(guessed.data.mapping);
-      const res = same ? guessed : await send('preview', merged, updateExisting, pipelineId);
+      const res = same ? guessed : await send('preview', merged, updateExisting, over);
       setPreview(res.data);
       setMapping(res.data.mapping || {});
     } catch (err) {
@@ -90,18 +97,17 @@ const BulkUpload = () => {
   };
 
   const changePipeline = (value) => {
-    const next = pipelineFor(value, campaignId);
+    const next = pipelineFor(value, '');
     setPipelineChoice(value);
-    if (preview && file && next && next !== effectivePipelineId) previewAgainFor(next);
+    if (preview && file && next && next !== effectivePipelineId) previewAgainFor({ pipelineId: next, campaign: '' });
   };
 
   const changeCampaign = (value) => {
-    const next = pipelineFor(pipelineChoice, value);
+    // A campaign decides the pipeline, so a pipeline picked by hand is dropped
+    const next = pipelineFor('', value);
     setCampaignId(value);
-    if (preview && file && next && next !== effectivePipelineId) {
-      // `send` reads the campaign from state, which is not updated yet: pass the pipeline explicitly
-      previewAgainFor(next);
-    }
+    setPipelineChoice('');
+    if (preview && file && next && next !== effectivePipelineId) previewAgainFor({ pipelineId: next, campaign: value });
   };
 
   const onFile = (e) => {
@@ -172,7 +178,12 @@ const BulkUpload = () => {
             </select>
           </label>
         )}
-        {activeOnes.length > 1 && (
+        {chosenCampaign && effectivePipeline && (
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }} data-testid="import-pipeline-text">
+            Pipeline: <strong>{effectivePipeline.name}</strong> (set by the campaign)
+          </p>
+        )}
+        {!chosenCampaign && activeOnes.length > 1 && (
           <div style={{ flex: '1 1 240px', maxWidth: 360 }}>
             <label htmlFor="import-pipeline" className="ui-label">Pipeline for these leads</label>
             <PipelineSelect
@@ -181,11 +192,11 @@ const BulkUpload = () => {
               onChange={changePipeline}
               pipelines={pipelines}
               onlyActive
-              emptyLabel={`Default${effectivePipeline ? ` (${effectivePipeline.name})` : ''}`}
+              emptyLabel={`Standard${effectivePipeline ? ` (${effectivePipeline.name})` : ''}`}
             />
           </div>
         )}
-        {activeOnes.length <= 1 && effectivePipeline && (
+        {!chosenCampaign && activeOnes.length <= 1 && effectivePipeline && (
           <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>Leads go to the <strong>{effectivePipeline.name}</strong> pipeline.</p>
         )}
       </div>

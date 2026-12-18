@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Info, ListChecks, Workflow } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Info, ListChecks, Users, Workflow } from 'lucide-react';
 import { pipelinesApi } from '../api/pipelines';
 import usePipelines from '../features/pipelines/usePipelines';
 import PipelineFieldsTab from '../features/pipelines/PipelineFieldsTab';
@@ -108,6 +108,21 @@ const PipelineDetail = () => {
           </div>
         </div>
       </div>
+
+      {(pipeline.campaign_count || 0) > 1 && (
+        <div className="rbac-banner rbac-banner--warning" role="note" aria-label="Shared pipeline">
+          <Users size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <span>
+            Shared with {pipeline.campaign_count} campaigns: {pipeline.campaigns.map((c) => c.name).join(', ')}.
+            {' '}Changes to its stages affect all of them.
+          </span>
+        </div>
+      )}
+      {pipeline.campaign_count === 1 && (
+        <p style={{ color: 'var(--text-secondary)', margin: '0 0 12px', fontSize: 13 }}>
+          Used by the campaign <strong>{pipeline.campaigns[0].name}</strong>.
+        </p>
+      )}
 
       <HealthPanel pipelineId={pipeline.id} refreshKey={healthKey} />
 

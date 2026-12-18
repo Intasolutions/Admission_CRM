@@ -17,10 +17,11 @@ import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import ChangePipelineDialog from '../features/pipelines/ChangePipelineDialog';
-import { nextOpenStage, pipelinesApi } from '../api/pipelines';
+import MoveCampaignDialog from '../features/pipelines/MoveCampaignDialog';
+import { moveLeadToCampaign, nextOpenStage, pipelinesApi, serverMessage } from '../api/pipelines';
 import Dialog from '../components/ui/Dialog';
 import StudentPanel from '../components/StudentPanel';
-import { confirmDialog } from '../components/ui/confirm';
+import { confirmDialog, promptDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
 
 const LeadDetails = () => {
@@ -72,6 +73,8 @@ const LeadDetails = () => {
   const [savingAssignee, setSavingAssignee] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPipelineDialogOpen, setIsPipelineDialogOpen] = useState(false);
+  const [isMoveCampaignOpen, setIsMoveCampaignOpen] = useState(false);
+  const [realigning, setRealigning] = useState(false);
   const [pipelineFields, setPipelineFields] = useState([]);
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
   const [age, setAge] = useState('');
@@ -629,6 +632,29 @@ const LeadDetails = () => {
       toast.error(apiErrorMessage(err, 'Could not claim this lead'));
     }
   };
+  // An older lead whose pipeline differs from its campaign's: the Admin puts it into its campaign's pipeline
+  const moveToCampaignPipeline = async () => {
+    if (realigning) return;
+    const reason = await promptDialog({
+      title: "Move to its campaign's pipeline",
+      message: `${lead.name} will move into ${lead.campaign_pipeline_name}, the pipeline of its campaign ${lead.campaign_name}. Everything that was entered is kept. Say why, so it is written to the lead's history.`,
+      label: 'Why is it moving?',
+      required: true,
+      multiline: true,
+      confirmText: 'Move lead',
+    });
+    if (!reason) return;
+    setRealigning(true);
+    try {
+      await moveLeadToCampaign(lead.id, { campaign_id: lead.campaign, reason });
+      toast.success(`Moved to ${lead.campaign_pipeline_name}`);
+      fetchData();
+    } catch (err) {
+      toast.error(serverMessage(err, 'The lead could not be moved.'));
+    } finally {
+      setRealigning(false);
+    }
+  };
   const inSharedQueue = !lead.assigned_to && !isExitLead && !isClosedLead && (canEditLead || canChangeStage);
 
   // The extra fields of this lead's pipeline, grouped by section, each with the value the lead has
@@ -927,16 +953,31 @@ const LeadDetails = () => {
                   </span>
                 )}
                 {canChangePipeline && (
+                  // A lead with a campaign follows its campaign's pipeline, so it moves with its campaign
                   <button
                     type="button"
-                    onClick={() => setIsPipelineDialogOpen(true)}
+                    onClick={() => (lead.campaign ? setIsMoveCampaignOpen(true) : setIsPipelineDialogOpen(true))}
                     className="btn-text"
                     style={{ fontSize: '12px', fontWeight: '700', color: 'var(--brand-blue)', padding: '2px 6px' }}
                   >
-                    Change pipeline
+                    {lead.campaign ? 'Move to another campaign' : 'Change pipeline'}
                   </button>
                 )}
               </div>
+
+              {lead.campaign && lead.pipeline_matches_campaign === false && (
+                <div className="rbac-banner rbac-banner--warning" role="note" aria-label="Pipeline differs from campaign" style={{ margin: '0 0 16px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <AlertCircle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span style={{ flex: '1 1 220px' }}>
+                    This lead is in {lead.pipeline_name} but its campaign {lead.campaign_name} uses {lead.campaign_pipeline_name}.
+                  </span>
+                  {canChangePipeline && (
+                    <button type="button" className="btn-secondary" style={{ minHeight: 36 }} disabled={realigning} onClick={moveToCampaignPipeline}>
+                      {realigning ? 'Moving…' : "Move to its campaign's pipeline"}
+                    </button>
+                  )}
+                </div>
+              )}
 
               {lead.ai_status_summary && (
                 <div style={{ 
@@ -1847,6 +1888,14 @@ const LeadDetails = () => {
           lead={lead}
           onClose={() => setIsPipelineDialogOpen(false)}
           onDone={() => { setIsPipelineDialogOpen(false); fetchData(); }}
+        />
+      )}
+      {canChangePipeline && (
+        <MoveCampaignDialog
+          open={isMoveCampaignOpen}
+          lead={lead}
+          onClose={() => setIsMoveCampaignOpen(false)}
+          onDone={() => { setIsMoveCampaignOpen(false); fetchData(); }}
         />
       )}
 

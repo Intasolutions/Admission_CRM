@@ -123,7 +123,7 @@ const PipelineSettings = () => {
   const makeDefault = async (p) => {
     const ok = await confirmDialog({
       title: 'Make this the default pipeline?',
-      message: `"${p.name}" becomes the pipeline new leads start in when nobody picks one (website forms, imports and campaigns without their own choice).`,
+      message: `"${p.name}" becomes the pipeline leads with no campaign start in when nobody picks one (website forms, imports, walk-ins). A new campaign that is not given a pipeline uses it too. Leads of a campaign always follow their campaign's pipeline.`,
       confirmText: 'Make default',
     });
     if (ok) run(p, () => pipelinesApi.update(p.id, { is_default: true }), `${p.name} is now the default pipeline`);
@@ -132,7 +132,7 @@ const PipelineSettings = () => {
   const archive = async (p) => {
     const ok = await confirmDialog({
       title: 'Archive this pipeline?',
-      message: `"${p.name}" will no longer be offered when adding a lead, setting a campaign or importing. Its leads stay exactly where they are and you can restore it any time.`,
+      message: `"${p.name}" will no longer be offered when adding a lead, connecting a campaign or importing. Its leads stay exactly where they are and you can restore it any time. A pipeline that campaigns use cannot be archived: change their pipeline first.`,
       confirmText: 'Archive',
       danger: true,
     });
@@ -157,7 +157,7 @@ const PipelineSettings = () => {
   const remove = async (p) => {
     const ok = await confirmDialog({
       title: 'Delete this pipeline?',
-      message: `Delete "${p.name}" with its stages and field settings? This cannot be undone.`,
+      message: `Delete "${p.name}" with its stages and field settings? This cannot be undone. A pipeline that campaigns use cannot be deleted.`,
       confirmText: 'Delete',
       danger: true,
     });
@@ -186,6 +186,7 @@ const PipelineSettings = () => {
             <h1 style={{ fontSize: '28px', marginBottom: '4px' }}>Pipelines</h1>
             <p style={{ color: 'var(--text-secondary)', margin: 0 }}>
               Each pipeline is its own path from first contact to enrolled, with its own stages and its own form fields.
+              A campaign is connected to one pipeline, and its leads follow that pipeline&apos;s stages.
             </p>
           </div>
         </div>
@@ -231,6 +232,11 @@ const PipelineSettings = () => {
                     {plural(p.stage_count ?? 0, 'stage', 'stages')}
                     {p.lead_count !== null && p.lead_count !== undefined && <> &middot; {plural(p.lead_count, 'lead', 'leads')}</>}
                   </p>
+                  <p style={{ color: 'var(--text-secondary)', margin: '6px 0 0', fontSize: '13px', overflowWrap: 'anywhere' }}>
+                    {(p.campaigns || []).length > 0
+                      ? <>Used by: <strong>{p.campaigns.map((c) => c.name).join(', ')}</strong></>
+                      : 'Not used by a campaign yet'}
+                  </p>
                   {warnings.length > 0 && (
                     <p style={{ margin: '8px 0 0', fontSize: '13px', color: 'var(--warning-text)', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <AlertTriangle size={14} aria-hidden="true" />
@@ -269,7 +275,8 @@ const PipelineSettings = () => {
               )}
               {p.is_default && (
                 <p style={{ color: 'var(--text-secondary)', margin: '10px 0 0', fontSize: '12px' }}>
-                  New leads start here unless a campaign or a person picks another pipeline. To archive or delete it, make another pipeline the default first.
+                  Leads with no campaign start here unless the person picks another pipeline (a course can have its own too), and a new campaign that is not given a pipeline uses it.
+                  To archive or delete it, make another pipeline the default first.
                 </p>
               )}
             </li>

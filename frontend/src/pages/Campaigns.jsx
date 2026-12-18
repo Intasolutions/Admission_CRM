@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  Plus, Megaphone, Edit2, Trash2, Check, Target, DollarSign
+  Plus, Megaphone, Edit2, Trash2, Check, Target, DollarSign, AlertTriangle, Users
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
@@ -9,8 +9,11 @@ import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
+import { pipelinesApi, serverMessage } from '../api/pipelines';
 import usePipelines from '../features/pipelines/usePipelines';
-import PipelineSelect from '../features/pipelines/PipelineSelect';
+import CampaignPipelineSection from '../features/pipelines/CampaignPipelineSection';
+import CampaignPipelineDialog from '../features/pipelines/CampaignPipelineDialog';
+import { copyStagesBody, defaultNewPipelineName, emptyChoice, stageProblem } from '../features/pipelines/campaignPipelineChoice';
 
 // Text colours chosen for >= 4.5:1 contrast on their tinted backgrounds
 const STATUS_COLORS = {
@@ -59,8 +62,10 @@ const Campaigns = () => {
   // Budget is marketing/financial data: shown to campaign editors and marketing analysts
   const canSeeBudget = canEdit || can('reports.marketing');
   const needsUserList = canAny(['campaigns.create', 'campaigns.edit']);
+  const canMakeStages = can('settings.stages');
+  const canChangePipeline = can('leads.change_pipeline');
   const navigate = useNavigate();
-  const { pipelines } = usePipelines();
+  const { pipelines, defaultPipeline, reload: reloadPipelines } = usePipelines();
   const [campaigns, setCampaigns] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -75,9 +80,14 @@ const Campaigns = () => {
     assigned_users: [],
     start_date: '',
     end_date: '',
-    collect_demographics: true,
-    default_pipeline_id: ''
+    collect_demographics: true
   });
+  // What was chosen in "Pipeline and stages for this campaign" (the pipeline itself is not part of formData)
+  const [choice, setChoice] = useState(emptyChoice);
+  const patchChoice = useCallback((patch) => setChoice((prev) => ({ ...prev, ...patch })), []);
+  // The "Change pipeline" preview dialog: { campaign, initialTarget, deleteOnCancel } (deleteOnCancel = a copy made a moment ago)
+  const [pipelineDialog, setPipelineDialog] = useState(null);
+  const [busyCopyId, setBusyCopyId] = useState(null);
 
   useEffect(() => {
     fetchData();
@@ -102,10 +112,23 @@ const Campaigns = () => {
     }
   };
 
+  // A campaign that already has leads keeps its pipeline here: only "Change pipeline" (with its preview) may swap it
+  const pipelineLocked = Boolean(editingCampaign && (editingCampaign.lead_count || 0) > 0);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (saving) return;
+    const makingNew = !pipelineLocked && canMakeStages && choice.mode === 'new';
+    const newName = (choice.nameTouched ? choice.newName : defaultNewPipelineName(formData.name)).trim();
+    if (makingNew) {
+      if (choice.stagesFor !== (choice.sourceId || String(defaultPipeline?.id || ''))) { toast.error('Wait until the stages have loaded.'); return; }
+      const problem = stageProblem(choice.stages);
+      if (problem) { toast.error(problem); return; }
+      if (!newName) { toast.error('Give the new pipeline a name.'); return; }
+    }
     setSaving(true);
+    let createdPipeline = null;
+    let stepFailed = 'save';
     try {
       // Clean data before sending
       const submissionData = {
@@ -113,9 +136,16 @@ const Campaigns = () => {
         budget: parseFloat(formData.budget) || 0,
         start_date: formData.start_date || null,
         end_date: formData.end_date || null,
-        // empty = "use the CRM's default pipeline"
-        default_pipeline_id: formData.default_pipeline_id ? Number(formData.default_pipeline_id) : null
       };
+      if (makingNew) {
+        stepFailed = 'pipeline';
+        createdPipeline = await pipelinesApi.copy(choice.sourceId || String(defaultPipeline.id), newName, copyStagesBody(choice.stages));
+        stepFailed = 'save';
+        submissionData.default_pipeline_id = createdPipeline.id;
+      } else if (!pipelineLocked) {
+        const wanted = choice.pipelineId || (defaultPipeline ? String(defaultPipeline.id) : '');
+        submissionData.default_pipeline_id = wanted ? Number(wanted) : null;
+      }
 
       if (editingCampaign) {
         await api.put(`campaigns/${editingCampaign.id}/`, submissionData);
@@ -123,11 +153,18 @@ const Campaigns = () => {
         await api.post('campaigns/', submissionData);
       }
       fetchData();
+      reloadPipelines();
       setIsModalOpen(false);
-      toast.success(editingCampaign ? 'Campaign updated' : 'Campaign created');
+      toast.success(createdPipeline
+        ? `${editingCampaign ? 'Campaign updated' : 'Campaign created'} with its new pipeline "${createdPipeline.name}"`
+        : (editingCampaign ? 'Campaign updated' : 'Campaign created'));
     } catch (err) {
       console.error(err);
-      toast.error(apiErrorMessage(err, 'Failed to save campaign'));
+      // Do not leave a pipeline nobody uses behind when the campaign itself could not be saved
+      if (createdPipeline) {
+        try { await pipelinesApi.remove(createdPipeline.id); } catch { /* it will show in Settings > Pipelines */ }
+      }
+      toast.error(stepFailed === 'pipeline' ? serverMessage(err, 'The new pipeline could not be made') : apiErrorMessage(err, 'Failed to save campaign'));
     } finally {
       setSaving(false);
     }
@@ -157,16 +194,21 @@ const Campaigns = () => {
       assigned_users: camp.assigned_users || [],
       start_date: camp.start_date || '',
       end_date: camp.end_date || '',
-      collect_demographics: camp.collect_demographics !== false,
-      default_pipeline_id: camp.default_pipeline_id ? String(camp.default_pipeline_id) : ''
+      collect_demographics: camp.collect_demographics !== false
     });
+    setChoice({ ...emptyChoice(), pipelineId: camp.default_pipeline_id ? String(camp.default_pipeline_id) : '' });
     setIsModalOpen(true);
   };
 
   const handleDelete = async (camp) => {
+    // A campaign with leads is never deleted (its leads would lose the link and the pipeline they follow): finish it instead
+    if ((camp.lead_count || 0) > 0) {
+      toast.error(`"${camp.name}" has ${camp.lead_count} lead${camp.lead_count === 1 ? '' : 's'}, so it cannot be deleted. Mark it Completed instead.`);
+      return;
+    }
     const ok = await confirmDialog({
       title: 'Delete campaign?',
-      message: `Delete "${camp.name}"? Leads stay in the CRM but lose this campaign link.`,
+      message: `Delete "${camp.name}"? It has no leads. This cannot be undone.`,
       confirmText: 'Delete',
       danger: true,
     });
@@ -179,6 +221,48 @@ const Campaigns = () => {
       console.error(err);
       toast.error(apiErrorMessage(err, 'Failed to delete campaign'));
     }
+  };
+
+  // "Make its own copy": a copy of the shared pipeline, then the campaign switches to it
+  const makeOwnCopy = async (camp) => {
+    if (busyCopyId) return;
+    setBusyCopyId(camp.id);
+    let copy = null;
+    try {
+      copy = await pipelinesApi.copy(camp.default_pipeline_id, defaultNewPipelineName(camp.name));
+    } catch (err) {
+      toast.error(serverMessage(err, 'The copy could not be made'));
+      setBusyCopyId(null);
+      return;
+    }
+    try {
+      if ((camp.lead_count || 0) > 0) {
+        // Its leads have to move along: the preview dialog does that (the stages keep their names, so leads stay in place)
+        setPipelineDialog({ campaign: camp, initialTarget: copy.id, deleteOnCancel: copy.id });
+      } else {
+        await api.patch(`campaigns/${camp.id}/`, { default_pipeline_id: copy.id });
+        toast.success(`${camp.name} now has its own pipeline "${copy.name}"`);
+      }
+      fetchData();
+      reloadPipelines();
+    } catch (err) {
+      try { await pipelinesApi.remove(copy.id); } catch { /* it will show in Settings > Pipelines */ }
+      toast.error(apiErrorMessage(err, 'The campaign could not be connected to its copy'));
+    } finally {
+      setBusyCopyId(null);
+    }
+  };
+
+  const closePipelineDialog = async (cancelled) => {
+    const dialog = pipelineDialog;
+    setPipelineDialog(null);
+    if (cancelled && dialog?.deleteOnCancel) {
+      // The person said no: do not leave the copy behind
+      try { await pipelinesApi.remove(dialog.deleteOnCancel); } catch { /* it will show in Settings > Pipelines */ }
+    }
+    if (!cancelled) setIsModalOpen(false);
+    fetchData();
+    reloadPipelines();
   };
 
   return (
@@ -194,7 +278,8 @@ const Campaigns = () => {
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px' }}
             onClick={() => {
               setEditingCampaign(null);
-              setFormData({ name: '', description: '', status: 'planned', budget: 0, assigned_users: [], start_date: '', end_date: '', collect_demographics: true, default_pipeline_id: '' });
+              setFormData({ name: '', description: '', status: 'planned', budget: 0, assigned_users: [], start_date: '', end_date: '', collect_demographics: true });
+              setChoice(emptyChoice());
               setIsModalOpen(true);
             }}
           >
@@ -245,8 +330,15 @@ const Campaigns = () => {
                 <h3 style={{ fontSize: '20px', fontWeight: '700', marginTop: '12px', marginBottom: '4px', overflowWrap: 'anywhere' }}>{camp.name}</h3>
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)', minHeight: '40px' }}>{camp.description || 'No description provided.'}</p>
                 {camp.default_pipeline_name && (
-                  <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px' }}>
-                    Default pipeline: <strong>{camp.default_pipeline_name}</strong>
+                  <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', overflowWrap: 'anywhere' }}>
+                    Pipeline: <strong>{camp.default_pipeline_name}</strong>
+                    {' - '}{camp.pipeline_stage_count ?? 0} {camp.pipeline_stage_count === 1 ? 'stage' : 'stages'}
+                    {(camp.pipeline_campaign_count || 0) > 1 && (
+                      <> - shared with {camp.pipeline_campaign_count - 1} other {camp.pipeline_campaign_count - 1 === 1 ? 'campaign' : 'campaigns'}</>
+                    )}
+                    {canMakeStages && camp.default_pipeline_id && (
+                      <> - <Link to={`/settings/pipelines/${camp.default_pipeline_id}`} style={{ color: 'var(--brand-blue)', fontWeight: 600 }} aria-label={`Edit stages of ${camp.name}`}>Edit stages</Link></>
+                    )}
                   </p>
                 )}
               </div>
@@ -259,6 +351,32 @@ const Campaigns = () => {
                 )}
               </div>
             </div>
+
+            {canMakeStages && (camp.pipeline_campaign_count || 0) > 1 && (
+              <div className="rbac-banner rbac-banner--info" role="note" style={{ margin: 0, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Users size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span style={{ flex: '1 1 200px' }}>
+                  Shared with {camp.pipeline_campaign_count - 1} other {camp.pipeline_campaign_count - 1 === 1 ? 'campaign' : 'campaigns'}.
+                  {' '}Changes to its stages affect all of them.
+                </span>
+                <button type="button" className="btn-secondary" disabled={busyCopyId === camp.id} onClick={() => makeOwnCopy(camp)} style={{ minHeight: 36 }}>
+                  {busyCopyId === camp.id ? 'Copying…' : 'Make its own copy'}
+                </button>
+              </div>
+            )}
+            {(camp.mismatched_lead_count || 0) > 0 && (
+              <div className="rbac-banner rbac-banner--warning" role="note" style={{ margin: 0, alignItems: 'center', flexWrap: 'wrap' }}>
+                <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span style={{ flex: '1 1 200px' }}>
+                  {camp.mismatched_lead_count} {camp.mismatched_lead_count === 1 ? 'lead is' : 'leads are'} in another pipeline than this campaign.
+                </span>
+                {canChangePipeline && (
+                  <button type="button" className="btn-secondary" style={{ minHeight: 36 }} onClick={() => setPipelineDialog({ campaign: camp, initialTarget: camp.default_pipeline_id })}>
+                    Move them to {camp.default_pipeline_name}
+                  </button>
+                )}
+              </div>
+            )}
 
             <div style={{ display: 'flex', gap: '20px', borderTop: '1px solid var(--border-color)', paddingTop: '16px' }}>
               <button
@@ -310,7 +428,7 @@ const Campaigns = () => {
 
       {/* Modal */}
       <Dialog
-        open={isModalOpen}
+        open={isModalOpen && !pipelineDialog}
         onClose={closeModal}
         title={editingCampaign ? 'Update Campaign' : 'Configure New Campaign'}
         maxWidth={600}
@@ -363,20 +481,20 @@ const Campaigns = () => {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="camp-pipeline" style={labelStyle}>Default pipeline</label>
-              <PipelineSelect
-                id="camp-pipeline"
-                value={formData.default_pipeline_id}
-                onChange={(value) => setFormData({ ...formData, default_pipeline_id: value })}
-                pipelines={pipelines}
-                onlyActive
-                emptyLabel="The CRM's default pipeline"
-              />
-              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px' }}>
-                New leads of this campaign start in this pipeline (staff can still pick another one).
-              </p>
-            </div>
+            <CampaignPipelineSection
+              choice={choice}
+              onChange={patchChoice}
+              pipelines={pipelines}
+              defaultPipeline={defaultPipeline}
+              canMakeNew={canMakeStages}
+              campaignName={formData.name}
+              disabled={saving}
+              fixed={pipelineLocked ? {
+                name: editingCampaign.default_pipeline_name,
+                leadCount: editingCampaign.lead_count,
+                onChangePipeline: canChangePipeline ? () => setPipelineDialog({ campaign: editingCampaign }) : null,
+              } : null}
+            />
 
             <div role="group" aria-labelledby="camp-team-label">
               <span id="camp-team-label" style={labelStyle}>Assign Team Members</span>
@@ -438,6 +556,15 @@ const Campaigns = () => {
           </fieldset>
         </form>
       </Dialog>
+
+      {pipelineDialog && (
+        <CampaignPipelineDialog
+          campaign={pipelineDialog.campaign}
+          initialTarget={pipelineDialog.initialTarget}
+          onDone={() => closePipelineDialog(false)}
+          onCancel={() => closePipelineDialog(true)}
+        />
+      )}
     </div>
   );
 };

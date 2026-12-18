@@ -297,6 +297,7 @@ test.describe('phone-sized screens', () => {
 
 test.describe('the whole journey, as the people involved would live it', () => {
   test('website inquiry, Sales queue, claim, proof at every step, handoff, seat, money, class start, completed student journey', async ({ browser }) => {
+    test.slow();   // five people, every step with proof: it took over 60 s twice in a full run on a busy machine (21 s alone)
     // set-up that a real Admin does once: a published college and course
     const stamp = uniq('J');
     const college = await admin.post('colleges/', { name: `Journey College ${stamp}`, city: 'Pune', status: 'active' });
