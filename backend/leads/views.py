@@ -28,10 +28,10 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
     LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course, StudentAccount, Role, UserProfile,
-    Pipeline, IncentiveAccrual,
+    Pipeline, PipelineField, IncentiveAccrual,
 )
 from .models_integrations import IntegrationSetting
-from . import pipelines, rbac
+from . import pipeline_fields, pipelines, rbac
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import (
     CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, is_admin, lead_scope, lead_scope_q,
@@ -41,7 +41,7 @@ from .serializers import (
     ReminderSerializer, UserSerializer, CustomFieldSerializer, CampaignSerializer,
     LeadDocumentSerializer, IntegrationSettingSerializer, LeadAuditLogSerializer,
     WorkflowSerializer, WorkflowLogSerializer, CallRecordSerializer, InternalTaskSerializer,
-    PipelineSerializer,
+    PipelineSerializer, PipelineFieldSerializer,
 )
 from .utils_automation import matching_workflows, process_workflows, summarize_lead_activities
 from .utils_documents import (
@@ -707,9 +707,12 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 lead=lead, user=request.user, action='Pipeline Changed',
                 old_value=f"{old_pipeline.name} / {old_stage.name if old_stage else 'No stage'}",
                 new_value=f"{target.name} / {stage.name}. Reason: {reason}")
+            hidden = LeadCustomFieldValue.objects.filter(lead=lead).exclude(value='').exclude(
+                field_id__in=[spec.field.id for spec in pipeline_fields.specs_for(target.id)]).count()
             Activity.objects.create(
                 lead=lead, user=request.user, activity_type='task',
-                note=f"Moved from pipeline '{old_pipeline.name}' to '{target.name}' (now in stage '{stage.name}'). Reason: {reason}")
+                note=f"Moved from pipeline '{old_pipeline.name}' to '{target.name}' (now in stage '{stage.name}'). Reason: {reason}"
+                     + (f" {hidden} saved detail(s) are kept but hidden, because the new pipeline does not use those fields." if hidden else ''))
         return Response(LeadSerializer(Lead.objects.get(pk=lead.pk), context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'], url_path='create_student_login')
@@ -794,9 +797,15 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         except utils_import.FileProblem as exc:
             raise ValidationError({'file': str(exc)})
 
+        specs = pipeline_fields.specs_for(pipeline.id)
         targets = utils_import.TARGETS + [
-            {'key': f'custom_{pk}', 'label': label, 'required': False}
-            for pk, label in CustomField.objects.order_by('id').values_list('id', 'label')]
+            {'key': f'custom_{spec.field.id}', 'label': spec.field.label, 'required': spec.required and spec.from_stage is None}
+            for spec in specs]
+        chosen_labels = {spec.field.label.strip().lower() for spec in specs}
+        other_labels = {label.strip().lower(): label for label in CustomField.objects.filter(is_archived=False)
+                        .values_list('label', flat=True) if label.strip().lower() not in chosen_labels}
+        other_pipeline_columns = [{'column': h, 'field': other_labels[h.strip().lower()]}
+                                  for h in headers if h.strip().lower() in other_labels]
         mapping = self._json_field(request, 'mapping') or utils_import.guess_mapping(headers, targets)
         if not isinstance(mapping, dict):
             raise ValidationError({'mapping': 'Send the mapping as a JSON object.'})
@@ -809,6 +818,8 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             return Response({
                 'headers': headers, 'mapping': mapping, 'targets': targets,
                 'missing_columns': missing, 'total': len(raw_rows),
+                'other_pipeline_columns': other_pipeline_columns,
+                'pipeline_id': pipeline.id, 'pipeline_name': pipeline.name,
                 'can_update_existing': is_admin(request.user),
                 **(self._preview_payload(classified, update_existing) if classified else {}),
             })
@@ -1045,6 +1056,8 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
         # 3. Validate; overwrite existing leads one by one (keeps audit signals), queue new ones
         seen_phones, seen_emails, to_create = set(), set(), []
+        unique_field_ids = {spec.field.id for spec in pipeline_fields.specs_for(pipeline.id) if spec.field.unique}
+        seen_unique = set()      # (field id, value) of the rows queued so far: the database cannot see them yet
         for index, data, notes, phone, email in rows:
             if (phone and phone in seen_phones) or (email and email.lower() in seen_emails):
                 results['skipped'] += 1  # duplicate within this file
@@ -1081,6 +1094,12 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 continue
             validated = dict(serializer.validated_data)
             custom_data = validated.pop('custom_data', {}) or {}
+            repeated = {str(fid): 'Another row in this file already has this value.' for fid, value in custom_data.items()
+                        if fid in unique_field_ids and value and (fid, str(value).lower()) in seen_unique}
+            if repeated:
+                row_error(index, data, {'custom_data': repeated})
+                continue
+            seen_unique.update((fid, str(value).lower()) for fid, value in custom_data.items() if fid in unique_field_ids and value)
             lead = Lead(**validated, created_by=user, **getattr(self, '_import_defaults', {}))
             lead.lead_score = lead.calculate_score()  # bulk_create skips Lead.save()
             to_create.append((index, lead, custom_data, notes, data))
@@ -1182,18 +1201,25 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="leads_export.csv"'
         writer = csv.writer(response)
-        writer.writerow(['Name', 'Email', 'Phone', 'Company', 'Source', 'Pipeline', 'Stage', 'Deal Value', 'Created At'])
+        # With ?pipeline_id= the sheet also carries that pipeline's own fields (one column each)
+        pipeline_id = int_param(request, 'pipeline_id')
+        specs = pipeline_fields.specs_for(pipeline_id) if pipeline_id is not None else []
+        writer.writerow(['Name', 'Email', 'Phone', 'Company', 'Source', 'Pipeline', 'Stage', 'Deal Value', 'Created At']
+                        + [csv_safe(spec.field.label) for spec in specs])
         from .serializers import mask_email, mask_phone
         show_contact = has_perm(request.user, 'leads.view_contact')
         leads = self.apply_filters(self.scoped_queryset()).select_related('stage', 'pipeline').order_by('-created_at')
+        if specs:
+            leads = leads.prefetch_related('custom_values')
         for lead in leads.iterator(chunk_size=2000):
+            values = {v.field_id: v.value for v in lead.custom_values.all()} if specs else {}
             email = lead.email if show_contact else mask_email(lead.email)
             phone = lead.phone if show_contact else mask_phone(lead.phone)
             writer.writerow([csv_safe(v) for v in (
                 lead.name, email, phone, lead.company, lead.lead_source,
                 lead.pipeline.name, lead.stage.name if lead.stage else 'N/A', lead.deal_value,
                 timezone.localtime(lead.created_at).strftime('%Y-%m-%d %H:%M:%S'),
-            )])
+            ) + tuple(values.get(spec.field.id, '') for spec in specs)])
         return response
 
 
@@ -1218,13 +1244,21 @@ class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
         pipeline_id = int_param(self.request, 'pipeline_id')
         return queryset.filter(pipeline_ref_id=pipeline_id) if pipeline_id is not None else queryset
 
+    def perform_destroy(self, instance):
+        needs = PipelineField.objects.filter(required_from_stage=instance).select_related('field')
+        if needs.exists():
+            names = ', '.join(f"'{link.field.label}'" for link in needs[:5])
+            raise ValidationError(f"The field {names} is required from this stage. Change that requirement first, then delete the stage.")
+        instance.delete()
+
 
 class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
     """Pipelines. Everyone signed in can read them (the lead form and the board need the list); managing them
     needs settings.stages. A pipeline with leads is archived, never deleted."""
     serializer_class = PipelineSerializer
     pagination_class = None
-    perm_map = {**read_open_write('settings.stages'), 'duplicate': 'settings.stages', 'health': 'settings.stages'}
+    perm_map = {**read_open_write('settings.stages'), 'duplicate': 'settings.stages', 'health': 'settings.stages',
+                'fields': AUTHENTICATED}
 
     def get_queryset(self):
         queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True))
@@ -1238,6 +1272,7 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if instance.leads.exists():
             raise ValidationError('This pipeline has leads. Archive it instead of deleting it, so their history stays readable.')
         with transaction.atomic():
+            instance.field_links.all().delete()
             instance.stages.all().delete()   # no leads, so nothing depends on these stages
             instance.delete()
 
@@ -1254,6 +1289,12 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
             new = pipelines.copy_pipeline(source, name)
         return Response(self.get_serializer(Pipeline.objects.annotate(
             stage_total=Count('stages', distinct=True), lead_total=Count('leads', distinct=True)).get(pk=new.pk)).data, status=201)
+
+    @action(detail=True, methods=['get'])
+    def fields(self, request, pk=None):
+        """The custom fields a lead of this pipeline carries, in form order (the lead form and the lead page use this)."""
+        pipeline = self.get_object()
+        return Response([pipeline_fields.spec_payload(spec) for spec in pipeline_fields.specs_for(pipeline.id)])
 
     @action(detail=True, methods=['get'])
     def health(self, request, pk=None):
@@ -1506,9 +1547,66 @@ class UserViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
 
 class CustomFieldViewSet(RBACViewMixin, viewsets.ModelViewSet):
-    queryset = CustomField.objects.all()
+    """The library of lead fields. Everyone signed in reads it (forms); `settings.custom_fields` manages it."""
     serializer_class = CustomFieldSerializer
     perm_map = read_open_write('settings.custom_fields')
+
+    def get_queryset(self):
+        return (CustomField.objects
+                .annotate(usage_total=Count('leadcustomfieldvalue', filter=~Q(leadcustomfieldvalue__value='')))
+                .prefetch_related('pipeline_links__pipeline').order_by('id'))
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        wanted = self.request.data.get('pipeline_ids') if isinstance(self.request.data, dict) else None
+        context['attach_pipeline_ids'] = [int(i) for i in wanted if str(i).isdigit()] if isinstance(wanted, list) else []
+        return context
+
+    def perform_destroy(self, instance):
+        if instance.leadcustomfieldvalue_set.exists():
+            raise ValidationError('Leads already have values for this field. Archive it instead of deleting it, so nothing is lost.')
+        instance.delete()
+
+
+class PipelineFieldViewSet(RBACViewMixin, viewsets.ModelViewSet):
+    """A library field attached to one pipeline (its place on the form, required, required from a stage)."""
+    serializer_class = PipelineFieldSerializer
+    pagination_class = None
+    perm_map = {**read_open_write('settings.custom_fields'), 'reorder': 'settings.custom_fields'}
+
+    def get_queryset(self):
+        queryset = PipelineField.objects.select_related('field', 'required_from_stage', 'pipeline').order_by('order', 'id')
+        pipeline_id = int_param(self.request, 'pipeline_id')
+        return queryset.filter(pipeline_id=pipeline_id) if pipeline_id is not None else queryset
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        """Attach an existing field (`field_id`), or create a new field and attach it in one go (`new_field: {...}`)."""
+        data = request.data
+        new_field = data.get('new_field') if isinstance(data, dict) else None
+        if new_field is not None:
+            if not isinstance(new_field, dict):
+                raise ValidationError({'new_field': 'Send the new field as an object.'})
+            created = CustomFieldSerializer(data={**new_field, 'all_pipelines': False}, context=self.get_serializer_context())
+            created.is_valid(raise_exception=True)
+            field = created.save()
+            data = {**{k: v for k, v in data.items() if k != 'new_field'}, 'field_id': field.id}
+        serializer = self.get_serializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=201)
+
+    @action(detail=False, methods=['post'])
+    def reorder(self, request):
+        """Body ``{"pipeline_id", "ids": [link ids in the wanted order]}``."""
+        pipeline_id = request.data.get('pipeline_id') if isinstance(request.data, dict) else None
+        ids = id_list(request.data.get('ids')) if isinstance(request.data, dict) else []
+        links = {link.id: link for link in PipelineField.objects.filter(pipeline_id=pipeline_id, id__in=ids)} if pipeline_id else {}
+        if not ids or len(links) != len(ids):
+            raise ValidationError({'ids': "Send the pipeline's field numbers in the order you want."})
+        for position, link_id in enumerate(ids, start=1):
+            PipelineField.objects.filter(pk=link_id).update(order=position)
+        return Response(self.get_serializer(self.get_queryset().filter(pipeline_id=pipeline_id), many=True).data)
 
 
 class CampaignViewSet(RBACViewMixin, viewsets.ModelViewSet):
@@ -1863,7 +1961,11 @@ class SheetImportView(APIView):
             val = str(data.get(sheet_col, '') or '').strip()
             if not val:
                 continue
-            cf, _ = CustomField.objects.get_or_create(name=slug, defaults={'label': sheet_col, 'field_type': ftype})
+            cf, made = CustomField.objects.get_or_create(
+                name=slug, defaults={'label': sheet_col, 'field_type': ftype, 'all_pipelines': False})
+            if made:   # a field this import creates is attached to the pipeline the lead went to (not to every form)
+                PipelineField.objects.get_or_create(
+                    pipeline_id=lead.pipeline_id, field=cf, defaults={'order': pipeline_fields.next_link_order(lead.pipeline_id)})
             LeadCustomFieldValue.objects.create(lead=lead, field=cf, value=val)
 
         # 7. Activity notes for the feedback columns (alternative spellings accepted)

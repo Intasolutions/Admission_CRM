@@ -7,6 +7,7 @@ that works a stage ('sales' / 'paperwork' / 'none'); the real pipeline is the `P
 from django.db.models import Max, Q
 from rest_framework.exceptions import ValidationError
 
+from . import pipeline_fields
 from .models import LeadStage, Pipeline, default_pipeline_id
 from .rbac import EXIT_KINDS
 
@@ -66,19 +67,14 @@ def next_order():
 
 def copy_pipeline(source, name, description=None):
     """A new pipeline that starts as a copy of `source`: same stages (types, teams, words for partners and students).
-    Fields and rules attached to the source are copied by `pipeline_fields.copy_attachments` where it exists."""
+    Its fields (order, sections, required, required-from-stage) are copied too."""
     new = Pipeline.objects.create(name=name, description=source.description if description is None else description,
                                   order=next_order())
     mapping = {}
     for stage in LeadStage.objects.filter(pipeline_ref=source).order_by('order', 'id'):
         values = {f: getattr(stage, f) for f in STAGE_COPY_FIELDS}
         mapping[stage.id] = LeadStage.objects.create(pipeline_ref=new, **values)
-    try:
-        from .pipeline_fields import copy_attachments
-    except ImportError:          # fields per pipeline are added in a later phase
-        pass
-    else:
-        copy_attachments(source, new, mapping)
+    pipeline_fields.copy_attachments(source, new, mapping)
     return new
 
 
@@ -107,4 +103,4 @@ def health(pipeline):
         add('warning', 'Paperwork stages but no Handoff stage, so Sales cannot hand a lead over.')
     if 'handoff' in kinds and 'paperwork' not in teams:
         add('warning', 'A Handoff stage but no Paperwork stages after it.')
-    return out
+    return out + pipeline_fields.health(pipeline)

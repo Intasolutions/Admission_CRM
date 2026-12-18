@@ -395,7 +395,7 @@ PUBLIC = {'token_obtain_pair', 'token_refresh', 'token_blacklist', 'sheet-import
 OPEN_TO_SIGNED_IN_STAFF = {
     ('GET', 'user-me'), ('GET', 'lost-reason-list'), ('GET', 'lost-reason-detail'), ('GET', 'rbac-catalog'),
     # pick-lists every screen needs (a course list shows no money unless Finance/Admin asks)
-    ('GET', 'leadstage-list'), ('GET', 'leadstage-detail'), ('GET', 'pipeline-list'), ('GET', 'pipeline-detail'), ('GET', 'customfield-list'), ('GET', 'customfield-detail'),
+    ('GET', 'leadstage-list'), ('GET', 'leadstage-detail'), ('GET', 'pipeline-list'), ('GET', 'pipeline-detail'), ('GET', 'pipeline-fields'), ('GET', 'pipeline-field-list'), ('GET', 'pipeline-field-detail'), ('GET', 'customfield-list'), ('GET', 'customfield-detail'),
     ('GET', 'course-list'), ('GET', 'course-detail'),
     # these answer after their own check inside the view (superusers only / yourself only)
     ('DELETE', 'audit-log-detail'),

@@ -253,12 +253,36 @@ class CustomField(models.Model):
     label = models.CharField(max_length=255)
     name = models.SlugField(max_length=255, unique=True)
     field_type = models.CharField(max_length=20, choices=FIELD_TYPES)
+    # `required` applies to an "All pipelines" field; a field attached to pipelines is required per pipeline (PipelineField)
     required = models.BooleanField(default=False)
     unique = models.BooleanField(default=False)
     default_value = models.CharField(max_length=255, null=True, blank=True)
+    options = models.JSONField(default=list, blank=True)      # the choices of a dropdown
+    help_text = models.CharField(max_length=255, blank=True, default='')
+    all_pipelines = models.BooleanField(default=True)         # shown on every pipeline's lead form
+    is_archived = models.BooleanField(default=False)          # hidden from forms; its values are kept
 
     def __str__(self):
         return self.label
+
+
+class PipelineField(models.Model):
+    """A field of the library attached to ONE pipeline: its place on that pipeline's form and whether it is required there."""
+    pipeline = models.ForeignKey(Pipeline, on_delete=models.CASCADE, related_name='field_links')
+    field = models.ForeignKey(CustomField, on_delete=models.CASCADE, related_name='pipeline_links')
+    order = models.PositiveIntegerField(default=0)
+    section = models.CharField(max_length=100, blank=True, default='')
+    required = models.BooleanField(default=False)
+    # Empty = required from the start; otherwise required from the moment a lead enters this stage (or any later one)
+    required_from_stage = models.ForeignKey('LeadStage', on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    on_website = models.BooleanField(default=False)           # asked on the website inquiry form (courses of this pipeline)
+
+    class Meta:
+        ordering = ['order', 'id']
+        constraints = [models.UniqueConstraint(fields=['pipeline', 'field'], name='unique_pipeline_field')]
+
+    def __str__(self):
+        return f'{self.pipeline} / {self.field}'
 
 class LeadCustomFieldValue(models.Model):
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='custom_values')

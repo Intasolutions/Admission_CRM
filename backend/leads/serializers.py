@@ -5,15 +5,16 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models, transaction
 from django.utils import timezone
+from django.utils.text import slugify
 from rest_framework import serializers
 
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue,
     Activity, Reminder, Campaign, LeadDocument, LeadAuditLog,
-    Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile, LostReason, Pipeline,
+    Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile, LostReason, Pipeline, PipelineField,
 )
 from .models_integrations import IntegrationSetting
-from . import rbac, pipelines
+from . import pipeline_fields, pipelines, rbac
 from .rbac import has_perm, can_work_on_lead, EXIT_KINDS, CLOSED_KINDS
 from .utils_documents import (
     ALLOWED_EXTENSIONS, BLOCKED_CONTENT_TYPES, GATE_RECORDING_EXTENSIONS, document_url, extension_of, max_upload_bytes,
@@ -308,10 +309,138 @@ class CampaignSerializer(serializers.ModelSerializer):
         return annotated if annotated is not None else obj.leads.count()
 
 
+def normalize_options(value):
+    """Dropdown choices as a clean list. The screen used to send one comma-separated string; both work."""
+    if value in (None, ''):
+        return []
+    if isinstance(value, str):
+        value = re.split(r'[,\n]', value)
+    if not isinstance(value, (list, tuple)):
+        raise serializers.ValidationError('Send the choices as a list.')
+    out, seen = [], set()
+    for item in value:
+        text = str(item).strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+    if len(out) > 100 or any(len(o) > 100 for o in out):
+        raise serializers.ValidationError('Use at most 100 choices of up to 100 characters each.')
+    return out
+
+
 class CustomFieldSerializer(serializers.ModelSerializer):
+    options = serializers.JSONField(required=False)
+    usage_count = serializers.SerializerMethodField()
+    pipelines = serializers.SerializerMethodField()
+
     class Meta:
         model = CustomField
-        fields = '__all__'
+        fields = ['id', 'label', 'name', 'field_type', 'required', 'unique', 'default_value', 'options', 'help_text',
+                  'all_pipelines', 'is_archived', 'usage_count', 'pipelines']
+        extra_kwargs = {'name': {'required': False}}
+
+    def get_usage_count(self, obj):
+        annotated = getattr(obj, 'usage_total', None)
+        return annotated if annotated is not None else obj.leadcustomfieldvalue_set.exclude(value='').count()
+
+    def get_pipelines(self, obj):
+        if obj.all_pipelines:
+            return []
+        return [{'id': link.pipeline_id, 'name': link.pipeline.name} for link in obj.pipeline_links.all()]
+
+    def validate_options(self, value):
+        return normalize_options(value)
+
+    def validate(self, data):
+        instance = self.instance
+        label = data.get('label', instance.label if instance else '')
+        if not str(label).strip():
+            raise serializers.ValidationError({'label': 'Give the field a name.'})
+        if instance is None and not data.get('name'):
+            base = slugify(label)[:200] or 'field'
+            name, n = base, 2
+            while CustomField.objects.filter(name=name).exists():
+                name, n = f'{base}-{n}', n + 1
+            data['name'] = name
+        field_type = data.get('field_type', instance.field_type if instance else None)
+        if instance is not None and field_type != instance.field_type and instance.leadcustomfieldvalue_set.exclude(value='').exists():
+            raise serializers.ValidationError({'field_type': 'Leads already have values for this field, so its type cannot change. Archive it and add a new field instead.'})
+        options = data.get('options', instance.options if instance else [])
+        if field_type == 'dropdown' and not options and (instance is None or 'options' in data or 'field_type' in data):
+            raise serializers.ValidationError({'options': 'Add at least one choice to a dropdown.'})
+        default = data.get('default_value', instance.default_value if instance else None)
+        if default not in (None, '') and ('default_value' in data or 'field_type' in data or 'options' in data):
+            try:
+                data['default_value'] = pipeline_fields.clean_value(CustomField(field_type=field_type, options=options), default)
+            except ValueError as exc:
+                raise serializers.ValidationError({'default_value': str(exc)})
+        return data
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        was_everywhere = instance.all_pipelines
+        field = super().update(instance, validated_data)
+        if was_everywhere and not field.all_pipelines:
+            # Narrowing a field must not make it vanish where it is used: keep it on every pipeline that holds values
+            used = set(LeadCustomFieldValue.objects.filter(field=field).exclude(value='').values_list('lead__pipeline_id', flat=True))
+            wanted = used | set(self.context.get('attach_pipeline_ids') or [])
+            for pipeline_id in sorted(wanted):
+                PipelineField.objects.get_or_create(
+                    pipeline_id=pipeline_id, field=field, defaults={'order': pipeline_fields.next_link_order(pipeline_id)})
+        elif not was_everywhere and field.all_pipelines:
+            field.pipeline_links.all().delete()          # "All pipelines": per-pipeline settings no longer apply
+        return field
+
+
+class PipelineFieldSerializer(serializers.ModelSerializer):
+    pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline', queryset=Pipeline.objects.all())
+    field_id = serializers.PrimaryKeyRelatedField(source='field', queryset=CustomField.objects.all())
+    required_from_stage_id = serializers.PrimaryKeyRelatedField(
+        source='required_from_stage', queryset=LeadStage.objects.all(), required=False, allow_null=True)
+    required_from_stage_name = serializers.ReadOnlyField(source='required_from_stage.name')
+    label = serializers.ReadOnlyField(source='field.label')
+    name = serializers.ReadOnlyField(source='field.name')
+    field_type = serializers.ReadOnlyField(source='field.field_type')
+    options = serializers.ReadOnlyField(source='field.options')
+    help_text = serializers.ReadOnlyField(source='field.help_text')
+    is_archived = serializers.ReadOnlyField(source='field.is_archived')
+
+    class Meta:
+        model = PipelineField
+        fields = ['id', 'pipeline_id', 'field_id', 'order', 'section', 'required', 'required_from_stage_id',
+                  'required_from_stage_name', 'on_website', 'label', 'name', 'field_type', 'options', 'help_text', 'is_archived']
+        extra_kwargs = {'order': {'required': False}}
+
+    def validate(self, data):
+        instance = self.instance
+        pipeline = data.get('pipeline', instance.pipeline if instance else None)
+        field = data.get('field', instance.field if instance else None)
+        if instance is not None and (pipeline.id != instance.pipeline_id or field.id != instance.field_id):
+            raise serializers.ValidationError('A field cannot be moved to another pipeline. Remove it and add it there.')
+        if instance is None:
+            if field.all_pipelines:
+                raise serializers.ValidationError({'field_id': f"'{field.label}' is set to All pipelines, so it is already on every form. Change it to specific pipelines first."})
+            if field.is_archived:
+                raise serializers.ValidationError({'field_id': f"'{field.label}' is archived. Un-archive it first."})
+            if PipelineField.objects.filter(pipeline=pipeline, field=field).exists():
+                raise serializers.ValidationError({'field_id': f"'{field.label}' is already on this pipeline."})
+        required = data.get('required', instance.required if instance else False)
+        stage = data.get('required_from_stage', instance.required_from_stage if instance else None)
+        if stage is not None:
+            if stage.pipeline_ref_id != pipeline.id:
+                raise serializers.ValidationError({'required_from_stage_id': 'Choose a stage of this pipeline.'})
+            if stage.kind in EXIT_KINDS:
+                raise serializers.ValidationError({'required_from_stage_id': 'Lost, Next intake and Domestic stages never block a lead. Choose another stage.'})
+            if data.get('required') is False:
+                stage = None                       # "not required" clears the stage too
+            else:
+                required = True                    # choosing a stage means it is required from there
+        data['required'] = required
+        data['required_from_stage'] = stage if required else None
+        if instance is None and 'order' not in data:
+            data['order'] = pipeline_fields.next_link_order(pipeline.id)
+        data['section'] = str(data.get('section', instance.section if instance else '')).strip()[:100]
+        return data
 
 
 class LeadCustomFieldValueSerializer(serializers.ModelSerializer):
@@ -405,6 +534,7 @@ class LeadSerializer(serializers.ModelSerializer):
     collect_demographics = serializers.ReadOnlyField(source='campaign.collect_demographics', default=True)
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
     has_student_login = serializers.SerializerMethodField()
+    missing_required = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
@@ -419,6 +549,7 @@ class LeadSerializer(serializers.ModelSerializer):
             'has_pending_reminder', 'is_at_risk', 'collect_demographics',
             'source', 'source_label', 'source_user', 'source_user_name', 'preferred_course_text',
             'course', 'course_name', 'b2b_partner', 'b2b_tier', 'pending_action_note', 'has_student_login',
+            'missing_required',
         ]
         read_only_fields = ['created_by', 'created_at', 'updated_at', 'source', 'source_user', 'b2b_partner', 'b2b_tier']
         extra_kwargs = {
@@ -495,6 +626,9 @@ class LeadSerializer(serializers.ModelSerializer):
         if annotated is not None:
             return annotated
         return obj.reminders.filter(scheduled_at__gt=timezone.now()).exists()
+
+    def get_missing_required(self, obj):
+        return pipeline_fields.missing_required(obj, self.context.setdefault('_field_specs', {}))
 
     def get_forecasted_value(self, obj):
         if obj.stage and obj.deal_value:
@@ -577,8 +711,25 @@ class LeadSerializer(serializers.ModelSerializer):
         if stage is not None and stage.pipeline_ref_id != instance.pipeline_id:
             raise serializers.ValidationError({'stage': f"The stage '{stage.name}' is not in this lead's pipeline ({instance.pipeline.name})."})
 
+    def _check_custom_values(self, data):
+        """Custom field values follow the lead's pipeline: only its fields, valid types, required / unique rules."""
+        instance = self.instance
+        creating = instance is None
+        pipeline = data.get('pipeline') if creating else instance.pipeline
+        stage = data.get('stage') or (instance.stage if instance else None)
+        stage_changed = creating or ('stage' in data and data['stage'] != instance.stage)
+        if not (creating or 'custom_data' in data or stage_changed):
+            return
+        user = request_user(self)
+        data['custom_data'] = pipeline_fields.validate_custom_values(
+            pipeline_id=pipeline.id, incoming=data.get('custom_data'), instance=instance, stage=stage,
+            creating=creating, stage_changed=stage_changed,
+            skip_stage_rules=bool(user is not None and has_perm(user, 'leads.skip_stage_rules')),
+            cache=self.context.setdefault('_field_specs', {}))
+
     def validate(self, data):
         self._check_pipeline_and_stage(data)
+        self._check_custom_values(data)
         stage = data.get('stage')
         if not stage and self.instance:
             stage = self.instance.stage
@@ -610,6 +761,9 @@ class LeadSerializer(serializers.ModelSerializer):
     def _save_custom_values(lead, custom_data):
         for field_id, value in custom_data.items():
             if value is None:
+                continue
+            if str(value) == '':
+                LeadCustomFieldValue.objects.filter(lead=lead, field_id=field_id).delete()   # cleared
                 continue
             LeadCustomFieldValue.objects.update_or_create(
                 lead=lead, field_id=field_id, defaults={'value': str(value)})
