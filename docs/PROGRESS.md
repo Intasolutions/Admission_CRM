@@ -68,7 +68,12 @@ The browser tests still use their own throw-away database (`frontend/e2e/.tmp`),
 | 6 Student portal | DONE (needs owner review) | test/e2e-suite | 296 backend tests (tests_student_portal.py, 32), 20 browser tests (07-student-portal), lint + build pass |
 | 7 Dashboards, reports and hardening | DONE (needs owner review) | test/e2e-suite | 354 backend tests (tests_dashboards_reports.py, 57), 118 browser tests in 8 specs (08-dashboards-reports has 20), lint + build pass, `npm audit` 0 vulnerabilities |
 | 8 WhatsApp and AI | not started (needs outside accounts) | | |
-| 9 Multiple pipelines (each with its own stages; a lead stays in its pipeline; campaigns point to a default pipeline) | **PROPOSED, waiting for owner approval** (18 Dec 2026). Not started | | Plan (now including **fields per pipeline**: each pipeline has its own lead fields; also fixes dropdown choices never being saved and required/unique never being enforced), phases P1 to P5, 24 test scenarios and the 10 decisions to approve: `docs/plan-multiple-pipelines.md` |
+| 9 Multiple pipelines (each with its own stages; a lead stays in its pipeline; campaigns point to a default pipeline) | **APPROVED 18 Dec 2026 (owner: "yes complete everything"), IN PROGRESS** (see the Phase 9 checklist below) | | Plan (now including **fields per pipeline**: each pipeline has its own lead fields; also fixes dropdown choices never being saved and required/unique never being enforced), phases P1 to P5, 24 test scenarios and the 10 decisions to approve: `docs/plan-multiple-pipelines.md` |
+
+## Phase 9 checklist (multiple pipelines + fields per pipeline; plan in `docs/plan-multiple-pipelines.md`)
+One branch per phase, stacked: `feat/pipelines-p1-foundation` > `-p2-rules` > `-p3-fields` > `-p4-screens` > `-p5-access`.
+Naming (on purpose, to avoid a risky rename): the OLD `LeadStage.pipeline` field is still the TEAM lane (sales / paperwork / none; screens say "Team"). The NEW real pipeline is the `Pipeline` model: `LeadStage.pipeline_ref`, `Lead.pipeline`, `Campaign.default_pipeline`; in the API it is always `pipeline_id` / `pipeline_name`.
+- [x] P1 Foundation: `Pipeline` model, migrations 0044 to 0046 (one default pipeline "Admissions" takes every stage and lead), safety shim (old-style code creating a stage or lead keeps working; a lead's stage must be in its pipeline), tests in `tests_pipelines.py`. All 399 old tests unchanged and green.
 
 ## Phase 1 checklist (update as you go)
 - [x] 1a Models + migration 0032 (stage pipeline/kinds, role pipeline_access/is_external, LostReason, LeadHandoff, document category, audit evidence links)

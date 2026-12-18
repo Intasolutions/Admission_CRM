@@ -11,8 +11,51 @@ def lead_document_path(instance, filename):
     ext = os.path.splitext(filename)[1].lower()[:10]
     return f'lead_documents/{uuid.uuid4().hex}{ext}'
 
+def default_pipeline_id():
+    """The pipeline that takes a lead or stage created without saying which (the CRM's default).
+
+    Also the safety net for old code and tests: creating a stage or a lead the old way still works. If there is no
+    pipeline at all (a freshly wiped database) the standard one is made on the spot.
+    """
+    pk = Pipeline.objects.filter(is_default=True).values_list('pk', flat=True).first()
+    if pk is None:
+        pk = Pipeline.objects.order_by('order', 'id').values_list('pk', flat=True).first()
+    if pk is None:
+        pk = Pipeline.objects.create(name='Admissions', is_default=True).pk
+    return pk
+
+
+class Pipeline(models.Model):
+    """A journey leads walk through. It owns an ordered list of stages (LeadStage.pipeline_ref).
+
+    Not to be confused with the old LeadStage.pipeline field, which only says which TEAM works a stage
+    (Sales / Paperwork / none) and is shown on screens as "Team". A lead belongs to one Pipeline for good.
+    """
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True, default='')
+    is_default = models.BooleanField(default=False)   # takes leads that do not name a pipeline; exactly one
+    is_active = models.BooleanField(default=True)     # False = archived: hidden from pickers, its leads stay visible
+    order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        if self.is_default:
+            self.is_active = True  # the default pipeline can never be archived
+        super().save(*args, **kwargs)
+        if self.is_default:
+            Pipeline.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
+
+
 class LeadStage(models.Model):
     name = models.CharField(max_length=100)
+    # The real pipeline this stage belongs to (see Pipeline). `pipeline` just below is the TEAM that works the stage.
+    pipeline_ref = models.ForeignKey('Pipeline', on_delete=models.PROTECT, related_name='stages', default=default_pipeline_id)
     color = models.CharField(max_length=7, default="#3b82f6")  # Hex color
     order = models.PositiveIntegerField(default=0)
     is_final = models.BooleanField(default=False)  # Mark as Won/Lost
@@ -65,6 +108,8 @@ class Campaign(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     collect_demographics = models.BooleanField(default=True)
+    # New leads of this campaign start in this pipeline unless the form says otherwise (empty = the default pipeline)
+    default_pipeline = models.ForeignKey('Pipeline', on_delete=models.SET_NULL, null=True, blank=True, related_name='campaigns')
 
     def __str__(self):
         return self.name
@@ -78,6 +123,9 @@ class Lead(models.Model):
     campaign = models.ForeignKey(Campaign, on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
     assigned_to = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='assigned_leads')
     stage = models.ForeignKey(LeadStage, on_delete=models.SET_NULL, null=True, related_name='leads')
+    # The pipeline this lead belongs to, for good: its stage is always one of this pipeline's stages.
+    # Only an Admin can change it (POST /api/leads/<id>/change_pipeline/).
+    pipeline = models.ForeignKey('Pipeline', on_delete=models.PROTECT, related_name='leads', default=default_pipeline_id)
     lost_reason = models.TextField(null=True, blank=True)
     lost_reason_ref = models.ForeignKey('LostReason', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
     deal_value = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
@@ -158,10 +206,20 @@ class Lead(models.Model):
             self.phone = normalize_phone(self.phone)
         elif self.phone == '':
             self.phone = None
-            
+
+        # A lead's stage and pipeline always agree. On creation the stage wins (old code that only names a
+        # stage keeps working); afterwards a stage of another pipeline is refused (use change_pipeline).
+        update_fields = kwargs.get('update_fields')
+        if self.stage_id and (self._state.adding or update_fields is None or {'stage', 'pipeline'} & set(update_fields)):
+            stage_pipeline_id = self.stage.pipeline_ref_id
+            if self._state.adding:
+                self.pipeline_id = stage_pipeline_id
+            elif stage_pipeline_id != self.pipeline_id:
+                from django.core.exceptions import ValidationError as DjangoValidationError
+                raise DjangoValidationError({'stage': 'This stage belongs to another pipeline. A lead stays in its own pipeline.'})
+
         # Auto-calculate score on every save (also for partial update_fields saves)
         self.lead_score = self.calculate_score()
-        update_fields = kwargs.get('update_fields')
         if update_fields is not None and 'lead_score' not in update_fields:
             kwargs['update_fields'] = list(update_fields) + ['lead_score']
         super().save(*args, **kwargs)
