@@ -319,3 +319,33 @@ class EnsureAdminTests(CRMTestCase):
                     {'SEED_ADMIN_USERNAME': '  ', 'SEED_ADMIN_PASSWORD': 'Str0ng-pass-99'}):
             self.assertIsNone(self.ensure(env))
         self.assertEqual(User.objects.count(), count)
+
+
+class PasswordGuardTests(SimpleTestCase):
+    """deploy_boot.check_passwords: a weak DEMO_PASSWORD must stop the build at the start, not at the end."""
+
+    @staticmethod
+    def check(environ):
+        import deploy_boot
+        return deploy_boot.check_passwords(environ)
+
+    def test_a_common_demo_password_stops_the_build_and_names_the_variable(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.check({'SEED_DEMO_DATA': 'true', 'DEMO_PASSWORD': 'password123'})
+        self.assertIn('DEMO_PASSWORD', str(stop.exception))
+        self.assertIn('common', str(stop.exception))
+
+    def test_the_built_in_demo_password_and_a_strong_one_pass(self):
+        self.check({'SEED_DEMO_DATA': 'true', 'DEMO_PASSWORD': 'Demo@12345'})
+        self.check({'SEED_DEMO_DATA': 'true', 'DEMO_PASSWORD': 'Str0ng-pass-99'})
+
+    def test_the_demo_password_is_ignored_when_demo_data_is_off(self):
+        self.check({'DEMO_PASSWORD': '123'})
+
+    def test_a_weak_extra_admin_password_stops_the_build(self):
+        with self.assertRaises(SystemExit) as stop:
+            self.check({'SEED_ADMIN_USERNAME': 'demoadmin', 'SEED_ADMIN_PASSWORD': '12345678'})
+        self.assertIn('SEED_ADMIN_PASSWORD', str(stop.exception))
+
+    def test_the_admin_password_alone_is_not_checked(self):
+        self.check({'SEED_ADMIN_PASSWORD': 'admin123'})

@@ -10,6 +10,7 @@ setting fails the deploy with a message instead of leaving a half-working site.)
 
 It is safe to repeat on every deploy:
   * on Render (RENDER is set) it stops the build when DJANGO_DEBUG is on or no hosted database is configured;
+  * it refuses a DEMO_PASSWORD / extra-Admin password that Django's password rules would reject, before any slow work;
   * with CLOUDINARY_URL set it first checks the Cloudinary keys and stops with a plain message if they are wrong;
   * the admin login and the lead stages are added only when missing (`seed_data.seed`);
   * with SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD set, one more Admin login with that name is added if no user
@@ -62,6 +63,33 @@ def check_hosted_settings(settings_obj=settings, environ=os.environ):
               'restart. Fine for a quick look; set CLOUDINARY_URL to keep them.')
 
 
+def check_passwords(environ=os.environ):
+    """Refuse a password the app itself would refuse, BEFORE any slow work.
+
+    The demo data creates student logins through the real API, which applies Django's password rules (not too common,
+    not all digits, at least 8 characters). A weak DEMO_PASSWORD used to fail the build only at the end, after
+    hundreds of files had been sent to Cloudinary. The same rules are applied to the extra Admin's password, because
+    that login is on a public site.
+    """
+    from django.contrib.auth.password_validation import validate_password
+    from django.core.exceptions import ValidationError
+
+    checks = []
+    if environ.get('SEED_DEMO_DATA', '').strip().lower() in ('1', 'true', 'yes', 'on') and environ.get('DEMO_PASSWORD'):
+        checks.append(('DEMO_PASSWORD', environ['DEMO_PASSWORD']))
+    if (environ.get('SEED_ADMIN_USERNAME') or '').strip() and environ.get('SEED_ADMIN_PASSWORD'):
+        checks.append(('SEED_ADMIN_PASSWORD', environ['SEED_ADMIN_PASSWORD']))
+    problems = []
+    for name, value in checks:
+        try:
+            validate_password(value)
+        except ValidationError as error:
+            problems.append(f"{name}: {' '.join(error.messages)}")
+    if problems:
+        raise SystemExit('Choose a stronger password in Render > Environment, then deploy again '
+                         '(at least 8 characters, not a common word or number pattern):\n  - ' + '\n  - '.join(problems))
+
+
 def check_cloudinary():
     """Stop early, in plain words, when the Cloudinary keys do not work."""
     if not settings.STORAGES['default']['BACKEND'].endswith('CloudinaryPrivateStorage'):
@@ -100,6 +128,7 @@ def ensure_admin(environ=os.environ):
 
 def main():
     check_hosted_settings()
+    check_passwords()
     check_cloudinary()
     if os.environ.get('SEED_DEMO_DATA', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
         seed()
