@@ -1196,10 +1196,18 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def pipeline_stats(self, request):
         base_leads = filter_created_between(Lead.objects.filter(lead_scope_q(request.user)), request)
         pipeline_id = int_param(request, 'pipeline_id')
+        campaign_id = int_param(request, 'campaign')
         stages_qs = LeadStage.objects.all()
         if pipeline_id is not None:
             base_leads = base_leads.filter(pipeline_id=pipeline_id)
             stages_qs = stages_qs.filter(pipeline_ref_id=pipeline_id)
+        if campaign_id is not None:
+            # Only this campaign's leads. Without a pipeline choice the stages shown are the campaign's own pipeline,
+            # plus any other stage an older lead of the campaign still sits in
+            base_leads = base_leads.filter(campaign_id=campaign_id)
+            if pipeline_id is None:
+                campaign_pipeline = Campaign.objects.filter(pk=campaign_id).values_list('default_pipeline_id', flat=True).first()
+                stages_qs = stages_qs.filter(Q(pipeline_ref_id=campaign_pipeline) | Q(id__in=base_leads.values('stage_id')))
 
         per_stage = {
             row['stage']: row
@@ -1344,7 +1352,7 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if Pipeline.objects.filter(name__iexact=name).exists():
             raise ValidationError({'name': 'A pipeline with this name already exists.'})
         with transaction.atomic():
-            new = pipelines.copy_pipeline(source, name, stages=request.data.get('stages'))
+            new = pipelines.copy_pipeline(source, name, description=request.data.get('description'), stages=request.data.get('stages'))
         return Response(self.get_serializer(Pipeline.objects.annotate(
             stage_total=Count('stages', distinct=True), lead_total=Count('leads', distinct=True)).get(pk=new.pk)).data, status=201)
 
@@ -1690,6 +1698,14 @@ class CampaignViewSet(RBACViewMixin, viewsets.ModelViewSet):
         return (Campaign.objects.annotate(lead_total=Count('leads'), mismatch_total=Count('leads', filter=elsewhere))
                 .select_related('default_pipeline')
                 .prefetch_related('assigned_users__profile__role').order_by('id'))
+
+    def perform_destroy(self, instance):
+        # The lead's link to its campaign would be cut silently (and the lead would lose the pipeline it is locked to)
+        total = instance.leads.count()
+        if total:
+            raise ValidationError({'detail': f"'{instance.name}' has {total} lead{'s' if total != 1 else ''}. "
+                                             f"Mark the campaign Completed instead of deleting it."})
+        instance.delete()
 
     def get_serializer_context(self):
         context = super().get_serializer_context()

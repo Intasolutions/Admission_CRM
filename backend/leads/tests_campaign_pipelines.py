@@ -408,3 +408,81 @@ class ChangeACampaignsPipelineTests(CampaignBase):
         self.assertEqual(Lead.objects.filter(campaign=big, pipeline=self.spring).count(), 400)
         # a few more queries for the bigger batches (SQLite splits big inserts), never one per lead
         self.assertLess(len(many) - len(few), 25, (len(few), len(many)))
+
+
+class ReportsByCampaignTests(CampaignBase):
+    """Choosing a campaign in Reports and the Dashboard shows that campaign's leads, and the Funnel its pipeline."""
+
+    def setUp(self):
+        super().setUp()
+        self.lead_in(self.camp1, 'A1', '9440000001', stage=self.st['New Lead'])
+        self.lead_in(self.camp1, 'A2', '9440000002', stage=self.st['Contacted'])
+        self.lead_in(self.camp2, 'D1', '9440000003')
+        self.lead_in(self.camp2, 'D2', '9440000004', stage=self.st2['Interested'])
+        self.lead_in(self.camp2, 'D3', '9440000005', stage=self.st2['Diploma Lost'], lost_reason='Too dear')
+
+    def get(self, url, user=None):
+        return self.as_user(user or self.admin).get(url)
+
+    def test_the_dashboard_can_be_narrowed_to_one_campaign(self):
+        everyone = self.get('/api/dashboard/overview/').json()['leads']['total']
+        diploma = self.get(f'/api/dashboard/overview/?campaign={self.camp2.id}').json()['leads']
+        self.assertEqual((diploma['total'], diploma['lost']), (3, 1))
+        self.assertGreater(everyone, diploma['total'])
+        self.assertEqual(self.get('/api/dashboard/overview/?campaign=abc').status_code, 400)
+
+    def test_sources_and_lost_reasons_can_be_narrowed_to_one_campaign(self):
+        sources = self.get(f'/api/reports/sources/?campaign={self.camp1.id}').json()['sources']
+        self.assertEqual(sum(r['leads'] for r in sources), 2)
+        lost = self.get(f'/api/reports/lost-reasons/?campaign={self.camp2.id}').json()
+        self.assertEqual(lost['by_kind'], {'lost': 1})
+        self.assertEqual(self.get(f'/api/reports/lost-reasons/?campaign={self.camp1.id}').json()['by_kind'], {})
+
+    def test_the_funnel_of_a_campaign_is_its_pipelines_funnel_with_only_its_leads(self):
+        data = self.get(f'/api/reports/funnel/?campaign={self.camp2.id}').json()
+        self.assertEqual((data['pipeline_id'], data['campaign_id'], data['campaign_name']), (self.p2.id, self.camp2.id, 'Diploma push'))
+        steps = [s for s in data['steps'] if s['kind'] != 'lost']
+        self.assertEqual([s['stage'] for s in steps], ['Enquiry', 'Interested', 'Counselled', 'Enrolled'])
+        self.assertEqual({s['stage']: s['now_here'] for s in steps}, {'Enquiry': 1, 'Interested': 1, 'Counselled': 0, 'Enrolled': 0})
+        self.assertEqual(data['dropped'], {'lost': 1})
+        plain = self.get('/api/reports/funnel/').json()
+        self.assertEqual((plain['pipeline_id'], plain['campaign_id']), (self.p1.id, None))
+
+    def test_a_funnel_cannot_name_a_pipeline_that_is_not_the_campaigns(self):
+        self.assertEqual(self.get(f'/api/reports/funnel/?campaign={self.camp2.id}&pipeline_id={self.p1.id}').status_code, 400)
+        self.assertEqual(self.get(f'/api/reports/funnel/?campaign={self.camp2.id}&pipeline_id={self.p2.id}').status_code, 200)
+        self.assertEqual(self.get('/api/reports/funnel/?campaign=99999').status_code, 400)
+
+    def test_a_restricted_person_cannot_read_the_funnel_of_a_campaign_in_a_pipeline_they_cannot_use(self):
+        from .tests import make_user
+        viewer = make_user('report_viewer', 'manager')
+        viewer.profile.pipelines.set([self.p1])
+        self.assertEqual(self.get(f'/api/reports/funnel/?campaign={self.camp2.id}', viewer).status_code, 400)
+        self.assertEqual(self.get(f'/api/reports/funnel/?campaign={self.camp1.id}', viewer).status_code, 200)
+
+    def test_the_forecast_numbers_can_be_narrowed_to_one_campaign(self):
+        everyone = self.get('/api/leads/pipeline_stats/').json()
+        diploma = self.get(f'/api/leads/pipeline_stats/?campaign={self.camp2.id}').json()
+        shown = {row['stage']: row['count'] for row in diploma['stage_breakdown']}
+        # The campaign's own pipeline, with its empty stages too, and nothing from the other pipeline
+        self.assertEqual(shown, {'Enquiry': 1, 'Interested': 1, 'Counselled': 0, 'Enrolled': 0, 'Diploma Lost': 1})
+        self.assertEqual(sum(row['count'] for row in diploma['source_breakdown']), 3)
+        self.assertGreater(sum(row['count'] for row in everyone['source_breakdown']), 3)
+        # One lead of the campaign that still sits in another pipeline's stage is shown too (it is never hidden)
+        stray = self.lead_in(self.camp2, 'Old stray', '9440000006', stage=self.st['Contacted'])
+        Lead.objects.filter(pk=stray.pk).update(pipeline=self.p1)
+        again = {row['stage']: row['count'] for row in self.get(f'/api/leads/pipeline_stats/?campaign={self.camp2.id}').json()['stage_breakdown']}
+        self.assertEqual(again['Contacted'], 1)
+        self.assertEqual(self.get('/api/leads/pipeline_stats/?campaign=abc').status_code, 400)
+
+
+class DeletingACampaignTests(CampaignBase):
+    def test_a_campaign_with_leads_cannot_be_deleted_but_an_empty_one_can(self):
+        self.lead_in(self.camp1, 'Keeps its link', '9450000001')
+        response = self.api(self.admin, 'delete', f'/api/campaigns/{self.camp1.id}/')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Completed', str(response.json()))
+        self.assertTrue(Campaign.objects.filter(pk=self.camp1.id).exists())
+        self.assertEqual(Lead.objects.get(phone='9450000001').campaign_id, self.camp1.id)
+        self.assertEqual(self.api(self.admin, 'delete', f'/api/campaigns/{self.camp2.id}/').status_code, 204)
+        self.assertFalse(Campaign.objects.filter(pk=self.camp2.id).exists())

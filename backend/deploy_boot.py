@@ -22,7 +22,9 @@ It is safe to repeat on every deploy:
     there unused; delete the `admission-crm` folder in Cloudinary if you care.)
   * a database that already holds the older demo data but not the second demo pipeline ("Short Diploma") gets just
     that part added (same function, same transaction); if adding it fails, the older data is left as it was and the
-    build carries on, with the reason in the log.
+    build carries on, with the reason in the log. The same goes for the Phase 10 part (the third pipeline "Weekend
+    Batch", its campaigns and leads, a shared pipeline, one old lead that does not match its campaign and a campaign
+    whose pipeline was changed): it is added right after Short Diploma, only when "Weekend Batch" is missing.
 
 Passwords come from SEED_ADMIN_PASSWORD (admin) and DEMO_PASSWORD (everyone else); render.yaml makes
 Render generate them, because a public test site must not use the well-known local passwords.

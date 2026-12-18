@@ -68,7 +68,7 @@ The code must be on GitHub first (Render and Vercel both read from it). Use the 
 ### 3. Render: the API
 1. render.com, **New > Blueprint**, pick the repository and the branch. Render reads `render.yaml`.
 2. It asks for three values: `DATABASE_URL` (step 1), `CLOUDINARY_URL` (step 2) and `DJANGO_CORS_ALLOWED_ORIGINS`. You do not know the Vercel address yet: type `https://example.com` for now (step 5 fixes it).
-3. Apply. Watch the build **Logs**: you should see `Cloudinary keys work` and later `Demo data ready: ... leads`. The demo data sends about 250 small files to Cloudinary, so the first build takes a few minutes. A wrong key stops the build with a message saying which one.
+3. Apply. Watch the build **Logs**: you should see `Cloudinary keys work` and later `Demo data ready: ... leads`. The demo data sends about 270 small files to Cloudinary, so the first build takes a few minutes. A wrong key stops the build with a message saying which one.
 4. Copy the service address, e.g. `https://admission-crm-api.onrender.com`. Opening `.../api/public/cities/` should show a list.
 5. **Passwords:** service > **Environment** > `SEED_ADMIN_PASSWORD` (user `admin`) and `DEMO_PASSWORD` (everyone else; usernames in `docs/demo-data.md`).
 
@@ -92,7 +92,7 @@ The first-time seed only creates `admin` when the database has no users at all. 
 | Add | Effect |
 |---|---|
 | `SEED_ADMIN_USERNAME` = `demoadmin` and `SEED_ADMIN_PASSWORD` = a password you choose | Adds an Admin login with that name, **only if no user has it**. An existing user is never changed, so repeating the deploy does nothing. It is saved before the demo step, so a failed demo step does not take it away |
-| `SEED_DEMO_DATA` = `true` and `DEMO_PASSWORD` = a password you choose | Adds the demo people and about 85 leads (two pipelines: Admissions and Short Diploma), **only if the demo people are not there yet**, in one transaction (a failure adds nothing and stops the build with the reason). The demo people's usernames are in `docs/demo-data.md`. A database that already has the older demo data but not the Short Diploma pipeline gets just that pipeline added at the next deploy; if that part fails, the older data is left as it was and the build carries on (the log says so) |
+| `SEED_DEMO_DATA` = `true` and `DEMO_PASSWORD` = a password you choose | Adds the demo people and about 96 leads (three pipelines: Admissions, Short Diploma and Weekend Batch), **only if the demo people are not there yet**, in one transaction (a failure adds nothing and stops the build with the reason). The demo people's usernames are in `docs/demo-data.md`. A database that already has the older demo data but not the Short Diploma pipeline gets just that pipeline added at the next deploy, and one that has Short Diploma but not the Weekend Batch pipeline gets the Weekend Batch part (its campaigns, leads, a shared pipeline, one old lead that does not match its campaign) added the same way; if a part fails, the older data is left as it was and the build carries on (the log says so) |
 
 Afterwards the password variables can be removed; nothing reads them again once the users exist. To change a password later, use the app. Demo data is added on top of whatever the database holds, so on a database with real records use it only if that is what you want.
 

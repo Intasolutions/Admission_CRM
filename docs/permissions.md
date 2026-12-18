@@ -156,7 +156,7 @@ sequential order. Set a stage's kind under **Settings → Pipeline Stages**
 | **See campaigns** (`campaigns.view`) | Open the campaigns page. |  |  |
 | **Create campaigns** (`campaigns.create`) | Start a new campaign. | *See campaigns* |  |
 | **Edit campaigns** (`campaigns.edit`) | Change campaign details, budget and team members. | *See campaigns* |  |
-| **Delete campaigns** (`campaigns.delete`) | Remove a campaign. | *See campaigns* | ⚠ |
+| **Delete campaigns** (`campaigns.delete`) | Remove a campaign that has no leads (one with leads is refused: mark it Completed). | *See campaigns* | ⚠ |
 | **See reports** (`reports.view`) | Open reports with stage, source and counsellor rankings. |  |  |
 | **See marketing analytics** (`reports.marketing`) | Open the **Marketing Analytics** screen (age, place and qualification of leads). |  |  |
 | **See the lost & next-intake report** (`reports.lost`) | Open the report of lost and next-intake leads. | *Work on lost and next-intake leads* |  |

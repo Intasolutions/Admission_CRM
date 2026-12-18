@@ -4,9 +4,11 @@
 
 Safe to run twice: if the demo people already exist it does nothing. To start from a clean database
 use ``reset_local_db.py`` (it wipes the local database, then runs this). Never run against production.
-The one exception: a database that already holds the older demo data but not the second pipeline ("Short
-Diploma", with its own stages, fields, courses, campaign and leads) gets just that part added; if that fails
-the older data is left exactly as it was.
+The one exception: a database that already holds the older demo data but not the newer parts gets just those
+parts added, one after the other: the second pipeline ("Short Diploma", with its own stages, fields, courses,
+campaign and leads), then the Phase 10 part ("Campaign > Pipeline > Stages": the third pipeline "Weekend Batch"
+made from some of the Admissions stages, three more campaigns, a shared pipeline, one old lead that does not match
+its campaign and a campaign whose pipeline was changed). If a part fails the older data is left exactly as it was.
 
 Everything is created through the real API, in-process, as the right person (a Sales rep moves their
 own lead, Paperwork does the paperwork stages, Finance pays, ...). So every business rule runs: proof
@@ -92,6 +94,7 @@ SD_STAGES = [
     ('Lost', '#ef4444', 6, True, 0, 'lost', 'none', None),
     ('Next Intake', '#eab308', 7, True, 0, 'next_intake', 'none', None),
 ]
+SD_STAGES_NAMES = [stage[0] for stage in SD_STAGES]
 SD_ROUTE = ['Enquiry', 'Counselling', 'Documents', 'Enrolled']
 SD_ENROLLED = 'Enrolled'
 # key, label, type, choices, help text, section, required, asked on the website, required from this stage
@@ -114,11 +117,30 @@ SD_COURSES = [
 SD_CAMPAIGN = 'Skill Up: Short Diplomas 2027'
 SD_REP = 'tara.sales'      # a Sales rep who may only work in Short Diploma
 
+# The Phase 10 demo: "a campaign is connected to a pipeline, and the pipeline has the stages".
+# 1. A third pipeline made from SOME of the Admissions stages (the copy API with a list of stages), in another order,
+#    one of them renamed. Lost / Next Intake / Domestic come along by themselves.
+WB_NAME = 'Weekend Batch'
+WB_DESCRIPTION = ('Made from some of the Admissions stages for weekend open days: counselling happens on the day, then a '
+                  'follow-up call. No Paperwork team.')
+# (Admissions stage, new name or None), in the order the new pipeline gets them (Admissions order is 1, 2, 3, 4, 10)
+WB_PICKS = [('New Lead', None), ('Counseling Done', None), ('Contact Initiated', 'First call'),
+            ('Course & College Selected', None), ('Fee Paid & Seat Converted', None)]
+WB_ROUTE = ['New Lead', 'Counseling Done', 'First call', 'Course & College Selected', 'Fee Paid & Seat Converted']
+WB_STAGE_NAMES = WB_ROUTE + ['Lost', 'Next Intake', 'Domestic']
+WB_CAMPAIGN = 'Weekend Batch Open Day'
+# 2. A second campaign on the Short Diploma pipeline (so the pipeline is shared), a small campaign on the standard
+#    pipeline that is later connected to Weekend Batch (its leads move along), and one old lead that does not match.
+SD_SECOND_CAMPAIGN = 'Skill Up: Evening Classes'
+AUTUMN_CAMPAIGN = 'Autumn Trial Intake'
+OLD_LEAD_NAME = 'Harini Subramanian'
+
 _state = {'phone': 9800000100, 'name': 0, 'ages': {}}
 _clients = {}
 _stage = {}
 _lost = {}
 _sd = {'pipeline': None, 'stage': {}, 'field': {}, 'course': {}, 'slug': {}, 'campaign': None, 'guardian': None}
+_wb = {'pipeline': None, 'stage': {}, 'campaign': None}
 
 
 # ── small helpers ────────────────────────────────────────────────────────────
@@ -799,8 +821,8 @@ def sd_setup():
 
 
 def sd_lead(by, name, phone, level, days, marks=None, start=None, guardian=None, **fields):
-    """A Short Diploma lead through the API. Admin names the pipeline; anyone else (a marketer) does not, so the campaign's
-    default pipeline decides. "Current level" is required from the start, so every lead carries it."""
+    """A Short Diploma lead through the API. A lead WITH a campaign sends just the campaign (its pipeline decides); Admin
+    names the pipeline only for a lead without one. "Current level" is required from the start, so every lead carries it."""
     form = {str(_sd['field']['level']): level}
     for key, value in (('marks', marks), ('start', start)):
         if value is not None:
@@ -808,7 +830,7 @@ def sd_lead(by, name, phone, level, days, marks=None, start=None, guardian=None,
     if guardian and _sd['guardian']:
         form[str(_sd['guardian'])] = guardian
     body = {'name': name, 'phone': phone, 'custom_data': form, **fields}
-    if by == 'admin':
+    if by == 'admin' and not fields.get('campaign'):
         body['pipeline_id'] = _sd['pipeline']
     lead_id = call(by, 'post', 'leads/', body, expect=(201,))['id']
     _state['ages'][lead_id] = days
@@ -843,9 +865,10 @@ def sd_progress(lead_id, upto, rep, id_proof=None):
         sd_move(rep, lead_id, step, id_proof if step == 'Documents' else None)
 
 
-def sd_exit(by, lead_id, stage_name, reason, note=''):
+def sd_exit(by, lead_id, stage_name, reason, note='', stages=None):
+    """Lost / Next Intake / Domestic of a pipeline (``stages``: its {name: id}; default Short Diploma), with proof first."""
     proof(by, lead_id)
-    body = {'stage': _sd['stage'][stage_name]}
+    body = {'stage': (stages or _sd['stage'])[stage_name]}
     if stage_name == 'Lost':
         body.update(lost_reason_ref=_lost[reason], lost_reason=note)
     else:
@@ -966,7 +989,6 @@ def add_short_diploma_to_existing_data():
     """A database seeded before Short Diploma existed (for example the live demo): add just that part. If anything
     goes wrong the older data is left exactly as it was, and the deploy carries on."""
     if Pipeline.objects.filter(name=SD_NAME).exists():
-        print('Demo data is already in this database. To start again run reset_local_db.py.')
         return False
     print(f"Adding the '{SD_NAME}' demo pipeline to the demo data already in this database...")
     prepare()
@@ -983,10 +1005,257 @@ def add_short_diploma_to_existing_data():
     return True
 
 
+# ── Phase 10: a campaign is connected to a pipeline, and the pipeline has the stages ─────────────────
+def load_short_diploma():
+    """Find the Short Diploma pipeline, its stages, fields, courses and campaign in the database. They were made earlier
+    (or a moment ago in the same run), so the Phase 10 part also works on a database that already had Short Diploma."""
+    pipeline = Pipeline.objects.get(name=SD_NAME)
+    _sd['pipeline'] = pipeline.id
+    _sd['stage'] = {s.name: s.id for s in LeadStage.objects.filter(pipeline_ref=pipeline)}
+    gone = [name for name in SD_STAGES_NAMES if name not in _sd['stage']]
+    if gone:
+        raise RuntimeError(f"The '{SD_NAME}' pipeline has no stage called {', '.join(gone)}, so the Phase 10 demo cannot be added.")
+    _sd['field'] = {}
+    for key, label, *_ in SD_FIELDS:
+        field_id = CustomField.objects.filter(label=label, all_pipelines=False).values_list('id', flat=True).first()
+        if field_id is None:
+            raise RuntimeError(f"The field '{label}' of '{SD_NAME}' is missing, so the Phase 10 demo cannot be added.")
+        _sd['field'][key] = field_id
+    _sd['course'] = {c.name: c.id for c in Course.objects.filter(pipeline=pipeline)}
+    for name in (SD_DM, SD_WEB):
+        if name not in _sd['course']:
+            raise RuntimeError(f"The course '{name}' is missing, so the Phase 10 demo cannot be added.")
+    _sd['campaign'] = Campaign.objects.filter(name=SD_CAMPAIGN).values_list('id', flat=True).first()
+    if _sd['campaign'] is None:
+        raise RuntimeError(f"The campaign '{SD_CAMPAIGN}' is missing, so the Phase 10 demo cannot be added.")
+    _sd['guardian'] = (CustomField.objects.filter(label='Parent / Guardian Name', all_pipelines=True, is_archived=False)
+                       .values_list('id', flat=True).first())
+
+
+def campaign_lead(by, name, phone, days, campaign, **fields):
+    """A lead for a campaign through the API. Nobody names a pipeline or a stage: the campaign's pipeline decides, and the
+    lead starts in that pipeline's first stage (this is the Phase 10 rule: a lead with a campaign sends just the campaign)."""
+    body = {'name': name, 'phone': phone, 'campaign': campaign, **fields}
+    lead_id = call(by, 'post', 'leads/', body, expect=(201,))['id']
+    _state['ages'][lead_id] = days
+    return lead_id
+
+
+def wb_move(by, lead_id, stage_name):
+    """Proof first (the server insists), then the move to a Weekend Batch stage. Converting also needs the fee receipt."""
+    if stage_name == WON:
+        proof(by, lead_id, category='fee_receipt', pdf=True)
+    else:
+        proof(by, lead_id)
+    call(by, 'patch', f'leads/{lead_id}/', {'stage': _wb['stage'][stage_name]})
+
+
+def wb_progress(lead_id, upto, rep):
+    """Walk a new Weekend Batch lead along the route up to (and including) ``upto``, as the rep who owns it."""
+    for step in WB_ROUTE[1:WB_ROUTE.index(upto) + 1]:
+        wb_move(rep, lead_id, step)
+
+
+def wb_setup():
+    """Admin makes the third pipeline from SOME of the Admissions stages (the copy API with a list of stages: in this order,
+    one renamed; Lost / Next Intake / Domestic come along), describes it, and connects a new campaign to it."""
+    home = Pipeline.objects.get(is_default=True)
+    picks = [{'id': _stage[old], **({'name': new} if new else {})} for old, new in WB_PICKS]
+    made = call('admin', 'post', f'pipelines/{home.id}/copy/', {'name': WB_NAME, 'stages': picks}, expect=(201,))
+    pid = _wb['pipeline'] = made['id']
+    call('admin', 'patch', f'pipelines/{pid}/', {'description': WB_DESCRIPTION})
+    _wb['stage'] = {s.name: s.id for s in LeadStage.objects.filter(pipeline_ref_id=pid)}
+    # No Paperwork team here, so the converted stage is worked by Sales (like Enrolled in Short Diploma)
+    call('admin', 'patch', f"stages/{_wb['stage'][WON]}/", {'pipeline': 'sales'})
+    _wb['campaign'] = call('admin', 'post', 'campaigns/', {
+        'name': WB_CAMPAIGN, 'status': 'active', 'budget': '30000', 'start_date': '2026-12-10', 'end_date': '2027-02-28',
+        'description': 'Weekend open days for the BBA and MBA evening and weekend batches. New leads start in Weekend Batch.',
+        'assigned_users': [uid('nikhil.marketer')], 'default_pipeline_id': pid}, expect=(201,))['id']
+
+
+def wb_leads():
+    """Six leads for the Weekend Batch campaign, typed by the marketer (no pipeline chosen) and by Admin (just the campaign),
+    spread over the stages and moved with the same rules as everywhere (proof, next stage, Lost reason, incentive split)."""
+    rahul, priya = uid('rahul.sales'), uid('priya.sales')
+    mba = Course.objects.get(name='MBA (Marketing & Finance)').id
+    bba = Course.objects.get(name='BBA').id
+    campaign, day = _wb['campaign'], {'lead_source': 'Open day walk-in'}
+    out = {
+        'queue': campaign_lead('nikhil.marketer', 'Isha Verma', '9822000101', 4, campaign, lead_source='Instagram',
+                               email='isha.verma@example.com', preferred_course_text='BBA', place='Pune',
+                               qualification='12th (Commerce)', age=18),
+        'first_call': campaign_lead('admin', 'Mohit Arora', '9822000108', 9, campaign, assigned_to=priya, course=bba,
+                                    preferred_course_text='BBA', place='Mumbai', qualification='12th (Commerce)', age=18, **day),
+        'selected': campaign_lead('admin', 'Sana Qureshi', '9822000115', 14, campaign, assigned_to=rahul, course=mba,
+                                  preferred_course_text='MBA (Marketing & Finance)', place='Hyderabad', qualification='Graduate', age=23, **day),
+        'converted': campaign_lead('nikhil.marketer', 'Devika Menon', '9822000122', 21, campaign, lead_source='Instagram',
+                                   preferred_course_text='MBA (Marketing & Finance)', place='Bengaluru', qualification='Graduate', age=24),
+        'lost': campaign_lead('admin', 'Arnav Kapoor', '9822000129', 11, campaign, assigned_to=priya, course=bba,
+                              preferred_course_text='BBA', place='Delhi', qualification='12th (Commerce)', age=18, **day),
+        'domestic': campaign_lead('admin', 'Lavanya Pillai', '9822000136', 8, campaign, assigned_to=rahul, course=mba,
+                                  preferred_course_text='MBA (Marketing & Finance)', place='Kochi', qualification='Graduate', age=25, **day),
+    }
+    wb_progress(out['first_call'], 'First call', 'priya.sales')
+    wb_progress(out['selected'], 'Course & College Selected', 'rahul.sales')
+    call('admin', 'patch', f"leads/{out['converted']}/", {'assigned_to': rahul, 'course': mba})
+    wb_progress(out['converted'], WON, 'rahul.sales')
+    # Weekend Batch has no Paperwork team, so Admin gives the Paperwork share of the conversion to the company
+    call('admin', 'post', 'incentives/allocate/', {
+        'lead': out['converted'], 'team': 'paperwork', 'company': True,
+        'reason': 'Weekend Batch has no Paperwork team, so the company keeps that share.'})
+    wb_progress(out['lost'], 'Counseling Done', 'priya.sales')
+    sd_exit('priya.sales', out['lost'], 'Lost', 'Joined another institute', stages=_wb['stage'])
+    wb_progress(out['domestic'], 'Counseling Done', 'rahul.sales')
+    sd_exit('rahul.sales', out['domestic'], 'Domestic', 'Prefers a college in their home state.', stages=_wb['stage'])
+
+    for lead_id, who, kind, text, days in [
+            (out['first_call'], 'priya.sales', 'call', 'Called Mohit after the open day: he liked the weekend timetable.', 3),
+            (out['selected'], 'rahul.sales', 'email', 'Sent the MBA fee structure and the Lotus Institute prospectus.', 5),
+            (out['converted'], 'rahul.sales', 'follow_up', 'Welcome call after the fee was paid: the weekend batch starts in January.', 6)]:
+        note(lead_id, who, kind, text, days_ago=days)
+    demo_note(out['queue'], 'Added by Nikhil (Marketer) WITHOUT choosing a pipeline: the campaign is connected to the Weekend Batch pipeline, '
+                            'so the lead started in its first stage and waits in the shared Sales queue.')
+    demo_note(out['first_call'], 'At "First call". In Admissions this stage is called "Contact Initiated": Weekend Batch was made from some of '
+                                 'the Admissions stages and this one was renamed (see Settings > Pipelines > Weekend Batch).')
+    demo_note(out['selected'], 'At "Course & College Selected". The next stage is the converted one: this pipeline has no Paperwork hand-off.')
+    demo_note(out['converted'], 'Converted. Rahul earned the Sales share and Nikhil (Marketer) the lead-source share. Weekend Batch has no '
+                                'Paperwork team, so Admin gave the Paperwork share to the company.')
+    demo_note(out['lost'], 'Marked Lost with a standard reason: this pipeline kept the Admissions Lost stage and its rules.')
+    demo_note(out['domestic'], 'Prefers a college in their home state: the Domestic stage came along with the copy.')
+    return out
+
+
+def evening_classes():
+    """A second campaign on the Short Diploma pipeline, so the pipeline is SHARED ("shared with 1 other campaign")."""
+    campaign = call('admin', 'post', 'campaigns/', {
+        'name': SD_SECOND_CAMPAIGN, 'status': 'active', 'budget': '20000', 'start_date': '2027-01-05', 'end_date': '2027-04-30',
+        'description': 'Facebook push for the evening batch of the Short Diploma courses. Shares the Short Diploma pipeline with '
+                       f'"{SD_CAMPAIGN}": editing its stages changes both campaigns.',
+        'assigned_users': [uid('kavya.marketer')], 'default_pipeline_id': _sd['pipeline']}, expect=(201,))['id']
+    first = sd_lead('kavya.marketer', 'Nisha Rangan', '9833000101', 'Beginner', 5, email='nisha.rangan@example.com',
+                    preferred_course_text=SD_DM, place='Thrissur', qualification='12th (Arts)', age=18,
+                    campaign=campaign, lead_source='Facebook ad')
+    second = sd_lead('admin', 'Prakash Naik', '9833000108', 'Intermediate', 8, marks='66', course=_sd['course'][SD_WEB],
+                     assigned_to=uid('priya.sales'), preferred_course_text=SD_WEB, place='Margao', qualification='12th (Science)',
+                     age=19, campaign=campaign, lead_source='Walk-in')
+    sd_progress(second, 'Counselling', 'priya.sales')
+    demo_note(first, f'Added by Kavya (Marketer) for "{SD_SECOND_CAMPAIGN}", which shares the Short Diploma pipeline with "{SD_CAMPAIGN}": '
+                     'the lead started in its first stage without anyone choosing a pipeline.')
+    demo_note(second, 'Typed by Admin with just the campaign (no pipeline chosen). The campaign is shared with Skill Up: Short Diplomas 2027, '
+                      'so both campaigns show "shared with 1 other campaign".')
+    return [first, second]
+
+
+def autumn_trial():
+    """A small campaign on the standard pipeline whose pipeline is changed later: Admin connects it to Weekend Batch and its
+    leads move along (the same-name stages keep their place, the others go to the first stage), with a history line each."""
+    home = Pipeline.objects.get(is_default=True)
+    campaign = call('admin', 'post', 'campaigns/', {
+        'name': AUTUMN_CAMPAIGN, 'status': 'active', 'budget': '18000', 'start_date': '2026-10-01', 'end_date': '2026-12-31',
+        'description': 'A small trial run that started on the standard Admissions pipeline. Admin later connected it to Weekend Batch: '
+                       'open one of its leads and read the history.',
+        'assigned_users': [uid('kavya.marketer')], 'default_pipeline_id': home.id}, expect=(201,))['id']
+    ads = {'lead_source': 'Facebook ad'}
+    counseling = campaign_lead('kavya.marketer', 'Rhea Fernandes', '9844000101', 30, campaign, preferred_course_text='BBA',
+                               place='Goa', qualification='12th (Commerce)', age=18, **ads)
+    contacted = campaign_lead('kavya.marketer', 'Yusuf Ansari', '9844000108', 22, campaign, preferred_course_text='MBA (Marketing & Finance)',
+                              place='Mumbai', qualification='Graduate', age=24, **ads)
+    later = campaign_lead('kavya.marketer', 'Tanya Bose', '9844000115', 27, campaign, preferred_course_text='BBA',
+                          place='Kolkata', qualification='12th (Commerce)', age=18, **ads)
+    progress(counseling, 'Counseling Done', sales=('rahul.sales',))
+    progress(contacted, 'Contact Initiated', sales=('priya.sales',))
+    progress(later, 'Counseling Done', sales=('arjun.sales',))
+    exit_to('arjun.sales', later, 'Next Intake', 'Cannot join this term; wants the next intake.')
+    # Admin looks first (nothing changes), then confirms with a written reason
+    url = f'campaigns/{campaign}/change_pipeline/'
+    preview = call('admin', 'post', url, {'pipeline_id': _wb['pipeline'], 'dry_run': True})
+    if preview['will_move'] != 3:
+        raise RuntimeError(f"The preview for '{AUTUMN_CAMPAIGN}' expected 3 leads to move, it said {preview['will_move']}.")
+    call('admin', 'post', url, {'pipeline_id': _wb['pipeline'], 'reason': 'The trial worked: this intake continues as a weekend batch, '
+                                                                          'which has a shorter route and no Paperwork team.'})
+    demo_note(counseling, 'The campaign was connected to Weekend Batch with its leads. This lead was at "Counseling Done", a stage Weekend Batch '
+                          'also has, so it kept its place. See the history: "Pipeline Changed".')
+    demo_note(contacted, 'This lead was at "Contact Initiated". Weekend Batch has no stage with that name (it is called "First call" there), '
+                         'so it went to the first stage when the campaign changed pipeline.')
+    demo_note(later, 'Next Intake stays Next Intake: an exit stage lands on the new pipeline\'s stage of the same kind, with its reason.')
+    return campaign
+
+
+def old_mismatched_lead():
+    """ONE lead that does not match its campaign, as old data would be (the API refuses to make one now, so it is written
+    straight to the database): it is in Admissions but its campaign uses Short Diploma. Never blocked; Admin fixes it."""
+    campaign = Campaign.objects.get(name=SD_CAMPAIGN)
+    lead = Lead.objects.create(
+        name=OLD_LEAD_NAME, phone='9811000185', email='harini.subramanian@example.com', campaign=campaign, stage_id=_stage['New Lead'],
+        assigned_to=User.objects.get(username='priya.sales'), created_by=User.objects.get(username='admin'), source='admin_single',
+        lead_source='Instagram', preferred_course_text=SD_DM, place='Coimbatore', qualification='12th (Commerce)', age=18)
+    _state['ages'][lead.id] = 12
+    demo_note(lead.id, f'An OLD lead, typed when the lead form still let staff pick any pipeline: it is in Admissions, but its campaign "{SD_CAMPAIGN}" '
+                       f'is connected to {SD_NAME}. It is never blocked: the lead page shows a notice, the Campaigns screen counts it, and Admin fixes it '
+                       'on the lead page with "Move to its campaign\'s pipeline" (a reason is required).')
+    return lead.id
+
+
+def phase10_demo():
+    """The Phase 10 demo: Weekend Batch (made from some of the Admissions stages) with its campaign and leads, a second campaign on
+    the Short Diploma pipeline, a campaign whose pipeline was changed and one old lead that does not match its campaign.
+    Everything goes through the API as the right person, except the old lead. The last step is the old lead, so a failure
+    anywhere leaves nothing behind (the caller runs this in a savepoint)."""
+    for username in ('admin', 'rahul.sales', 'priya.sales', 'arjun.sales', 'nikhil.marketer', 'kavya.marketer'):
+        if not User.objects.filter(username=username).exists():
+            raise RuntimeError(f"The demo person '{username}' is missing, so the '{WB_NAME}' demo cannot be added.")
+    for name in ('MBA (Marketing & Finance)', 'BBA'):
+        if not Course.objects.filter(name=name).exists():
+            raise RuntimeError(f"The demo course '{name}' is missing, so the '{WB_NAME}' demo cannot be added.")
+    if not Pipeline.objects.filter(is_default=True).exists() or 'Fee Paid & Seat Converted' not in _stage:
+        raise RuntimeError(f"The standard Admissions stages are missing, so the '{WB_NAME}' demo cannot be added.")
+    load_short_diploma()
+    wb_setup()
+    wb_leads()
+    evening_classes()
+    autumn_trial()
+    old_mismatched_lead()
+    return _wb['pipeline']
+
+
+def add_phase10_to_existing_data():
+    """A database that has the older demo data (and Short Diploma) but not the Phase 10 part, for example the live demo: add
+    just that part, in a savepoint with the automation paused. If anything goes wrong the older data is left exactly as it
+    was and the reason is printed, so the deploy carries on. Keyed on the Weekend Batch pipeline: a second run adds nothing."""
+    if Pipeline.objects.filter(name=WB_NAME).exists():
+        return False
+    if not Pipeline.objects.filter(name=SD_NAME).exists():
+        print(f"The '{WB_NAME}' demo part needs the '{SD_NAME}' demo pipeline first, so it was not added.")
+        return False
+    print(f"Adding the '{WB_NAME}' demo pipeline, its campaigns and leads to the demo data already in this database...")
+    prepare()
+    try:
+        with transaction.atomic():
+            with workflows_paused():
+                phase10_demo()
+            price_leads(Lead.objects.filter(pk__in=list(_state['ages'])))
+            spread_history()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f"Could not add the '{WB_NAME}' demo part ({error!r}). The existing demo data was not changed.")
+        return False
+    print(f"The '{WB_NAME}' demo part is added. Logins and what to look at are listed in docs/demo-data.md.")
+    return True
+
+
+def add_to_existing_data():
+    """The older demo data is already here: add whichever newer parts are missing, one after the other."""
+    added = add_short_diploma_to_existing_data()
+    added = add_phase10_to_existing_data() or added
+    if not added and Pipeline.objects.filter(name=SD_NAME).exists() and Pipeline.objects.filter(name=WB_NAME).exists():
+        print('Demo data is already in this database. To start again run reset_local_db.py.')
+    return added
+
+
 def prepare():
     settings.ALLOWED_HOSTS = list(settings.ALLOWED_HOSTS) + ['localhost', 'testserver']
     _clients.clear(); _stage.clear(); _lost.clear()
     _sd.update(pipeline=None, stage={}, field={}, course={}, slug={}, campaign=None, guardian=None)
+    _wb.update(pipeline=None, stage={}, campaign=None)
     _state.update(phone=9800000100, name=0, ages={})
     _stage.update({s.name: s.id for s in LeadStage.objects.filter(pipeline_ref__is_default=True)})
     _lost.update({r.name: r.id for r in LostReason.objects.all()})
@@ -995,7 +1264,7 @@ def prepare():
 def run():
     seed()   # the admin login and the BRD lead stages, only if they are missing
     if User.objects.filter(username=MARKER_USER).exists():
-        return add_short_diploma_to_existing_data()
+        return add_to_existing_data()
     prepare()
     make_people()
     courses = make_catalog()
@@ -1012,6 +1281,8 @@ def run():
         short_diploma_demo()     # after the Admissions data and its follow-ups, before the workflows exist
     internal_work()
     automation(courses)
+    with workflows_paused():
+        phase10_demo()           # last, so the older data above is exactly what it was before this part existed
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()

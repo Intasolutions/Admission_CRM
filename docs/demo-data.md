@@ -14,7 +14,9 @@ npm run db:reset -- --empty   # wipe it, keep only the Admin login and the lead 
 Sign out and sign in again afterwards (an old login token can point at a different person in the new data).
 
 A database that already holds the older demo data (for example the hosted demo) but not Short Diploma gets just that part added the next time
-`seed_demo_data.py` runs (on Render: at the next deploy). If adding it fails, the older data is left exactly as it was.
+`seed_demo_data.py` runs (on Render: at the next deploy), and right after it the **Weekend Batch part** (the third pipeline, its campaigns and
+leads, the shared pipeline, the old lead and the changed campaign: "Campaign, pipeline and stages" below) if that is missing too. Each part is
+added only once (a second run changes nothing), and if adding one fails, the older data is left exactly as it was and the reason is printed.
 The browser tests use their own throw-away database in `frontend/e2e/.tmp`; it is rebuilt on every run and is
 not part of your data.
 
@@ -38,8 +40,8 @@ Password for everyone except Admin: **`Demo@12345`**. Admin: **`admin` / `admin1
 | `sneha.paperwork` | Sneha Pillai | Paperwork | Handed-over leads and the Paperwork stages; upload certificates |
 | `vikram.paperwork` | Vikram Joshi | Paperwork | A second Paperwork person |
 | `farhan.finance` | Farhan Ali | Finance | Pay people, the ledger, printable statements. Sees no leads (by design) |
-| `kavya.marketer` | Kavya Reddy | Marketer | Only the leads she added; Marketing Analytics; campaigns assigned to her |
-| `nikhil.marketer` | Nikhil Kapoor | Marketer | A second marketer; also runs the Short Diploma campaign (his leads there start in Short Diploma without him choosing it) |
+| `kavya.marketer` | Kavya Reddy | Marketer | Only the leads she added (and those of campaigns assigned to her); Marketing Analytics; also runs **Skill Up: Evening Classes** and **Autumn Trial Intake** |
+| `nikhil.marketer` | Nikhil Kapoor | Marketer | A second marketer; also runs the Short Diploma campaign and the **Weekend Batch Open Day** campaign (his leads there start in that campaign's pipeline without him choosing it) |
 | `abhilash.partner` | Abhilash Thomas | B2B partner | Partner portal: 5 referrals (Tier 1 and Tier 2), earnings (one paid) |
 | `sunita.partner` | Sunita Rao | B2B partner | 3 referrals, two converted, earnings still unpaid |
 | `9800000478` | Nandini Chatterjee | Student | Student portal: classes started (all 7 steps done) |
@@ -52,21 +54,23 @@ A student's login is their phone number.
 
 ## What is in it
 
-About 84 leads, 18 people, 6 campaigns, 10 courses at 5 colleges, 2 pipelines, 4 workflows, 10 internal tasks, 9 custom fields
+About 96 leads, 18 people, 9 campaigns, 10 courses at 5 colleges, 3 pipelines, 4 workflows, 10 internal tasks, 9 custom fields
 (5 that every pipeline uses and 4 that only Short Diploma uses).
 
-**Admissions** is the main pipeline (71 leads). **Short Diploma** is a second pipeline with its own stages and fields (13 leads): see "The second pipeline: Short Diploma" below.
+**Admissions** is the main pipeline (72 leads). **Short Diploma** is a second pipeline with its own stages and fields (15 leads): see "The second pipeline: Short Diploma" below.
+**Weekend Batch** is a third pipeline made from some of the Admissions stages (9 leads): see "Campaign, pipeline and stages" below.
+Every campaign is connected to one pipeline, and a lead of a campaign is in that campaign's pipeline (one old lead, on purpose, is not).
 
 | Admissions stage | Leads | Notes |
 |---|---|---|
-| New Lead | 22 | 12 unassigned = the shared Sales queue (marketers, website, WhatsApp, partners), the rest assigned |
+| New Lead | 23 | 12 unassigned = the shared Sales queue (marketers, website, WhatsApp, partners), the rest assigned (one of them is the old lead that does not match its campaign) |
 | Contact Initiated / Counseling Done / Course & College Selected | 9 / 5 / 3 | spread over Rahul, Priya and Arjun |
 | Handoff to Paperwork / Document Collection / 10th & 12th Verification / Application Submitted / Offer Letter Received | 2 / 3 / 2 / 2 / 2 | worked by Sneha and Vikram |
 | Fee Paid & Seat Converted | 8 | every incentive situation (below) |
 | Class Started (Closed) | 2 | locked for everyone but Admin |
 | Lost / Next Intake / Domestic | 6 / 3 / 2 | six of the seven standard Lost reasons are used (not "Duplicate enquiry"); one more lead was Lost and then restored from the Lost Vault |
 
-Where the leads came from (both pipelines): website inquiry form (5), marketers (12), Admin typing (48), one bulk file (7 imported,
+Where the leads came from (all three pipelines): website inquiry form (5), marketers (18), Admin typing (54), one bulk file (7 imported,
 1 skipped as a duplicate, 1 rejected for a bad phone number), B2B partners (8), WhatsApp (2), Google Sheets / ads (2).
 
 ## Screen by screen
@@ -75,16 +79,16 @@ Where the leads came from (both pipelines): website inquiry form (5), marketers 
 |---|---|
 | **Dashboard** (differs per role) | Admin/Manager: company or team overview with the pipeline forecast and follow-ups (21 pending follow-ups: 7 overdue, 6 due in the next few hours, 8 later; Admin and Manager have a few of their own, because the overview cards count the signed-in person's own follow-ups). Sales, Paperwork, Finance and Marketer each get their own overview |
 | **Tasks** | 10 internal tasks: 2 overdue (red), 1 ongoing, 1 completed, the rest pending, across Finance, Legal, HR, IT, Marketing, Operations |
-| **All Leads** | 84 leads; filter by pipeline, stage, owner, source; the stale lead (no contact for 14 days) is **Rohan Khan** |
-| **Pipeline** | The board shows one pipeline at a time (a tab for Admissions and one for Short Diploma); every stage column has cards. As a Sales rep, a move is refused until proof (a file or a call recording) is uploaded for the current stage |
-| **Lost & Next Intake** / **Lost Vault** | In Admissions: 6 Lost leads (every reason, including "Other" with its written note), 3 Next Intake, 2 Domestic; in Short Diploma: 1 Lost and 1 Next Intake. The Vault shows the proof; **Sanjay Reddy** was restored with a written reason |
+| **All Leads** | 96 leads; filter by pipeline, campaign, stage, owner, source; the stale lead (no contact for 14 days) is **Rohan Khan** |
+| **Pipeline** | The board shows one pipeline at a time (a tab for Admissions, one for Short Diploma and one for Weekend Batch); every stage column has cards. As a Sales rep, a move is refused until proof (a file or a call recording) is uploaded for the current stage |
+| **Lost & Next Intake** / **Lost Vault** | In Admissions: 6 Lost leads (every reason, including "Other" with its written note), 3 Next Intake, 2 Domestic; in Short Diploma: 1 Lost and 1 Next Intake; in Weekend Batch: 1 Lost, 1 Next Intake and 1 Domestic. The Vault shows the proof; **Sanjay Reddy** was restored with a written reason |
 | **Bulk Upload** | Upload a CSV and choose a campaign. To try "update existing leads": as Admin, upload a file that contains a phone number already in the CRM (a Manager is not offered the option). The seeded file was `december_education_fair_visitors.csv` (7 imported, 1 duplicate skipped, 1 bad phone number rejected) |
 | **My Earnings** (Sales, Paperwork, Marketer) | Paid and payable amounts per person |
 | **Finance** (Admin, Finance) | "Waiting to be paid" balances and the permanent payment history (4 payments: NEFT-DEMO-0001, -0002, UPI-DEMO-0003, NEFT-DEMO-0004), printable statements |
 | **Settings > Incentives** (Admin) | Courses and their shared amount, the split rule, and "Shares waiting for your decision" (Kritika Reddy and Anjali Bhat, below) |
-| **Reports** | Team & campaigns, Funnel (one pipeline at a time), Lead sources (7 of the 8 sources used), Lost reasons, Payouts, Proof completeness (4 stage changes **without** proof: two Admin moves, one Vault restore and one Admin move of a lead to another pipeline) |
-| **Campaigns** / **Marketing Analytics** | 6 campaigns: active (3, one of them "Skill Up: Short Diplomas 2027", whose new leads start in Short Diploma), completed, paused, planned (no leads) |
-| **Settings** | Users (incl. an inactive one and Tara, who is limited to one pipeline), Roles & Permissions, Pipelines (Admissions and Short Diploma, each with its own stages and fields), Pipeline Stages, Custom Fields (9: 5 for every pipeline, 4 for Short Diploma), Workflows (3 on, 1 off), Integrations (empty: needs outside accounts), Catalog (courses, intakes, one brochure), Lost Reasons, Incentives |
+| **Reports** | Team & campaigns, Funnel (one pipeline at a time), Lead sources (7 of the 8 sources used), Lost reasons, Payouts, Proof completeness (3 stage changes **without** proof: two Admin moves and one Vault restore; a lead that lands on another pipeline's first stage when Admin moves it, or its campaign, is not counted) |
+| **Campaigns** / **Marketing Analytics** | 9 campaigns, each connected to one pipeline: Admissions (5: Nursing Admissions Drive 2027, Instagram Reels, Diwali Early-Bird (completed), Regional Newspaper Ads (planned, no leads), Parent Seminars (paused, no leads)), Short Diploma (2: Skill Up: Short Diplomas 2027 and Skill Up: Evening Classes), Weekend Batch (2: Weekend Batch Open Day and Autumn Trial Intake). Six are active |
+| **Settings** | Users (incl. an inactive one and Tara, who is limited to one pipeline), Roles & Permissions, Pipelines (Admissions, Short Diploma and Weekend Batch, each with its own stages and fields), Pipeline Stages, Custom Fields (9: 5 for every pipeline, 4 for Short Diploma), Workflows (3 on, 1 off), Integrations (empty: needs outside accounts), Catalog (courses, intakes, one brochure), Lost Reasons, Incentives |
 | **Public website** `/site` | 4 colleges and 9 courses (two of them Short Diploma courses, whose inquiry form asks an extra question), with intakes and a brochure. **Riverside Law College** is a draft: it must NOT appear |
 | **Partner portal** / **Student portal** | Log in as the partner or student logins above |
 
@@ -96,8 +100,8 @@ pipeline it started in. (Colours, chance of closing and the student tracker step
 
 | Stage | Meaning | Leads |
 |---|---|---|
-| Enquiry | first stage (new leads start here) | 4, all in the shared Sales queue |
-| Counselling | | 2 |
+| Enquiry | first stage (new leads start here) | 5, all in the shared Sales queue |
+| Counselling | | 3 |
 | Documents | needs the **ID proof number** to enter | 2 |
 | Enrolled | converted: the incentive is worked out here | 2 |
 | Course Completed | classes started: locked for everyone but Admin | 1 |
@@ -112,13 +116,15 @@ pipeline it started in. (Colours, chance of closing and the student tracker step
 
 Courses: **Diploma in Digital Marketing (6 months)** at Lotus Institute of Management (fee 85,000, shared amount 12,000) and
 **Diploma in Web Development (6 months)** at Greenfield Institute of Technology (fee 1,10,000, shared amount 15,000), both published,
-with March and September 2027 intakes. Campaign: **Skill Up: Short Diplomas 2027** (Nikhil), whose default pipeline is Short Diploma.
-`tara.sales` may only work in this pipeline.
+with March and September 2027 intakes. Campaigns: **Skill Up: Short Diplomas 2027** (Nikhil) and **Skill Up: Evening Classes** (Kavya), both
+connected to this pipeline, so it is **shared** ("shared with 1 other campaign" on the Campaigns screen). `tara.sales` may only work in this pipeline.
 
 | Lead | Phone | Stage / owner | What it is for |
 |---|---|---|---|
 | Meenakshi Varma | 9811000101 | Enquiry, queue | Added by Nikhil in the campaign **without choosing a pipeline**: the campaign's default put it in Short Diploma |
 | Kabir Malhotra, Zoya Siddiqui | 9811000122, ...129 | Enquiry, queue | Website inquiries about the two courses (the form asked "Current level") |
+| Nisha Rangan | 9833000101 | Enquiry, queue | Added by Kavya in **Skill Up: Evening Classes** without choosing a pipeline: the campaign's pipeline (Short Diploma, shared) took it |
+| Prakash Naik | 9833000108 | Counselling, Priya | Typed by Admin in the same campaign with just the campaign chosen |
 | Kritika Gupta | 9800000282 | Enquiry, queue | A partner (Abhilash) referral that started in Admissions; Admin moved it here with a written reason (see its history). "Current level" is empty, so it shows a **missing** marker. Abhilash still sees it in the Partner portal |
 | Rohit Bansal | 9811000108 | Counselling, Tara | Claimed from the queue by Tara; overdue follow-up |
 | Pallavi Deshmukh | 9811000136 | Counselling, Tara | **Try it:** as Tara move her to Documents. It is refused until you fill in "ID proof number"; with it, the move works |
@@ -138,6 +144,72 @@ Things to try:
 3. On the public website (`/site`) open either Short Diploma course: the inquiry form asks "Current level" and will not send without it. An Admissions course asks nothing extra.
 4. As Admin open **Kritika Gupta**: the pipeline move and its reason are in the history, and "Current level" is flagged as missing.
 5. Reports: the Funnel shows one pipeline at a time, and Lead sources and Lost reasons can be narrowed to one pipeline.
+
+## Campaign, pipeline and stages (Phase 10)
+
+The rule: **every campaign is connected to one pipeline, the pipeline holds the stages, and a lead of a campaign is in that campaign's pipeline.**
+Several campaigns may share a pipeline. Staff choose only the campaign on a lead; the pipeline and the first stage follow from it.
+
+| Campaign | Run by | Pipeline | Status | Leads | Shared with |
+|---|---|---|---|---|---|
+| Nursing Admissions Drive 2027, Instagram Reels: MBA Open House, Diwali Early-Bird Offer, Regional Newspaper Ads, Parent Seminars (Kerala) | Kavya, Nikhil, nobody | Admissions (the standard pipeline: the older campaigns all got it) | active, active, completed, planned, paused | 3 / 10 / 3 / 0 / 0 | 4 other campaigns |
+| Skill Up: Short Diplomas 2027 | Nikhil | Short Diploma | active | 4 (3 in Short Diploma + the old lead below) | Skill Up: Evening Classes |
+| **Skill Up: Evening Classes** (new) | Kavya | Short Diploma | active | 2 | Skill Up: Short Diplomas 2027 |
+| **Weekend Batch Open Day** (new) | Nikhil | Weekend Batch | active | 6 | Autumn Trial Intake |
+| **Autumn Trial Intake** (new) | Kavya | Weekend Batch (it started on Admissions and was changed, below) | active | 3 | Weekend Batch Open Day |
+
+### The third pipeline: Weekend Batch, made from some of the old stages
+
+Admin made it with "copy this pipeline, but only these stages" on Admissions (Settings > Pipelines). It took 5 of the 14 Admissions stages in a
+different order, renamed one, and the three exit stages (Lost, Next Intake, Domestic) came along by themselves. Its fields came with the copy (the five
+that every pipeline uses). Because it has no Paperwork team, Admin moved the converted stage to the Sales lane, like Short Diploma.
+
+| # | Weekend Batch stage | Was, in Admissions | Leads |
+|---|---|---|---|
+| 1 | New Lead | New Lead (1) | 2 (one in the shared Sales queue) |
+| 2 | Counseling Done | Counseling Done (3): now **before** the call | 1 |
+| 3 | **First call** | **Contact Initiated** (2), renamed | 1 |
+| 4 | Course & College Selected | Course & College Selected (4) | 1 |
+| 5 | Fee Paid & Seat Converted | Fee Paid & Seat Converted (10) | 1 |
+| 6-8 | Lost / Next Intake / Domestic | the same three exit stages | 1 / 1 / 1 |
+
+The pipeline's own description says what it is for, and its health panel has only one note (there is no "class started" stage).
+
+| Lead | Phone | Stage / owner | What it is for |
+|---|---|---|---|
+| Isha Verma | 9822000101 | New Lead, queue | Added by Nikhil **without choosing a pipeline**: the campaign put it in Weekend Batch's first stage |
+| Mohit Arora | 9822000108 | First call, Priya | Typed by Admin with just the campaign; the renamed stage |
+| Sana Qureshi | 9822000115 | Course & College Selected, Rahul | The next stage is the converted one: there is no Paperwork hand-off here |
+| Devika Menon | 9822000122 | Fee Paid & Seat Converted, Rahul | Nikhil's lead, converted: Rahul's Sales share (13,500) and Nikhil's lead-source share (9,000) are payable; Admin gave the Paperwork share (9,000) to the company |
+| Arnav Kapoor | 9822000129 | Lost, Priya | Lost with the reason "Joined another institute" |
+| Lavanya Pillai | 9822000136 | Domestic, Rahul | Prefers a college in her home state |
+
+### A campaign whose pipeline was changed: Autumn Trial Intake
+
+It started on Admissions with three leads. Admin looked at the preview (nothing moves yet), then connected the campaign to Weekend Batch with a written
+reason: the campaign **and its leads** moved in one step, and every lead got a "Pipeline Changed" line in its history (open a lead, look at the history).
+Stages with the same name keep their place; the others go to the first stage; an exit stage lands on the same kind of exit stage.
+
+| Lead | Phone | Was (Admissions) | Now (Weekend Batch) |
+|---|---|---|---|
+| Rhea Fernandes | 9844000101 | Counseling Done | Counseling Done (same name: kept its place) |
+| Yusuf Ansari | 9844000108 | Contact Initiated | New Lead (no stage of that name: "First call" is its new name, so it went to the first stage) |
+| Tanya Bose | 9844000115 | Next Intake | Next Intake (an exit stage stays an exit stage) |
+
+### The one old lead that does not match its campaign
+
+**Harini Subramanian** (9811000185, Admissions / New Lead, Priya) belongs to the campaign "Skill Up: Short Diplomas 2027", which uses Short Diploma. The API no
+longer lets anyone make such a lead, so the demo wrote it straight to the database, as old data would be. It is never blocked (you can still edit it). The
+Campaigns screen counts it ("1 lead is in another pipeline than this campaign"), the Short Diploma and Admissions health notes mention it, and Admin fixes it on the
+lead page with **Move to its campaign's pipeline** (a reason is required; it lands on Enquiry, the first stage of Short Diploma).
+
+### Try this
+1. Open **Campaigns**: each card shows its pipeline, its number of stages and "shared with 1 other campaign" (Skill Up x2, Weekend Batch x2). Skill Up: Short Diplomas 2027 also shows the warning about the old lead.
+2. Open **Harini Subramanian** (All Leads, search "Harini") as Admin: the lead is flagged as being in another pipeline than its campaign; fix it with "Move to its campaign's pipeline".
+3. Open **Autumn Trial Intake** > a lead (for example **Yusuf Ansari**) > its history: the pipeline change, the old and new stage and the reason are there.
+4. On a campaign (for example **Skill Up: Evening Classes**) use **Change pipeline**: it shows a preview (how many leads move, from which stage to which, how many stay) before anything changes. Cancel to leave everything as it is, or confirm and run `npm run db:reset` afterwards for fresh demo data.
+5. Settings > Pipelines > **Weekend Batch**: its stages (the renamed "First call"), its description and the campaigns that use it; a pipeline that a campaign uses cannot be archived or deleted.
+6. Sign in as `nikhil.marketer` and add a lead to "Weekend Batch Open Day": there is no pipeline to choose, and it starts in New Lead.
 
 ## The incentive cases (Settings > Incentives, Finance, My Earnings, Partner earnings)
 

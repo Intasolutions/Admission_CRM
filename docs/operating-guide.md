@@ -10,8 +10,11 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 2. **Settings → Colleges, Courses and Website**: add colleges, courses, intakes and brochures. Nothing shows on the public website until you set it to **Active**.
 3. **Settings → Incentives**: set the commissionable amount per course and the split rule (Marketer + Sales + Paperwork + Admin = 100). The form starts from the current rule, so change only what you mean to change. Partner Tier 1 and Tier 2 percentages are part of the same rule.
 4. **Settings → Users**: create the people and give each a role. Partners and students are created differently (below). To keep a role or a person to certain pipelines, tick them under *Pipelines* (empty = all).
-5. **Campaigns** can have a *Default pipeline*: new leads of that campaign start there. A **course** can have a pipeline too: website inquiries about that course start there, and the inquiry form asks that pipeline's website questions.
-6. A lead stays in its pipeline. Only Admin can move one with **Change pipeline** on the lead page (a reason is required, the history keeps it, and a converted lead cannot move).
+5. **Campaigns** → every campaign is connected to **one pipeline**, and the pipeline holds the stages. On the campaign form choose **Use an existing pipeline** (several campaigns may share one) or **Make a new pipeline from the old stages**: tick which of the old stages to keep, put them in order, rename them if you like (Lost, Next Intake and Domestic always come along). The campaign card shows its pipeline, how many stages it has and who shares it; **Edit stages** opens that pipeline. Editing a shared pipeline changes it for every campaign that uses it, so use **Make its own copy** first if you want to change only one.
+6. **Changing a campaign's pipeline later** (Admin): open the campaign and press **Change pipeline**. You first see a preview ("212 leads will move, 9 converted leads stay") and nothing changes until you write a reason and confirm. Its leads move along: a lead keeps its place when the new pipeline has a stage with the same name, otherwise it goes to the first stage; Lost leads stay Lost; converted leads never move. Every moved lead gets a line in its history. There is no undo button: changing the campaign back puts most leads back.
+7. A lead with a campaign always stays in its campaign's pipeline; the lead form hides the pipeline box and takes the stages and questions from the campaign. Only Admin can move such a lead with **Move to another campaign** on the lead page (a reason is required, the history keeps it, a converted lead cannot move). A lead with no campaign (walk-in, website, partner) uses the standard pipeline, or the course's pipeline on the website; Admin can move it with **Change pipeline**. Older leads that do not match their campaign are listed in the pipeline's health check and show a notice with a one-click fix.
+8. A campaign that has leads **cannot be deleted** (its leads would lose their campaign and the pipeline they follow): set its status to **Completed** instead. An empty campaign can be deleted.
+9. A **course** can have a pipeline too: website inquiries about that course start there, and the inquiry form asks that pipeline's website questions.
 
 **Every day**
 - **Dashboard** shows the company overview: leads, conversions, leads untouched for 7+ days, money waiting, team workload.
@@ -21,7 +24,7 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 
 ## Sales team
 1. Open **Dashboard**: your open leads, the **shared queue** (leads nobody owns yet: website inquiries, partner referrals) and overdue follow-ups.
-2. Open a queue lead and press **Claim this lead**. It is now yours. When you add a lead by hand you also choose its **pipeline** (the campaign's default is pre-selected); the form then shows that pipeline's questions and marks the required ones.
+2. Open a queue lead and press **Claim this lead**. It is now yours. When you add a lead by hand you choose its **campaign** (the campaign decides the pipeline, its stages and its questions); with no campaign you choose the pipeline yourself.
 3. Work the lead. **Before every stage change attach proof** (a call recording or screenshot). Without it the move is refused.
 4. Pick the **course** on the lead; the commission is calculated from it.
 5. Moving a lead to **Handoff to Paperwork** passes it to the Paperwork team. You can no longer see it.

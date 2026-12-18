@@ -20,7 +20,9 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import IncentiveEntry, Lead, LeadAuditLog, LeadStage, Pipeline, Reminder, Settlement, default_pipeline_id
+from . import pipelines
+from .models import (Campaign, IncentiveEntry, Lead, LeadAuditLog, LeadStage, Pipeline, Reminder, Settlement,
+                     default_pipeline_id)
 from .permissions import HasPerm
 from .rbac import EXIT_KINDS, has_perm, is_admin, lead_scope, lead_scope_q, pipeline_access
 from .rbac import pipeline_ids as rbac_pipeline_ids
@@ -41,14 +43,17 @@ def scoped_leads(user):
 
 
 def pipeline_filter(queryset, request, field='pipeline_id'):
-    """``?pipeline_id=<id>`` narrows a lead queryset to one pipeline (a bad value is a 400, not silence)."""
-    raw = request.query_params.get('pipeline_id')
-    if raw in (None, ''):
-        return queryset
-    try:
-        return queryset.filter(**{field: int(raw)})
-    except (TypeError, ValueError):
-        raise ValidationError({'pipeline_id': 'Send the pipeline number.'})
+    """``?pipeline_id=<id>`` narrows a lead queryset to one pipeline and ``?campaign=<id>`` to one campaign
+    (a bad value is a 400, not silence)."""
+    for param, lookup in (('pipeline_id', field), ('campaign', 'campaign_id')):
+        raw = request.query_params.get(param)
+        if raw in (None, ''):
+            continue
+        try:
+            queryset = queryset.filter(**{lookup: int(raw)})
+        except (TypeError, ValueError):
+            raise ValidationError({param: 'Send the number from the list.'})
+    return queryset
 
 
 def _is_open(prefix='stage__'):
@@ -157,18 +162,32 @@ class Funnel(ReportBase):
         pipeline = request.query_params.get('pipeline', 'sales')
         if pipeline not in ('sales', 'paperwork'):
             raise ValidationError({'pipeline': 'Use sales or paperwork.'})
-        # The funnel is for ONE pipeline: the chosen one, else the CRM's default
+        # The funnel is for ONE pipeline: the chosen campaign's, else the chosen one, else the CRM's default
         raw = request.query_params.get('pipeline_id')
+        raw_campaign = request.query_params.get('campaign')
         allowed = rbac_pipeline_ids(request.user)
+        campaign = None
+        if raw_campaign not in (None, ''):
+            try:
+                campaign = Campaign.objects.select_related('default_pipeline').get(pk=int(raw_campaign))
+            except (TypeError, ValueError, Campaign.DoesNotExist):
+                raise ValidationError({'campaign': 'Choose a campaign from the list.'})
         try:
-            chosen = Pipeline.objects.get(pk=int(raw)) if raw not in (None, '') else Pipeline.objects.get(pk=default_pipeline_id())
+            if campaign is not None:
+                chosen = pipelines.campaign_pipeline(campaign)
+                if raw not in (None, '') and int(raw) != chosen.pk:
+                    raise ValidationError({'pipeline_id': f"Campaign '{campaign.name}' uses the pipeline '{chosen.name}'."})
+            else:
+                chosen = Pipeline.objects.get(pk=int(raw)) if raw not in (None, '') else Pipeline.objects.get(pk=default_pipeline_id())
         except (TypeError, ValueError, Pipeline.DoesNotExist):
             raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
         if allowed is not None and chosen.pk not in allowed:
-            if raw not in (None, ''):
-                raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+            if raw not in (None, '') or campaign is not None:
+                raise ValidationError({'campaign' if campaign is not None else 'pipeline_id': 'Choose a pipeline from the list.'})
             chosen = Pipeline.objects.filter(pk__in=allowed).order_by('order', 'id').first() or chosen
         leads = scoped_leads(request.user).filter(pipeline=chosen)
+        if campaign is not None:
+            leads = leads.filter(campaign=campaign)
         per_stage = {r['stage']: r['n'] for r in leads.values('stage').annotate(n=Count('id'))}
         all_stages = list(LeadStage.objects.filter(pipeline_ref=chosen).order_by('order', 'id'))
         steps = [s for s in all_stages if s.pipeline == pipeline]
@@ -186,6 +205,7 @@ class Funnel(ReportBase):
                          'percent_of_first': round(reached * 100 / first, 1) if first else 0})
         dropped = {r['stage__kind']: r['n'] for r in leads.filter(stage__kind__in=EXIT_KINDS).values('stage__kind').annotate(n=Count('id'))}
         return Response({'pipeline': pipeline, 'pipeline_id': chosen.id, 'pipeline_name': chosen.name,
+                         'campaign_id': campaign.id if campaign else None, 'campaign_name': campaign.name if campaign else None,
                          'steps': rows, 'dropped': dropped})
 
 

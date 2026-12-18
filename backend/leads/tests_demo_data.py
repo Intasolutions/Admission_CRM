@@ -6,19 +6,27 @@ screens' endpoints as each kind of person, and proves a second run changes nothi
 
 The second pipeline ("Short Diploma": its own stages, fields, courses, campaign and leads) is checked here too,
 including adding it to a database that already holds the older demo data.
+
+So is the Phase 10 part ("a campaign is connected to a pipeline, and the pipeline has the stages"): the third pipeline
+"Weekend Batch" made from some of the Admissions stages, its campaign and leads, a second campaign that shares the Short
+Diploma pipeline, a campaign whose pipeline was changed (its leads moved along), and one old lead that does not match its
+campaign. It can be added to a database that already has Short Diploma (the live demo), safely and only once.
 """
+import contextlib
+import io
 from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db.models import Q
 from django.test import TestCase
 from rest_framework.test import APIClient
 
 import seed_demo_data
 from . import pipeline_fields
 from .models import (
-    Campaign, Course, CustomField, IncentiveAccrual, IncentiveEntry, Lead, LeadAuditLog, LeadStage, LedgerEntry, Pipeline,
-    PipelineField, Reminder, StudentAccount,
+    Activity, Campaign, Course, CustomField, IncentiveAccrual, IncentiveEntry, Lead, LeadAuditLog, LeadStage, LedgerEntry,
+    Pipeline, PipelineField, Reminder, StudentAccount,
 )
 
 SCREENS = {
@@ -37,12 +45,27 @@ SCREENS = {
     'abhilash.partner': ['partner/leads/', 'partner/earnings/'],
 }
 SD_STAGE_NAMES = ['Enquiry', 'Counselling', 'Documents', 'Enrolled', 'Course Completed', 'Lost', 'Next Intake']
+# Weekend Batch: 5 of the 14 Admissions stages in another order (one renamed), then the exit stages that always come along
+WB_STAGE_NAMES = ['New Lead', 'Counseling Done', 'First call', 'Course & College Selected', 'Fee Paid & Seat Converted',
+                  'Lost', 'Next Intake', 'Domestic']
+SKILL_UP = 'Skill Up: Short Diplomas 2027'
+EVENING = 'Skill Up: Evening Classes'
+WEEKEND = 'Weekend Batch Open Day'
+AUTUMN = 'Autumn Trial Intake'
+OLD_LEAD = 'Harini Subramanian'     # the one lead made as old data would be: in Admissions, but its campaign uses Short Diploma
+PHASE10_CAMPAIGNS = [WEEKEND, EVENING, AUTUMN]
 
 
 def login(username):
     client = APIClient()
     client.force_authenticate(User.objects.get(username=username))
     return client
+
+
+def rows_of(response):
+    """The list of rows of a list answer, paginated or not."""
+    body = response.json()
+    return body if isinstance(body, list) else body['results']
 
 
 class DemoDataTests(TestCase):
@@ -160,9 +183,11 @@ class DemoDataTests(TestCase):
         for lead in leads.filter(stage__name__in=['Documents', 'Enrolled', 'Course Completed']):
             self.assertTrue(lead.custom_values.filter(field=proof_number).exclude(value='').exists(), lead.name)
         # the campaign points at the pipeline, and its marketer leads started there without anyone choosing it
-        campaign = Campaign.objects.get(name='Skill Up: Short Diplomas 2027')
+        # (every lead of it is in the pipeline except the one deliberate old lead that sits in Admissions)
+        campaign = Campaign.objects.get(name=SKILL_UP)
         self.assertEqual(campaign.default_pipeline_id, pipeline.id)
-        self.assertEqual(campaign.leads.filter(pipeline=pipeline).count(), campaign.leads.count())
+        self.assertEqual(campaign.leads.filter(pipeline=pipeline).count(), campaign.leads.count() - 1)
+        self.assertEqual(list(campaign.leads.exclude(pipeline=pipeline).values_list('name', flat=True)), [OLD_LEAD])
         self.assertGreaterEqual(campaign.leads.filter(source='marketer').count(), 3)
         # website inquiries about its courses started here too, in its first stage
         self.assertTrue(leads.filter(source='website', stage__name='Enquiry').exists())
@@ -217,9 +242,9 @@ class DemoDataTests(TestCase):
         self.assertEqual(allowed.status_code, 200, allowed.content[:300])
         pallavi.refresh_from_db()
         self.assertEqual(pallavi.stage.name, 'Documents')
-        # a rep who works in every pipeline sees both
+        # a rep who works in every pipeline sees all three
         names = {row['pipeline_name'] for row in login('rahul.sales').get('/api/leads/?no_pagination=1').json()}
-        self.assertEqual(names, {'Admissions', 'Short Diploma'})
+        self.assertEqual(names, {'Admissions', 'Short Diploma', 'Weekend Batch'})
 
     def test_the_other_screens_know_about_short_diploma(self):
         pipeline = Pipeline.objects.get(name='Short Diploma')
@@ -230,39 +255,297 @@ class DemoDataTests(TestCase):
                     f'stages/?pipeline_id={pipeline.id}', f'pipelines/{pipeline.id}/fields/', f'pipelines/{pipeline.id}/health/'):
             response = admin.get(f'/api/{url}')
             self.assertEqual(response.status_code, 200, f'GET {url}: {response.content[:200]!r}')
-        self.assertEqual(admin.get(f'/api/pipelines/{pipeline.id}/health/').json(), [])      # nothing is missing
+        # nothing is missing; the only note is the one old lead that sits in another pipeline than its campaign
+        health = admin.get(f'/api/pipelines/{pipeline.id}/health/').json()
+        self.assertEqual([note['level'] for note in health], ['info'])
+        self.assertIn('1 lead(s) of campaigns that use this pipeline are in another pipeline', health[0]['message'])
         # its student sees the 7-step tracker at the right step (Documents is step 3)
         account = StudentAccount.objects.get(lead__pipeline=pipeline)
         tracker = login(account.user.username).get('/api/student/me/').json()['tracker']
         self.assertEqual(tracker['current'], 3)
         self.assertFalse(tracker['on_hold'])
 
+    # ── the Phase 10 part: Campaign > Pipeline > Stages ──────────────────────────
+    def test_weekend_batch_is_made_from_some_of_the_old_stages(self):
+        wb = Pipeline.objects.get(name='Weekend Batch')
+        home = Pipeline.objects.get(is_default=True)
+        self.assertFalse(wb.is_default)
+        self.assertTrue(wb.is_active)
+        self.assertIn('Made from some of the Admissions stages', wb.description)       # the copy does not carry Admissions' own text
+        stages = list(LeadStage.objects.filter(pipeline_ref=wb).order_by('order'))
+        self.assertEqual([s.name for s in stages], WB_STAGE_NAMES)
+        self.assertEqual([s.order for s in stages], list(range(1, 9)))
+        self.assertEqual([s.kind for s in stages], ['open', 'open', 'open', 'open', 'won', 'lost', 'next_intake', 'domestic'])
+        # five Admissions stages (not all fourteen), in a DIFFERENT order than in Admissions, plus the exit stages that come along
+        old = {s.name: s for s in LeadStage.objects.filter(pipeline_ref=home)}
+        self.assertEqual(len(old), 14)
+        as_in_admissions = ['Contact Initiated' if s.name == 'First call' else s.name for s in stages[:5]]    # the new order, old names
+        self.assertEqual(set(as_in_admissions), {'New Lead', 'Counseling Done', 'Contact Initiated', 'Course & College Selected',
+                                                 'Fee Paid & Seat Converted'})
+        self.assertEqual(len(as_in_admissions), 5)
+        self.assertNotEqual(as_in_admissions, sorted(as_in_admissions, key=lambda name: old[name].order))      # another order than Admissions
+        # the rename: the old "Contact Initiated" is now "First call" and keeps what it was (colour, chance, type, team, tracker step)
+        self.assertFalse(LeadStage.objects.filter(pipeline_ref=wb, name='Contact Initiated').exists())
+        first_call = stages[2]
+        for stage in stages:
+            was = old['Contact Initiated' if stage is first_call else stage.name]
+            self.assertNotEqual(stage.id, was.id, 'the stages are copies, not the same rows')
+            self.assertEqual((stage.color, stage.probability, stage.kind, stage.student_step, stage.is_final),
+                             (was.color, was.probability, was.kind, was.student_step, was.is_final), stage.name)
+        # no Paperwork team here, so the converted stage was moved to the Sales lane; the exits are "not tied to a team", as before
+        self.assertEqual([s.pipeline for s in stages], ['sales'] * 5 + ['none'] * 3)
+        self.assertEqual(old['Fee Paid & Seat Converted'].pipeline, 'paperwork')           # Admissions is untouched
+        self.assertEqual(LeadStage.objects.filter(pipeline_ref=home).count(), 14)
+        # its fields came along with the copy (Admissions has none of its own; the five older fields apply to every pipeline)
+        self.assertEqual(len(pipeline_fields.specs_for(wb.id)), 5)
+        # nothing is missing for the pipeline to work; the only note is that no stage says "class started"
+        health = login('admin').get(f'/api/pipelines/{wb.id}/health/').json()
+        self.assertEqual([note['level'] for note in health], ['info'])
+        for stage in stages:
+            self.assertTrue(stage.leads.exists(), f'no demo lead in Weekend Batch / {stage.name}')
+
+    def test_the_weekend_batch_campaign_and_its_leads(self):
+        wb = Pipeline.objects.get(name='Weekend Batch')
+        campaign = Campaign.objects.get(name=WEEKEND)
+        self.assertEqual((campaign.status, campaign.default_pipeline_id), ('active', wb.id))
+        self.assertEqual([u.username for u in campaign.assigned_users.all()], ['nikhil.marketer'])
+        leads = {lead.name: lead for lead in campaign.leads.select_related('stage', 'created_by', 'assigned_to')}
+        self.assertEqual({name: lead.stage.name for name, lead in leads.items()}, {
+            'Isha Verma': 'New Lead', 'Mohit Arora': 'First call', 'Sana Qureshi': 'Course & College Selected',
+            'Devika Menon': 'Fee Paid & Seat Converted', 'Arnav Kapoor': 'Lost', 'Lavanya Pillai': 'Domestic'})
+        for lead in leads.values():
+            self.assertEqual((lead.pipeline_id, lead.stage.pipeline_ref_id), (wb.id, wb.id), lead.name)
+        # the marketer typed two without choosing a pipeline; Admin typed the rest with just the campaign
+        self.assertEqual({n for n, lead in leads.items() if lead.source == 'marketer'}, {'Isha Verma', 'Devika Menon'})
+        self.assertEqual({lead.created_by.username for n, lead in leads.items() if lead.source == 'marketer'}, {'nikhil.marketer'})
+        self.assertEqual({lead.source for n, lead in leads.items() if lead.source != 'marketer'}, {'admin_single'})
+        self.assertIsNone(leads['Isha Verma'].assigned_to)                                    # waits in the shared Sales queue
+        self.assertEqual(leads['Isha Verma'].stage.pipeline, 'sales')
+        # the usual rules ran: a Lost reason from the list, a reason for Domestic, proof on every move by a rep
+        self.assertEqual(leads['Arnav Kapoor'].lost_reason_ref.name, 'Joined another institute')
+        self.assertIn('home state', leads['Lavanya Pillai'].lost_reason)
+        moves = LeadAuditLog.objects.filter(lead__campaign=campaign, action='Stage Changed', user__username__endswith='.sales')
+        self.assertGreaterEqual(moves.count(), 12)
+        self.assertFalse(moves.filter(evidence_documents__isnull=True, evidence_calls__isnull=True).exists())
+        # the conversion earned money and nothing waits for a decision (the Paperwork share went to the company)
+        entries = IncentiveEntry.objects.filter(lead=leads['Devika Menon']).exclude(status='reversed')   # a reversed row is the old "waiting" one
+        self.assertEqual({e.status for e in entries}, {'payable', 'company'})
+        self.assertEqual({e.beneficiary.username for e in entries if e.status == 'payable'}, {'rahul.sales', 'nikhil.marketer'})
+        self.assertFalse(IncentiveEntry.objects.filter(lead__pipeline=wb, status='awaiting_allocation').exists())
+        # the marketer who runs the campaign sees its leads (not the Lost / Domestic ones: those are for people who may view closed leads)
+        names = {row['name'] for row in rows_of(login('nikhil.marketer').get('/api/leads/?no_pagination=1')) if row['campaign_name'] == WEEKEND}
+        self.assertEqual(names, {'Isha Verma', 'Mohit Arora', 'Sana Qureshi', 'Devika Menon'})
+        board = login('priya.sales').get(f'/api/leads/?pipeline_id={wb.id}&no_pagination=1')
+        self.assertEqual(board.status_code, 200)
+        self.assertTrue(rows_of(board))
+
+    def test_every_lead_with_a_campaign_is_in_its_campaigns_pipeline_except_the_one_old_lead(self):
+        admin, home = login('admin'), Pipeline.objects.get(is_default=True)
+        for campaign in Campaign.objects.all():
+            self.assertIsNotNone(campaign.default_pipeline_id, f'{campaign.name} has no pipeline')
+        old = Lead.objects.get(name=OLD_LEAD)
+        with_campaign = Lead.objects.filter(campaign__isnull=False).select_related('campaign', 'pipeline', 'stage')
+        self.assertGreaterEqual(with_campaign.count(), 28)
+        for lead in with_campaign.exclude(pk=old.pk):
+            self.assertEqual(lead.pipeline_id, lead.campaign.default_pipeline_id, f'{lead.name} is not in its campaign pipeline')
+            self.assertEqual(lead.stage.pipeline_ref_id, lead.pipeline_id)
+        # the one old lead: in Admissions, its campaign uses Short Diploma, and the lead API says so
+        self.assertEqual((old.pipeline_id, old.campaign.name, old.campaign.default_pipeline.name), (home.id, SKILL_UP, 'Short Diploma'))
+        self.assertEqual(old.stage.pipeline_ref_id, home.id)
+        detail = admin.get(f'/api/leads/{old.id}/').json()
+        self.assertIs(detail['pipeline_matches_campaign'], False)
+        self.assertEqual((detail['pipeline_name'], detail['campaign_pipeline_name']), ('Admissions', 'Short Diploma'))
+        rows = rows_of(admin.get('/api/leads/?no_pagination=1'))
+        self.assertEqual([row['name'] for row in rows if row['pipeline_matches_campaign'] is False], [OLD_LEAD])
+        # the Campaigns screen counts it, and the pipelines' health notes mention it
+        campaigns = {row['name']: row for row in rows_of(admin.get('/api/campaigns/'))}
+        self.assertEqual({name: row['mismatched_lead_count'] for name, row in campaigns.items() if row['mismatched_lead_count']}, {SKILL_UP: 1})
+        notes = [note['message'] for note in admin.get(f'/api/pipelines/{home.id}/health/').json()]
+        self.assertTrue(any('1 lead(s) in this pipeline belong to a campaign that uses another pipeline' in m for m in notes), notes)
+        # why the demo wrote it straight to the database: the API refuses to make one now
+        refused = admin.post('/api/leads/', {'name': 'Nobody', 'phone': '9899999999', 'campaign': old.campaign_id,
+                                             'pipeline_id': home.id}, format='json')
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('pipeline_id', refused.json())
+        # it is never blocked from other edits, and it has a note saying how Admin fixes it
+        edited = admin.patch(f'/api/leads/{old.id}/', {'place': 'Chennai'}, format='json')
+        self.assertEqual(edited.status_code, 200, edited.content[:300])
+        note = Activity.objects.filter(lead=old, note__startswith='[Demo]').get().note
+        self.assertIn("Move to its campaign's pipeline", note)
+
+    def test_admin_can_fix_the_old_lead_by_moving_it_to_its_campaigns_pipeline(self):
+        admin, old = login('admin'), Lead.objects.get(name=OLD_LEAD)
+        sd = Pipeline.objects.get(name='Short Diploma')
+        # a rep cannot (leads.change_pipeline is Admin's); Admin must write a reason
+        self.assertEqual(login('priya.sales').post(f'/api/leads/{old.id}/move_campaign/', {
+            'campaign_id': old.campaign_id, 'reason': 'Fix it'}, format='json').status_code, 403)
+        self.assertEqual(admin.post(f'/api/leads/{old.id}/move_campaign/', {'campaign_id': old.campaign_id}, format='json').status_code, 400)
+        fixed = admin.post(f'/api/leads/{old.id}/move_campaign/', {
+            'campaign_id': old.campaign_id, 'reason': 'Typed before campaigns were tied to pipelines.'}, format='json')
+        self.assertEqual(fixed.status_code, 200, fixed.content[:300])
+        old.refresh_from_db()
+        self.assertEqual((old.pipeline_id, old.stage.name, old.stage.pipeline_ref_id), (sd.id, 'Enquiry', sd.id))
+        self.assertIs(admin.get(f'/api/leads/{old.id}/').json()['pipeline_matches_campaign'], True)
+        self.assertTrue(old.audit_logs.filter(action='Pipeline Changed').exists())
+
+    def test_campaigns_share_pipelines(self):
+        admin = login('admin')
+        by_name = {p['name']: p for p in admin.get('/api/pipelines/').json()}
+        self.assertEqual({p['campaign_count'] for p in by_name.values()}, {5, 2})
+        self.assertEqual({c['name'] for c in by_name['Short Diploma']['campaigns']}, {SKILL_UP, EVENING})
+        self.assertEqual({c['name'] for c in by_name['Weekend Batch']['campaigns']}, {WEEKEND, AUTUMN})
+        self.assertEqual(by_name['Admissions']['campaign_count'], 5)                 # the older campaigns all share the standard one
+        campaigns = {row['name']: row for row in rows_of(admin.get('/api/campaigns/'))}
+        self.assertEqual(len(campaigns), 9)
+        for name in (SKILL_UP, EVENING, WEEKEND, AUTUMN):                            # "shared with 1 other campaign"
+            self.assertEqual(campaigns[name]['pipeline_campaign_count'], 2, name)
+        self.assertEqual(campaigns[EVENING]['default_pipeline_name'], 'Short Diploma')
+        self.assertEqual(campaigns[SKILL_UP]['pipeline_stage_count'], 7)
+        self.assertEqual(campaigns[WEEKEND]['pipeline_stage_count'], 8)
+        # the second campaign keeps its own leads, in the shared pipeline's first stages
+        evening = Campaign.objects.get(name=EVENING)
+        self.assertEqual({lead.name: lead.stage.name for lead in evening.leads.select_related('stage')},
+                         {'Nisha Rangan': 'Enquiry', 'Prakash Naik': 'Counselling'})
+        self.assertEqual({lead.pipeline.name for lead in evening.leads.all()}, {'Short Diploma'})
+        self.assertEqual({lead.source for lead in evening.leads.all()}, {'marketer', 'admin_single'})
+        level = CustomField.objects.get(label='Current level')
+        for lead in evening.leads.all():
+            self.assertTrue(lead.custom_values.filter(field=level).exclude(value='').exists(), lead.name)
+        # a pipeline that a campaign uses can be neither archived nor deleted
+        sd = Pipeline.objects.get(name='Short Diploma')
+        self.assertEqual(admin.patch(f'/api/pipelines/{sd.id}/', {'is_active': False}, format='json').status_code, 400)
+        self.assertEqual(admin.delete(f'/api/pipelines/{sd.id}/').status_code, 400)
+        self.assertTrue(Pipeline.objects.get(pk=sd.id).is_active)
+
+    def test_the_trial_campaign_moved_to_weekend_batch_together_with_its_leads(self):
+        admin = login('admin')
+        wb = Pipeline.objects.get(name='Weekend Batch')
+        campaign = Campaign.objects.get(name=AUTUMN)
+        self.assertEqual(campaign.default_pipeline_id, wb.id)
+        leads = {lead.name: lead for lead in campaign.leads.select_related('stage', 'pipeline')}
+        self.assertEqual(set(leads), {'Rhea Fernandes', 'Yusuf Ansari', 'Tanya Bose'})
+        for lead in leads.values():
+            self.assertEqual((lead.pipeline_id, lead.stage.pipeline_ref_id), (wb.id, wb.id), lead.name)
+        # the same-name stage keeps its place, the others go to the first stage, an exit stays an exit
+        self.assertEqual(leads['Rhea Fernandes'].stage.name, 'Counseling Done')
+        self.assertEqual(leads['Yusuf Ansari'].stage.name, 'New Lead')          # was "Contact Initiated", called "First call" here
+        self.assertEqual(leads['Tanya Bose'].stage.kind, 'next_intake')
+        # every moved lead has its history line with the old place, the new place, the written reason and the campaign
+        for lead in leads.values():
+            line = lead.audit_logs.get(action='Pipeline Changed')
+            self.assertTrue(line.old_value.startswith('Admissions / '), line.old_value)
+            self.assertTrue(line.new_value.startswith('Weekend Batch / '), line.new_value)
+            self.assertIn('Reason: ', line.new_value)
+            self.assertIn(f"campaign '{AUTUMN}'", line.new_value)
+            self.assertTrue(Activity.objects.filter(lead=lead, note__startswith="Moved from pipeline 'Admissions' to 'Weekend Batch'").exists())
+        self.assertEqual(leads['Rhea Fernandes'].audit_logs.get(action='Pipeline Changed').old_value, 'Admissions / Counseling Done')
+        self.assertEqual(leads['Yusuf Ansari'].audit_logs.get(action='Pipeline Changed').old_value, 'Admissions / Contact Initiated')
+        self.assertTrue(leads['Yusuf Ansari'].audit_logs.filter(action='Stage Changed', old_value='Contact Initiated', new_value='New Lead').exists())
+        self.assertFalse(leads['Rhea Fernandes'].audit_logs.filter(action='Stage Changed', old_value='Counseling Done', new_value='Counseling Done').exists())
+        self.assertEqual(LeadAuditLog.objects.filter(action='Pipeline Changed', new_value__contains=f"campaign '{AUTUMN}'").count(), 3)
+        self.assertFalse(Lead.objects.filter(campaign=campaign).exclude(pipeline=wb).exists())
+        # the lead pages and the campaign agree, and a second change to the same pipeline is refused
+        for lead in leads.values():
+            self.assertIs(admin.get(f'/api/leads/{lead.id}/').json()['pipeline_matches_campaign'], True)
+        again = admin.post(f'/api/campaigns/{campaign.id}/change_pipeline/', {'pipeline_id': wb.id, 'reason': 'Again'}, format='json')
+        self.assertEqual(again.status_code, 400)
+        preview = admin.post(f'/api/campaigns/{campaign.id}/change_pipeline/', {'pipeline_id': Pipeline.objects.get(is_default=True).id,
+                                                                                'dry_run': True}, format='json').json()
+        self.assertEqual((preview['total_leads'], preview['will_move'], preview['stay_converted']), (3, 3, 0))   # going back is the same action
+        self.assertEqual(Lead.objects.filter(campaign=campaign, pipeline=wb).count(), 3)                            # and a preview moves nothing
+
+    # ── adding newer parts to a database that already has the older demo data ────
+    @staticmethod
+    def _snapshot():
+        """Everything a failed or repeated top-up must leave exactly as it was."""
+        return (Lead.objects.count(), User.objects.count(), Pipeline.objects.count(), LeadStage.objects.count(), Campaign.objects.count(),
+                Course.objects.count(), CustomField.objects.count(), PipelineField.objects.count(), Reminder.objects.count(),
+                LeadAuditLog.objects.count(), Activity.objects.count(), IncentiveEntry.objects.count(),
+                sorted(Lead.objects.values_list('id', 'pipeline_id', 'stage_id', 'campaign_id')),
+                sorted(Campaign.objects.values_list('id', 'name', 'default_pipeline_id')))
+
+    def test_the_phase_10_part_can_be_added_to_a_database_that_already_has_short_diploma(self):
+        """The live demo has the older data and Short Diploma but not Weekend Batch: the next deploy must add just this part."""
+        self._remove_phase10()
+        before = self._snapshot()
+        self.assertFalse(Pipeline.objects.filter(name='Weekend Batch').exists())
+        self.assertEqual(Lead.objects.count(), 96 - 12)
+        # a failure at the very last step leaves the older data exactly as it was (the changed campaign included), and says so
+        out = io.StringIO()
+        with mock.patch.object(seed_demo_data, 'old_mismatched_lead', side_effect=RuntimeError('boom')), contextlib.redirect_stdout(out):
+            self.assertFalse(seed_demo_data.run())
+        self.assertIn('boom', out.getvalue())
+        self.assertIn('The existing demo data was not changed', out.getvalue())
+        self.assertFalse(Pipeline.objects.filter(name='Weekend Batch').exists())
+        self.assertFalse(Campaign.objects.filter(name__in=PHASE10_CAMPAIGNS).exists())
+        self.assertEqual(before, self._snapshot())
+        # the real run adds it, with the numbers of a fresh run, and the automation did not fire for the new leads
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn("The 'Weekend Batch' demo part is added", out.getvalue())
+        self.assertEqual((Lead.objects.count(), Campaign.objects.count(), Pipeline.objects.count()), (96, 9, 3))
+        self.assertEqual(Reminder.objects.count(), before[8])
+        self.assertEqual(LeadStage.objects.filter(pipeline_ref__name='Weekend Batch').count(), 8)
+        self.assertEqual(Lead.objects.filter(pipeline__name='Weekend Batch').count(), 9)
+        self.assertEqual(Lead.objects.filter(pipeline__name='Short Diploma').count(), 15)
+        self.assertEqual(Lead.objects.filter(pipeline__is_default=True).count(), 72)
+        for lead in Lead.objects.select_related('stage'):
+            self.assertEqual(lead.stage.pipeline_ref_id, lead.pipeline_id)
+        for lead in Lead.objects.filter(campaign__isnull=False).exclude(name=OLD_LEAD).select_related('campaign'):
+            self.assertEqual(lead.pipeline_id, lead.campaign.default_pipeline_id, lead.name)
+        self.assertEqual(LeadAuditLog.objects.filter(action='Pipeline Changed', new_value__contains=f"campaign '{AUTUMN}'").count(), 3)
+        after = self._snapshot()
+        # and a second run adds nothing, whatever it prints
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(seed_demo_data.run())
+        self.assertIn('Demo data is already in this database', out.getvalue())
+        self.assertEqual(after, self._snapshot())
+
     def test_short_diploma_can_be_added_to_a_database_that_already_has_the_older_demo_data(self):
-        """The live demo was seeded before this pipeline existed: the next deploy must add just this part."""
+        """The live demo was seeded before this pipeline existed: the next deploy must add just this part (then the Phase 10 part)."""
         self._remove_short_diploma()
         before = (Lead.objects.count(), Lead.objects.filter(pipeline__is_default=True).count(), User.objects.count(),
                   Reminder.objects.count(), LeadStage.objects.count())
         self.assertFalse(Pipeline.objects.filter(name='Short Diploma').exists())
-        # a failure halfway leaves the older data exactly as it was, and says so instead of stopping the deploy
+        self.assertFalse(Pipeline.objects.filter(name='Weekend Batch').exists())
+        # a failure halfway leaves the older data exactly as it was, and says so instead of stopping the deploy.
+        # (The Phase 10 part needs Short Diploma, so it waits and adds nothing either.)
         with mock.patch.object(seed_demo_data, 'sd_exit', side_effect=RuntimeError('boom')):
             self.assertFalse(seed_demo_data.run())
         self.assertFalse(Pipeline.objects.filter(name='Short Diploma').exists())
+        self.assertFalse(Pipeline.objects.filter(name='Weekend Batch').exists())
         self.assertEqual(before, (Lead.objects.count(), Lead.objects.filter(pipeline__is_default=True).count(), User.objects.count(),
                                   Reminder.objects.count(), LeadStage.objects.count()))
-        # the real run adds it
+        # the real run adds Short Diploma, and right after it the Phase 10 part
         self.assertTrue(seed_demo_data.run())
         pipeline = Pipeline.objects.get(name='Short Diploma')
         self.assertEqual(LeadStage.objects.filter(pipeline_ref=pipeline).count(), 7)
-        self.assertEqual(Lead.objects.filter(pipeline=pipeline).count(), 13)
+        self.assertEqual(Lead.objects.filter(pipeline=pipeline).count(), 15)   # 13 of its own + the 2 of the Evening Classes campaign
         self.assertEqual(Reminder.objects.count(), before[3] + 4)       # its four follow-ups; the workflows did not fire
-        self.assertEqual(Lead.objects.filter(pipeline__is_default=True).count(), before[1] - 1)   # one referral moved over
+        # one referral moved over to Short Diploma, one old lead added to Admissions (it belongs to a Short Diploma campaign)
+        self.assertEqual(Lead.objects.filter(pipeline__is_default=True).count(), before[1] - 1 + 1)
+        self.assertTrue(Pipeline.objects.filter(name='Weekend Batch').exists())
+        self.assertEqual(Lead.objects.count(), 96)
         for lead in Lead.objects.select_related('stage'):
             self.assertEqual(lead.stage.pipeline_ref_id, lead.pipeline_id)
         self.assertFalse(seed_demo_data.run())                          # and a repeat changes nothing
 
     @staticmethod
-    def _remove_short_diploma():
+    def _remove_phase10():
+        """Turn the seeded database back into one that has the older demo data and Short Diploma, but not the Phase 10 part."""
+        wb = Pipeline.objects.get(name='Weekend Batch')
+        Lead.objects.filter(Q(campaign__name__in=PHASE10_CAMPAIGNS) | Q(pipeline=wb) | Q(name=OLD_LEAD)).delete()
+        Campaign.objects.filter(name__in=PHASE10_CAMPAIGNS).delete()
+        PipelineField.objects.filter(pipeline=wb).delete()
+        LeadStage.objects.filter(pipeline_ref=wb).delete()
+        wb.delete()
+
+    @classmethod
+    def _remove_short_diploma(cls):
         """Turn the seeded database back into one that has only the older demo data."""
+        cls._remove_phase10()          # it lives on top of Short Diploma (a campaign and leads of its own)
         pipeline = Pipeline.objects.get(name='Short Diploma')
         home = Pipeline.objects.get(is_default=True)
         moved = list(Lead.objects.filter(pipeline=pipeline, audit_logs__action='Pipeline Changed').distinct())

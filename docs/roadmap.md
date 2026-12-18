@@ -517,6 +517,13 @@ move a lead between pipelines; roles and people can be limited to pipelines. Pla
 One deliberate difference from the plan: the OLD stage field `pipeline` (Sales / Paperwork) was NOT renamed in the database,
 because a rename would touch every rule; screens call it **Team**, and the real pipeline is `pipeline_id` / `pipeline_name`.
 
+### Phase 10 — Campaign, pipeline, stages (BUILT 18 Dec 2026, waiting for the owner to test; branches `feat/campaign-stages-c1` to `-c3`)
+
+The owner's rule: **a campaign is connected to a pipeline and the pipeline has the stages.** Every campaign has one pipeline
+(several may share one); a lead with a campaign always stays in its campaign's pipeline; a pipeline can be made from some of
+the old stages; changing a campaign's pipeline moves its leads along (preview first, Admin only). Plan, decisions and test
+scenarios: `docs/plan-campaign-stages.md`; progress: the Phase 10 checklist in `docs/PROGRESS.md`.
+
 ## 5. Summary schedule (one developer, indicative)
 
 | Phase | Work | Duration |
@@ -531,6 +538,7 @@ because a rename would touch every rule; screens call it **Team**, and the real 
 | 7 | Dashboards and hardening | 1.5–2 weeks |
 | 8 | WhatsApp and AI | Separate plan |
 | 9 | Multiple pipelines and fields per pipeline | DONE (built in five stacked steps P1 to P5) |
+| 10 | Campaign, pipeline, stages (campaigns own a pipeline, leads stay linked) | DONE (C1 rules, C2 screens, C3 finish; needs owner review) |
 
 Phases 3 and 4 can run in parallel with two developers. Phase 1 must finish first because every later phase depends on its visibility rules.
 

@@ -1,7 +1,8 @@
-# Plan: a campaign is connected to a pipeline, and the pipeline has the stages (OWNER ANSWERED, waiting for the go-ahead)
+# Plan: a campaign is connected to a pipeline, and the pipeline has the stages (BUILT, 18 Dec 2026)
 
 Written for the owner. Same working rules as before: phase by phase, you approve each phase, every old test stays green,
-`docs/PROGRESS.md` is updated at the end of each phase. Nothing in this plan is built yet.
+`docs/PROGRESS.md` is updated at the end of each phase. All of this plan is built (C1 rules, C2 screens, C3 finish);
+what was decided on the way is listed at the end of this file.
 
 Your four answers (18 Dec 2026) are built into this plan: several campaigns may share a pipeline; a lead is locked to its
 campaign's pipeline; changing a campaign's pipeline later moves its leads; leads with no campaign use the standard pipeline.
@@ -127,3 +128,11 @@ the old stages and choose) without that risk. The cost: renaming a stage in one 
 - Editing a shared pipeline changes it for every campaign that uses it (banner and one-click copy cover it).
 - Leads can no longer be put in any pipeline by hand when they have a campaign (this is the point, but your team will notice).
 - One additive migration on the live database; the existing data keeps working because every campaign gets the standard pipeline.
+
+## What was decided while building (18 Dec 2026)
+
+- The screen word stays **Pipeline**. The programming name of "the campaign's pipeline" is still `default_pipeline_id` (a rename would touch every rule and every saved record).
+- A lead that was **converted** (won, closed, with money earned or a student account) stays in its old pipeline when its campaign moves: it never loses its history.
+- Only Admin makes or edits a pipeline's stages. A Marketer who makes a campaign chooses an existing pipeline.
+- A campaign **with leads cannot be deleted** (its leads would lose the campaign and the pipeline they follow): mark it **Completed** instead.
+- Reports and the dashboard can be narrowed to one campaign; the Funnel of a campaign is the funnel of its pipeline with only its leads.
