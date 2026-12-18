@@ -65,7 +65,9 @@ test.describe('pipelines with their own stages and fields', () => {
     pipeline = rows((await admin.get('pipelines/')).body).find((p) => p.name === pipelineName);
     expect(pipeline, 'the pipeline exists').toBeTruthy();
     const stages = rows((await admin.get(`stages/?pipeline_id=${pipeline.id}`)).body);
-    expect(stages.map((s) => s.name).sort()).toEqual(['First call', 'Second call']);
+    // a new pipeline now starts with its Lost, Next Intake and Domestic stages (Phase 11): look at the stages added here
+    expect(stages.filter((s) => s.kind === 'open').map((s) => s.name).sort()).toEqual(['First call', 'Second call']);
+    expect(stages.filter((s) => ['lost', 'next_intake', 'domestic'].includes(s.kind))).toHaveLength(3);
     const fields = (await admin.get(`pipelines/${pipeline.id}/fields/`)).body;
     expect(fields.find((f) => f.label === fieldLabel)).toMatchObject({ required: true });
   });
@@ -108,7 +110,7 @@ test.describe('pipelines with their own stages and fields', () => {
 
     const copy = rows((await admin.get('pipelines/')).body).find((p) => p.name === copyName);
     expect(copy, 'the copy exists').toBeTruthy();
-    expect(rows((await admin.get(`stages/?pipeline_id=${copy.id}`)).body).map((s) => s.name).sort()).toEqual(['First call', 'Second call']);
+    expect(rows((await admin.get(`stages/?pipeline_id=${copy.id}`)).body).filter((s) => s.kind === 'open').map((s) => s.name).sort()).toEqual(['First call', 'Second call']);
     const fields = (await admin.get(`pipelines/${copy.id}/fields/`)).body;
     expect(fields.find((f) => f.label === fieldLabel)).toMatchObject({ required: true });
   });

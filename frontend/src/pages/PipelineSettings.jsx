@@ -22,6 +22,7 @@ const PipelineFormDialog = ({ state, onClose, onSaved }) => {
   const editing = state?.mode === 'edit';
   const [name, setName] = useState(editing ? state.pipeline.name : '');
   const [description, setDescription] = useState(editing ? (state.pipeline.description || '') : '');
+  const [exitStages, setExitStages] = useState(true);   // a new pipeline starts with Lost, Next Intake and Domestic (from the Stage library)
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -32,7 +33,7 @@ const PipelineFormDialog = ({ state, onClose, onSaved }) => {
     setSaving(true);
     setError('');
     try {
-      const body = { name: name.trim(), description: description.trim() };
+      const body = { name: name.trim(), description: description.trim(), ...(!editing && exitStages ? { start_with_exit_stages: true } : {}) };
       const saved = editing ? await pipelinesApi.update(state.pipeline.id, body) : await pipelinesApi.create(body);
       onSaved(saved, editing);
     } catch (err) {
@@ -83,6 +84,20 @@ const PipelineFormDialog = ({ state, onClose, onSaved }) => {
           value={description}
           onChange={(e) => setDescription(e.target.value)}
         />
+        {!editing && (
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 14, fontSize: 14, cursor: 'pointer' }}>
+            <input
+              type="checkbox" id="pipeline-exit-stages" checked={exitStages} onChange={(e) => setExitStages(e.target.checked)}
+              style={{ width: 18, height: 18, marginTop: 1, accentColor: 'var(--brand-blue)', flexShrink: 0 }}
+            />
+            <span>
+              Start with the Lost, Next Intake and Domestic stages
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)' }}>
+                The rules always need them. You then search the Stage library for the other stages.
+              </span>
+            </span>
+          </label>
+        )}
         {error && <p role="alert" className="ui-field-error">{error}</p>}
       </form>
     </Dialog>

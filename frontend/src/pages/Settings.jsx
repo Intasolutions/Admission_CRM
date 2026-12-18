@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings as SettingsIcon, Users, KeyRound, Bell, Database, Globe, Plug, Zap, ChevronRight } from 'lucide-react';
+import { Settings as SettingsIcon, Users, KeyRound, Bell, Database, Globe, Library, Plug, Zap, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -88,6 +88,13 @@ const CARDS = [
     title: 'Pipelines',
     description: 'Create pipelines. Each one has its own stages, order and colours, and its own form fields.',
     to: '/settings/pipelines',
+  },
+  {
+    perm: 'settings.stages',
+    icon: Library,
+    title: 'Stage library',
+    description: 'Every stage in one searchable list. Pipelines take copies of them, and you can update the pipelines together.',
+    to: '/settings/stage-library',
   },
   {
     perm: 'settings.lost_reasons',

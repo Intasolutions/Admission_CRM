@@ -5,7 +5,7 @@ import { BRAND_NAME, BRAND_TAG } from './constants/brand';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
-  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, Library, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
@@ -23,6 +23,7 @@ const Settings = lazy(() => import('./pages/Settings'));
 const UserManagement = lazy(() => import('./pages/UserManagement'));
 const PipelineSettings = lazy(() => import('./pages/PipelineSettings'));
 const PipelineDetail = lazy(() => import('./pages/PipelineDetail'));
+const StageLibrary = lazy(() => import('./pages/StageLibrary'));
 const CustomFieldSettings = lazy(() => import('./pages/CustomFieldSettings'));
 const WorkflowSettings = lazy(() => import('./pages/WorkflowSettings'));
 const Integrations = lazy(() => import('./pages/Integrations'));
@@ -78,6 +79,7 @@ const ROUTE_TITLES = [
   ['/settings/roles', 'Roles & Permissions'],
   ['/settings/pipelines/:id', 'Pipeline'],
   ['/settings/pipelines', 'Pipelines'],
+  ['/settings/stage-library', 'Stage library'],
   ['/settings/stages', 'Pipelines'],
   ['/settings/users', 'Users'],
   ['/settings/custom-fields', 'Custom Fields'],
@@ -194,6 +196,7 @@ const NAV_GROUPS = [
       { to: '/settings/users', icon: UserCog, label: 'Users', perm: 'users.view' },
       { to: '/settings/roles', icon: KeyRound, label: 'Roles & Permissions', perm: 'roles.view' },
       { to: '/settings/pipelines', icon: Layers, label: 'Pipelines', perm: 'settings.stages' },
+      { to: '/settings/stage-library', icon: Library, label: 'Stage library', perm: 'settings.stages' },
       { to: '/settings/custom-fields', icon: SlidersHorizontal, label: 'Custom Fields', perm: 'settings.custom_fields' },
       { to: '/settings/workflows', icon: Workflow, label: 'Workflows', perm: 'settings.workflows' },
       { to: '/settings/integrations', icon: Plug, label: 'Integrations', perm: 'settings.integrations' },
@@ -744,6 +747,7 @@ function App() {
           <Route element={<RequirePerm perm="settings.stages" />}>
             <Route path="settings/pipelines" element={<PipelineSettings />} />
             <Route path="settings/pipelines/:id" element={<PipelineDetail />} />
+            <Route path="settings/stage-library" element={<StageLibrary />} />
             <Route path="settings/stages" element={<StagesRedirect />} />
           </Route>
           <Route element={<RequirePerm perm="users.view" />}>

@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { pipelinesApi, serverMessage } from '../../api/pipelines';
-import { KIND_LABELS } from '../../constants/stageKinds';
+import { EXIT_KINDS, KIND_LABELS } from '../../constants/stageKinds';
+import StageSearch from '../stageLibrary/StageSearch';
 import PipelineSelect from './PipelineSelect';
 import {
-  defaultNewPipelineName, isExitRow, moveRow, rowsFromStages, stageProblem,
+  defaultNewPipelineName, isExitRow, libraryIdsOf, moveRow, rowFromLibrary, rowsFromStages, stageProblem,
 } from './campaignPipelineChoice';
 
 const labelStyle = { display: 'block', marginBottom: '8px', fontSize: '13px', fontWeight: '600' };
@@ -30,13 +31,22 @@ const CampaignPipelineSection = ({ choice, onChange, pipelines, defaultPipeline,
 
   const onChangeRef = useRef(onChange);
   useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
+  // The stages added from the Stage library stay when the person starts from another pipeline
+  const choiceRef = useRef(choice);
+  useEffect(() => { choiceRef.current = choice; }, [choice]);
 
   // The stages of the pipeline the new one starts from
   useEffect(() => {
     if (!makingNew || !sourceId || choice.stagesFor === sourceId) return undefined;
     let alive = true;
     pipelinesApi.stages(sourceId)
-      .then((list) => { if (alive) onChangeRef.current({ sourceId, stagesFor: sourceId, stages: rowsFromStages(list), stagesError: '' }); })
+      .then((list) => {
+        if (!alive) return;
+        const fromLibrary = (choiceRef.current.stages || []).filter((r) => r.libraryId);
+        const own = rowsFromStages(list);
+        const open = own.filter((r) => !isExitRow(r));
+        onChangeRef.current({ sourceId, stagesFor: sourceId, stages: [...open, ...fromLibrary, ...own.filter(isExitRow)], stagesError: '' });
+      })
       .catch((err) => { if (alive) onChangeRef.current({ sourceId, stagesFor: sourceId, stages: [], stagesError: serverMessage(err, 'The stages could not be loaded.') }); });
     return () => { alive = false; };
   }, [makingNew, sourceId, choice.stagesFor]);
@@ -64,13 +74,15 @@ const CampaignPipelineSection = ({ choice, onChange, pipelines, defaultPipeline,
   }
 
   const rows = choice.stages;
-  const openRows = rows.filter((r) => !isExitRow(r));
-  const exitRows = rows.filter(isExitRow);
+  const openRows = rows.filter((r) => r.libraryId || !isExitRow(r));
+  const exitRows = rows.filter((r) => !r.libraryId && isExitRow(r));
   const problem = makingNew && choice.stagesFor === sourceId ? stageProblem(rows) : '';
   const hasWon = rows.some((r) => r.kind === 'won' && (r.keep || isExitRow(r)));
   const newName = choice.nameTouched ? choice.newName : defaultNewPipelineName(campaignName);
 
   const setRow = (id, patch) => onChange({ stages: rows.map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+  const addFromLibrary = (entry) => onChange({ stages: [...rows.filter((r) => !isExitRow(r)), rowFromLibrary(entry), ...rows.filter(isExitRow)] });
+  const removeRow = (id) => onChange({ stages: rows.filter((r) => r.id !== id) });
 
   return (
     <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: 12, padding: 16, margin: 0, minWidth: 0 }}>
@@ -135,17 +147,24 @@ const CampaignPipelineSection = ({ choice, onChange, pipelines, defaultPipeline,
                 <ul aria-label="Stages of the new pipeline" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {openRows.map((row, index) => (
                     <li key={row.id} style={{ display: 'flex', alignItems: 'center', gap: 8, opacity: row.keep ? 1 : 0.55 }}>
-                      <input
-                        type="checkbox" checked={row.keep} disabled={disabled}
-                        aria-label={`Include ${row.original}`}
-                        onChange={(e) => setRow(row.id, { keep: e.target.checked })}
-                        style={{ width: 18, height: 18, accentColor: 'var(--brand-blue)', flexShrink: 0 }}
-                      />
+                      {row.libraryId ? (
+                        <button type="button" style={smallButton} aria-label={`Remove ${row.original}`} disabled={disabled} onClick={() => removeRow(row.id)}>
+                          <X size={14} aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <input
+                          type="checkbox" checked={row.keep} disabled={disabled}
+                          aria-label={`Include ${row.original}`}
+                          onChange={(e) => setRow(row.id, { keep: e.target.checked })}
+                          style={{ width: 18, height: 18, accentColor: 'var(--brand-blue)', flexShrink: 0 }}
+                        />
+                      )}
                       <input
                         className="glass-input" style={{ flex: 1, minWidth: 0 }} value={row.name} disabled={disabled || !row.keep}
                         aria-label={`Name of ${row.original}`} maxLength={100}
                         onChange={(e) => setRow(row.id, { name: e.target.value })}
                       />
+                      {row.libraryId && <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>from the library</span>}
                       {row.kind !== 'open' && (
                         <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{KIND_LABELS[row.kind] || row.kind}</span>
                       )}
@@ -171,6 +190,17 @@ const CampaignPipelineSection = ({ choice, onChange, pipelines, defaultPipeline,
                 <p role="note" style={{ ...hintStyle, color: 'var(--warning-text)', margin: 0 }}>
                   No converted (&quot;won&quot;) stage is ticked, so no commission will be calculated for leads of this pipeline.
                 </p>
+              )}
+
+              {choice.stagesFor === sourceId && (
+                <StageSearch
+                  label="Add a stage from the Stage library"
+                  placeholder="Search for a stage the pipeline above does not have"
+                  excludeIds={libraryIdsOf(rows)}
+                  hideKinds={EXIT_KINDS}
+                  busy={disabled}
+                  onPick={addFromLibrary}
+                />
               )}
 
               <div>

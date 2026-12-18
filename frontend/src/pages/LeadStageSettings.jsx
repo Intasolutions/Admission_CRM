@@ -4,68 +4,12 @@ import { Plus, Trash2, Save, X, Edit2, ArrowUp, ArrowDown } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import api from '../api/client';
 import { pipelinesApi } from '../api/pipelines';
+import { addStageToPipeline, unlinkStageFromLibrary } from '../api/stageLibrary';
 import { confirmDialog } from '../components/ui/confirm';
 import { useAuth } from '../context/AuthContext';
-
-// Stage types (spec §7). All stage rules come from the type, never from the stage name.
-const STAGE_KINDS = [
-    { value: 'open', label: 'Open', help: 'Normal working stage. Reps move leads through open stages in order.', color: '#475569', bg: '#f1f5f9' },
-    { value: 'won', label: 'Won / Enrolled', help: 'The lead enrolled. Counts as a conversion in reports.', color: '#166534', bg: '#dcfce7' },
-    { value: 'lost', label: 'Lost', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#991b1b', bg: '#fee2e2' },
-    { value: 'next_intake', label: 'Next intake', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Hidden from users without the “See & revive Lost / Next-intake / Domestic leads” permission.', color: '#92400e', bg: '#fef3c7' },
-    { value: 'handoff', label: 'Handoff to Paperwork', help: 'The moment a lead enters this stage, Sales hands it to Paperwork: the Sales owner is released and Sales loses access. Set the team to Paperwork.', color: '#115e59', bg: '#ccfbf1' },
-    { value: 'closed', label: 'Class started (closed)', help: 'The admission is complete. The lead is locked: only an Admin can still change it.', color: '#3730a3', bg: '#e0e7ff' },
-    { value: 'domestic', label: 'Domestic', help: 'Exit type: a reason is required and follow-ups are blocked for reps. Stays visible to everyone who can see the lead.', color: '#1e40af', bg: '#dbeafe' },
-];
-const kindInfo = (kind) => STAGE_KINDS.find(k => k.value === kind) || STAGE_KINDS[0];
-
-const KindBadge = ({ kind }) => {
-    const info = kindInfo(kind);
-    return (
-        <span title={info.help} style={{ fontSize: '11px', color: info.color, background: info.bg, padding: '2px 8px', borderRadius: '10px', fontWeight: '800', textTransform: 'uppercase', letterSpacing: '0.02em' }}>
-            {info.label}
-        </span>
-    );
-};
-
-// "Stage type" select with a one-line explanation of the chosen type
-const StageKindField = ({ id, value, onChange }) => (
-    <div>
-        <label htmlFor={id} style={labelStyle}>Stage type</label>
-        <select id={id} className="glass-input" value={value || 'open'} onChange={e => onChange(e.target.value)} aria-describedby={`${id}-help`}>
-            {STAGE_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
-        </select>
-        <p id={`${id}-help`} style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.4 }}>
-            {kindInfo(value).help}
-        </p>
-    </div>
-);
-
-// "Team" = who works the stage. (In the API this old field is still called `pipeline`; a real pipeline is `pipeline_id`.)
-const TEAMS = [
-    { value: 'none', label: 'Anyone (not tied to a team)', short: 'Anyone', help: 'Every role whose lead access covers the lead can see it.' },
-    { value: 'sales', label: 'Sales team', short: 'Sales team', help: 'Worked by the Sales team. Hidden from Paperwork-only roles.' },
-    { value: 'paperwork', label: 'Paperwork team', short: 'Paperwork team', help: 'Worked by the Paperwork team. Hidden from Sales-only roles.' },
-];
-
-// "Team" select: which team works leads in this stage
-const StageTeamField = ({ id, value, onChange }) => (
-    <div>
-        <label htmlFor={id} style={labelStyle}>Team</label>
-        <select id={id} className="glass-input" value={value || 'none'} onChange={e => onChange(e.target.value)}>
-            {TEAMS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-        </select>
-        <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.4 }}>
-            {(TEAMS.find(t => t.value === (value || 'none')) || TEAMS[0]).help}
-        </p>
-    </div>
-);
-
-// The seven steps a student sees (Phase 6). Must match STUDENT_STEPS in backend/leads/portal.py.
-const STUDENT_STEP_NAMES = ['Counseling', 'Course & College', 'Documents', 'Application', 'Offer Letter', 'Fee / Seat Confirmed', 'Classes Started'];
-
-const DEFAULT_STAGE = { name: '', color: '#2563eb', is_final: false, probability: 50, kind: 'open', pipeline: 'none' };
-
+import { KindBadge, StageKindField, StageTeamField } from '../features/stageLibrary/StageParts';
+import StageSearch from '../features/stageLibrary/StageSearch';
+import { DEFAULT_STAGE, STUDENT_STEP_NAMES, TEAMS, labelStyle, normaliseProbability, usedInLabel } from '../features/stageLibrary/stageOptions';
 
 const errorMessage = (err, fallback) => {
     const data = err?.response?.data;
@@ -74,15 +18,6 @@ const errorMessage = (err, fallback) => {
     const first = data.detail || Object.values(data).flat()[0];
     return first ? `${fallback}: ${first}` : fallback;
 };
-
-// Keep probability a whole number between 0 and 100
-const normaliseProbability = (value) => {
-    const n = parseInt(value, 10);
-    if (Number.isNaN(n)) return 0;
-    return Math.min(100, Math.max(0, n));
-};
-
-const labelStyle = { display: 'block', fontSize: 'var(--font-xs)', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em' };
 
 /**
  * The stages of ONE pipeline (shown as the Stages tab of Settings > Pipelines > <pipeline>).
@@ -96,6 +31,8 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
     const [isAdding, setIsAdding] = useState(false);
     const [newStage, setNewStage] = useState(DEFAULT_STAGE);
+    const [keepInLibrary, setKeepInLibrary] = useState(true);   // a brand-new stage is also kept in the Stage library
+    const [searchKey, setSearchKey] = useState(0);              // reloads the library search after something was added
     const [editingStage, setEditingStage] = useState(null);
     const [editFormData, setEditFormData] = useState(DEFAULT_STAGE);
     const [saving, setSaving] = useState(false);
@@ -127,22 +64,61 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
     // Reload this list and tell the page around it
     const refresh = () => { fetchStages(); onChanged?.(); };
 
-    const handleAddStage = async (e) => {
-        e.preventDefault();
+    // A stage taken from the Stage library: this pipeline gets its own copy, linked to the library stage
+    const pickFromLibrary = async (entry) => {
         if (saving) return;
         setSaving(true);
         try {
-            const nextOrder = stages.reduce((max, s) => Math.max(max, s.order || 0), 0) + 1;
-            await api.post('stages/', { ...newStage, pipeline_id: pipelineId, probability: normaliseProbability(newStage.probability), order: nextOrder });
-            toast.success(`Stage "${newStage.name}" added`);
-            setNewStage(DEFAULT_STAGE);
-            setIsAdding(false);
+            const stage = await addStageToPipeline(pipelineId, { library_stage_id: entry.id });
+            toast.success(`Stage "${stage.name}" added from the library`);
+            setSearchKey((n) => n + 1);
             refresh();
         } catch (err) {
             console.error(err);
             toast.error(errorMessage(err, 'Could not add stage'));
         } finally {
             setSaving(false);
+        }
+    };
+
+    // A brand-new stage: made here, and (unless the tick is removed) kept in the library for the next pipeline
+    const handleAddStage = async (e) => {
+        e.preventDefault();
+        if (saving) return;
+        setSaving(true);
+        try {
+            await addStageToPipeline(pipelineId, {
+                new_stage: { ...newStage, probability: normaliseProbability(newStage.probability) },
+                save_to_library: keepInLibrary,
+            });
+            toast.success(`Stage "${newStage.name}" added`);
+            setNewStage(DEFAULT_STAGE);
+            setIsAdding(false);
+            setSearchKey((n) => n + 1);
+            refresh();
+        } catch (err) {
+            console.error(err);
+            toast.error(errorMessage(err, 'Could not add stage'));
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const unlink = async (stage) => {
+        const ok = await confirmDialog({
+            title: `Stop following the library?`,
+            message: `"${stage.name}" keeps everything it has, but it will no longer be listed as used in this pipeline in the Stage library, and "Update pipelines" will not change it.`,
+            confirmText: 'Stop following',
+        });
+        if (!ok) return;
+        try {
+            await unlinkStageFromLibrary(stage.id);
+            toast.success('This stage now stands on its own');
+            setEditingStage(null);
+            refresh();
+        } catch (err) {
+            console.error(err);
+            toast.error(errorMessage(err, 'Could not unlink the stage'));
         }
     };
 
@@ -240,12 +216,22 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
                         style={{ border: '1px solid var(--accent-primary)', padding: isMobile ? '20px' : '24px' }}
                     >
                         <h2 id="add-stage-heading" className="sr-only">Add stage</h2>
+                        <StageSearch
+                            label="Search the Stage library"
+                            pipelineId={pipelineId}
+                            refreshKey={searchKey}
+                            busy={saving}
+                            onPick={pickFromLibrary}
+                            onCreate={(name) => { setNewStage((current) => ({ ...current, name })); document.getElementById('new-stage-name')?.focus(); }}
+                        />
+                        <p style={{ margin: '18px 0 12px', fontSize: '13px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                            Or make a brand-new stage
+                        </p>
                         <form onSubmit={handleAddStage} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                             <div>
                                 <label htmlFor="new-stage-name" style={labelStyle}>Stage name</label>
                                 <input
                                     id="new-stage-name"
-                                    autoFocus
                                     className="glass-input"
                                     placeholder="e.g., Counselling Done"
                                     value={newStage.name}
@@ -291,6 +277,17 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
                                     style={{ width: '18px', height: '18px' }}
                                 />
                                 <label htmlFor="is_final" style={{ fontSize: '14px', fontWeight: '600' }}>Mark as Won/Lost (Final Stage)</label>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <input
+                                    type="checkbox"
+                                    id="new-stage-library"
+                                    checked={keepInLibrary}
+                                    onChange={e => setKeepInLibrary(e.target.checked)}
+                                    style={{ width: '18px', height: '18px' }}
+                                />
+                                <label htmlFor="new-stage-library" style={{ fontSize: '14px' }}>Also keep it in the Stage library, so other pipelines can use it</label>
                             </div>
 
                             <div style={{ display: 'flex', gap: '12px', marginTop: '8px' }}>
@@ -409,6 +406,13 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
                                                 <label htmlFor={`edit_final_${stage.id}`} style={{ fontSize: '14px' }}>Mark as Final Stage</label>
                                             </div>
 
+                                            {stage.library_stage && (
+                                                <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
+                                                    From the Stage library: <strong>{stage.library_stage_name}</strong> ({usedInLabel(stage.library_used_in)}).{' '}
+                                                    <button type="button" className="btn-text" onClick={() => unlink(stage)} disabled={saving}>Stop following the library</button>
+                                                </p>
+                                            )}
+
                                             <button type="submit" className="btn-primary" disabled={saving}>
                                                 <Save size={18} aria-hidden="true" /> {saving ? 'Saving…' : 'Update Stage'}
                                             </button>
@@ -426,7 +430,10 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
                                                     )}
                                                     {stage.is_final && <span style={{ fontSize: '11px', color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '10px', fontWeight: '800' }}>FINAL</span>}
                                                 </div>
-                                                <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>Step {index + 1}</div>
+                                                <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                                    Step {index + 1}
+                                                    {stage.library_stage && <> &middot; From the Stage library ({usedInLabel(stage.library_used_in)})</>}
+                                                </div>
                                             </div>
                                         </div>
 
