@@ -11,12 +11,14 @@ from .views_rbac import CatalogView, MatrixView, RoleAuditLogViewSet, RoleViewSe
 from .views_vault import LostReasonViewSet, LostVaultViewSet
 from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
+from .views_library import StageLibraryViewSet
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
 router.register(r'leads', LeadViewSet, basename='lead')
 router.register(r'stages', LeadStageViewSet)
 router.register(r'pipelines', PipelineViewSet, basename='pipeline')
+router.register(r'stage-library', StageLibraryViewSet, basename='stage-library')
 router.register(r'pipeline-fields', PipelineFieldViewSet, basename='pipeline-field')
 router.register(r'activities', ActivityViewSet, basename='activity')
 router.register(r'reminders', ReminderViewSet, basename='reminder')

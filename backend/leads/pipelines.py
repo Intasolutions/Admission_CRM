@@ -7,7 +7,7 @@ that works a stage ('sales' / 'paperwork' / 'none'); the real pipeline is the `P
 from django.db.models import Max, Q
 from rest_framework.exceptions import ValidationError
 
-from . import pipeline_fields
+from . import pipeline_fields, stage_library
 from .models import Lead, LeadStage, Pipeline, default_pipeline_id
 from .rbac import EXIT_KINDS
 
@@ -86,14 +86,30 @@ def next_order():
 
 
 def chosen_stages(source, stages):
-    """`stages` = [{"id": a stage of `source`, "name"?: new name}, ...] in the wanted order -> [(stage, name)].
-    Lost / Next intake / Domestic always come along (the rules need them), at the end. Needs at least one open stage."""
+    """`stages` = [{"id": a stage of `source`, "name"?: new name} or {"library_id": a Stage library entry, "name"?}, ...] in the
+    wanted order -> [(stage or library entry, name)]. Lost / Next intake / Domestic of `source` always come along (the rules
+    need them), at the end. Needs at least one open stage. A library entry the source's stages already carry is not added twice."""
+    from .models import LibraryStage
     source_stages = list(LeadStage.objects.filter(pipeline_ref=source).order_by('order', 'id'))
     by_id = {s.id: s for s in source_stages}
     if not isinstance(stages, list):
         raise ValidationError({'stages': 'Send the stages as a list.'})
-    chosen, seen = [], set()
+    chosen, seen, seen_library = [], set(), set()
     for item in stages:
+        raw_library = item.get('library_id') if isinstance(item, dict) else None
+        if raw_library not in (None, ''):
+            try:
+                entry = LibraryStage.objects.get(pk=int(raw_library))
+            except (LibraryStage.DoesNotExist, TypeError, ValueError):
+                raise ValidationError({'stages': 'Choose stages of the Stage library only.'})
+            if entry.is_archived:
+                raise ValidationError({'stages': f"'{entry.name}' is archived in the Stage library."})
+            if entry.id in seen_library:
+                continue
+            seen_library.add(entry.id)
+            label = str(item.get('name') or entry.name).strip()[:100]
+            chosen.append((entry, label or entry.name))
+            continue
         raw = item.get('id') if isinstance(item, dict) else item
         try:
             stage = by_id.get(int(raw))
@@ -104,9 +120,12 @@ def chosen_stages(source, stages):
         if stage.id in seen:
             continue
         seen.add(stage.id)
+        if stage.library_stage_id:
+            seen_library.add(stage.library_stage_id)
         label = str((item.get('name') if isinstance(item, dict) else '') or stage.name).strip()[:100]
         chosen.append((stage, label or stage.name))
-    chosen += [(s, s.name) for s in source_stages if s.kind in EXIT_KINDS and s.id not in seen]
+    chosen += [(s, s.name) for s in source_stages
+               if s.kind in EXIT_KINDS and s.id not in seen and s.library_stage_id not in seen_library]
     if not any(s.kind == 'open' for s, _ in chosen):
         raise ValidationError({'stages': 'Tick at least one open stage, so new leads have somewhere to start.'})
     names = [label.casefold() for _, label in chosen]
@@ -129,11 +148,18 @@ def copy_pipeline(source, name, description=None, stages=None):
     else:
         keep_order = False
     for position, (stage, label) in enumerate(picked, start=1):
-        values = {f: getattr(stage, f) for f in STAGE_COPY_FIELDS}
+        if isinstance(stage, LeadStage):
+            values = {f: getattr(stage, f) for f in STAGE_COPY_FIELDS}
+            values['library_stage_id'] = stage.library_stage_id     # the copy follows the same library entry as its source
+        else:                                                       # a Stage library entry
+            values = stage_library.stage_values(stage)
+            values['order'] = position
         values['name'] = label
         if not keep_order:
             values['order'] = position
-        mapping[stage.id] = LeadStage.objects.create(pipeline_ref=new, **values)
+        copy = LeadStage.objects.create(pipeline_ref=new, **values)
+        if isinstance(stage, LeadStage):
+            mapping[stage.id] = copy
     pipeline_fields.copy_attachments(source, new, mapping)
     return new
 

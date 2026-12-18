@@ -301,10 +301,21 @@ class LeadStageSerializer(serializers.ModelSerializer):
     # `pipeline` (inherited name) is the TEAM that works the stage; the real pipeline is pipeline_id / pipeline_name
     pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline_ref', queryset=Pipeline.objects.all(), required=False)
     pipeline_name = serializers.ReadOnlyField(source='pipeline_ref.name')
+    # The Stage library entry this stage was taken from (Phase 11); changed only through the library routes
+    library_stage_name = serializers.ReadOnlyField(source='library_stage.name', default=None)
+    library_used_in = serializers.SerializerMethodField()
 
     class Meta:
         model = LeadStage
         exclude = ['pipeline_ref']
+        read_only_fields = ['library_stage']
+        # DRF would turn the "one library stage per pipeline" constraint into a required pipeline_id; the library routes check it
+        validators = []
+
+    def get_library_used_in(self, obj):
+        if hasattr(obj, 'library_used_in'):            # the stage list counts them in one query
+            return obj.library_used_in
+        return LeadStage.objects.filter(library_stage_id=obj.library_stage_id).count() if obj.library_stage_id else None
 
     def validate(self, data):
         target = data.get('pipeline_ref')

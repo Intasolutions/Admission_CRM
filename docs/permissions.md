@@ -167,7 +167,7 @@ sequential order. Set a stage's kind under **Settings → Pipeline Stages**
 | **Delete users** (`users.delete`) | Remove staff accounts. | *See the user list* | ⚠ |
 | **See roles and access** (`roles.view`) | Open this page without being able to change anything. |  |  |
 | **Manage roles and access** (`roles.manage`) | Create and change roles, give people roles, and set personal exceptions. | *See roles and access* | ⚠ |
-| **Manage pipeline stages** (`settings.stages`) | Add, rename and reorder stages. |  |  |
+| **Manage pipeline stages** (`settings.stages`) | Add, rename and reorder stages, and use the Stage library (search it, add its stages to a pipeline, change it, and update pipelines together). |  |  |
 | **Manage custom fields** (`settings.custom_fields`) | Add extra fields to lead records. |  |  |
 | **Manage automations** (`settings.workflows`) | Set up automatic actions, such as assigning or notifying. |  |  |
 | **Manage integrations** (`settings.integrations`) | Connect Google Sheets and other tools. |  | ⚠ |
@@ -286,3 +286,5 @@ Roles flagged *external* (B2B Partner, Student) never use the staff app or any s
 **What a student sees** (`GET /api/student/me/`): their name, their course and college, the seven-step journey, the "what to do next" note and the brochures of their own course and college. Never: other people's phone numbers, staff names, internal notes, Lost reasons or any money. A student whose lead is Lost, Next Intake or Domestic sees only "Please contact your counselor for the next steps." Deleting the lead switches the login off.
 
 **A lead stays linked to its campaign's pipeline (Phase 10).** A lead with a campaign is always in the pipeline its campaign is connected to; nobody can put it in another pipeline by editing it, and a lead can only get a campaign that uses its own pipeline (`leads.assign` as before). Moving a lead to a campaign of another pipeline, or changing a campaign's pipeline, is the Admin-only permission above. Choosing a pipeline for a campaign that has no leads needs only `campaigns.edit` (and access to that pipeline); making a pipeline from chosen stages needs `settings.stages`.
+
+**The Stage library (Phase 11).** Every route of the library needs `settings.stages` (Admin by default): `/api/stage-library/` (search, add, edit, archive, delete when unused), `stage-library/{id}/update_pipelines/` (the preview and the update), `pipelines/{id}/add_stage/` and `stages/{id}/unlink_library/`. Everyone else gets 403 (401 when signed out). Reading stages for the board and the forms is unchanged. A person limited to some pipelines only sees, and can only update, the copies in the pipelines they may use. An update changes only the colour, the words partners and students see, the student step and (when ticked) the name of a copy, never its type, team, order or forecast %.

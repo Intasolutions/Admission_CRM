@@ -28,10 +28,10 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
     LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course, StudentAccount, Role, UserProfile,
-    Pipeline, PipelineField, IncentiveAccrual,
+    Pipeline, PipelineField, IncentiveAccrual, LibraryStage,
 )
 from .models_integrations import IntegrationSetting
-from . import campaign_moves, pipeline_fields, pipelines, rbac
+from . import campaign_moves, pipeline_fields, pipelines, rbac, stage_library
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import (
     CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, is_admin, lead_scope, lead_scope_q,
@@ -1290,11 +1290,14 @@ class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
     # Everyone reads stages (forms, boards); managing them needs settings.stages
     queryset = LeadStage.objects.all()
     serializer_class = LeadStageSerializer
-    perm_map = read_open_write('settings.stages')
+    perm_map = {**read_open_write('settings.stages'), 'unlink_library': 'settings.stages'}
 
     def get_queryset(self):
         # `?pipeline_id=` lists one pipeline's stages (`pipeline` on a stage is the TEAM that works it)
-        queryset = LeadStage.objects.select_related('pipeline_ref').order_by('pipeline_ref__order', 'pipeline_ref_id', 'order', 'id')
+        siblings = LeadStage.objects.filter(library_stage=OuterRef('library_stage')).values('library_stage').annotate(n=Count('pk')).values('n')
+        queryset = (LeadStage.objects.select_related('pipeline_ref', 'library_stage')
+                    .annotate(library_used_in=Subquery(siblings, output_field=IntegerField()))
+                    .order_by('pipeline_ref__order', 'pipeline_ref_id', 'order', 'id'))
         allowed = rbac.pipeline_ids(self.request.user)
         if allowed is not None and not has_perm(self.request.user, 'settings.stages'):
             queryset = queryset.filter(pipeline_ref_id__in=allowed)
@@ -1308,6 +1311,15 @@ class LeadStageViewSet(RBACViewMixin, viewsets.ModelViewSet):
             raise ValidationError(f"The field {names} is required from this stage. Change that requirement first, then delete the stage.")
         instance.delete()
 
+    @action(detail=True, methods=['post'], url_path='unlink_library')
+    def unlink_library(self, request, pk=None):
+        """Stop following the Stage library: this stage stands on its own from now on (nothing about it changes)."""
+        stage = self.get_object()
+        if not rbac.pipeline_allowed(request.user, stage.pipeline_ref):
+            raise ValidationError(f"You do not have access to the pipeline '{stage.pipeline_ref.name}'.")
+        LeadStage.objects.filter(pk=stage.pk).update(library_stage=None)
+        return Response(self.get_serializer(self.get_queryset().get(pk=stage.pk)).data)
+
 
 class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
     """Pipelines. Everyone signed in can read them (the lead form and the board need the list); managing them
@@ -1315,7 +1327,7 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
     serializer_class = PipelineSerializer
     pagination_class = None
     perm_map = {**read_open_write('settings.stages'), 'duplicate': 'settings.stages', 'health': 'settings.stages',
-                'fields': AUTHENTICATED}
+                'fields': AUTHENTICATED, 'add_stage': 'settings.stages'}
 
     def get_queryset(self):
         queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True)).prefetch_related('campaigns')
@@ -1326,6 +1338,41 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
             if allowed is not None:
                 queryset = queryset.filter(pk__in=allowed)
         return queryset.order_by('order', 'id')
+
+    def perform_create(self, serializer):
+        """``start_with_exit_stages: true`` gives the new pipeline its Lost, Next Intake and Domestic stages (from the Stage
+        library), so it only needs its open stages added."""
+        with transaction.atomic():
+            pipeline = serializer.save()
+            if str(self.request.data.get('start_with_exit_stages', '')).lower() in ('true', '1', 'yes'):
+                stage_library.start_with_exit_stages(pipeline)
+
+    @action(detail=True, methods=['post'], url_path='add_stage')
+    def add_stage(self, request, pk=None):
+        """Add a stage to this pipeline. Either ``{"library_stage_id", "name"?, "probability"?}`` (a copy of a Stage library entry,
+        renamed or with another forecast % if wanted) or ``{"new_stage": {the stage's fields}, "save_to_library"?: true}`` (a brand-new
+        stage, which by default is also put in the library). An open stage lands after the last open stage, another type before
+        the Lost / Next Intake / Domestic stages, an exit stage at the end."""
+        pipeline = self.get_object()
+        if not rbac.pipeline_allowed(request.user, pipeline):
+            raise ValidationError(f"You do not have access to the pipeline '{pipeline.name}'.")
+        data = request.data
+        if data.get('library_stage_id') not in (None, ''):
+            try:
+                entry = LibraryStage.objects.get(pk=data.get('library_stage_id'))
+            except (LibraryStage.DoesNotExist, TypeError, ValueError):
+                raise ValidationError({'library_stage_id': 'Choose a stage from the Stage library.'})
+            stage = stage_library.add_copy(pipeline, entry, name=data.get('name'), probability=data.get('probability'))
+        else:
+            payload = data.get('new_stage')
+            if not isinstance(payload, dict):
+                raise ValidationError({'new_stage': 'Choose a stage from the Stage library, or describe a new stage.'})
+            checked = LeadStageSerializer(data={**payload, 'pipeline_id': pipeline.id}, context=self.get_serializer_context())
+            checked.is_valid(raise_exception=True)
+            keep = str(data.get('save_to_library', 'true')).lower() not in ('false', '0', 'no')
+            stage = stage_library.add_new(pipeline, checked.validated_data, save_to_library=keep)
+        stage = LeadStage.objects.select_related('pipeline_ref', 'library_stage').get(pk=stage.pk)
+        return Response(LeadStageSerializer(stage).data, status=201)
 
     def perform_destroy(self, instance):
         if instance.is_default:

@@ -2,6 +2,7 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
 from django.db.models import Q
+from django.db.models.functions import Lower
 import os
 import uuid
 
@@ -84,12 +85,48 @@ class LeadStage(models.Model):
     student_label = models.CharField(max_length=60, blank=True, default='')
     # Which of the student's 7 tracker steps this stage shows (1-7). Empty = worked out from the stage's team and kind.
     student_step = models.PositiveSmallIntegerField(null=True, blank=True)
+    # The Stage library entry this stage was taken from (Phase 11). A stage always belongs to ONE pipeline; the link only
+    # lets the library say "used in 3 pipelines" and update the copies together. Empty = a stage of its own.
+    library_stage = models.ForeignKey('LibraryStage', on_delete=models.SET_NULL, null=True, blank=True, related_name='copies')
 
     class Meta:
         ordering = ['order']
+        constraints = [
+            # the same library stage once per pipeline
+            models.UniqueConstraint(fields=['pipeline_ref', 'library_stage'], condition=Q(library_stage__isnull=False),
+                                    name='unique_library_stage_per_pipeline'),
+        ]
 
     def __str__(self):
         return self.name
+
+
+class LibraryStage(models.Model):
+    """The Stage library: a stage that pipelines can take a copy of (Phase 11). Pipelines keep their own copy (their own
+    order, forecast % and rules); the copy remembers this entry (LeadStage.library_stage). Changing an entry changes nothing
+    in a pipeline until an Admin presses "Update pipelines" (and then never the type, team, order or forecast %)."""
+    name = models.CharField(max_length=100)
+    color = models.CharField(max_length=7, default='#3b82f6')
+    probability = models.PositiveIntegerField(default=50)       # a suggestion: each pipeline sets its own
+    is_final = models.BooleanField(default=False)
+    kind = models.CharField(max_length=20, choices=LeadStage.KIND_CHOICES, default='open')
+    team = models.CharField(max_length=10, choices=LeadStage.PIPELINE_CHOICES, default='none')
+    partner_label = models.CharField(max_length=60, blank=True, default='')
+    student_label = models.CharField(max_length=60, blank=True, default='')
+    student_step = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_archived = models.BooleanField(default=False)            # hidden from search; copies already in pipelines keep working
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(Lower('name'), 'kind', 'team', name='unique_library_stage_name_kind_team'),
+        ]
+
+    def __str__(self):
+        return self.name
+
 
 class Campaign(models.Model):
     STATUS_CHOICES = [
