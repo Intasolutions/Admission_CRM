@@ -12,6 +12,7 @@ from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue,
     Activity, Reminder, Campaign, LeadDocument, LeadAuditLog,
     Workflow, WorkflowLog, CallRecord, InternalTask, Role, UserProfile, LostReason, Pipeline, PipelineField,
+    default_pipeline_id,
 )
 from .models_integrations import IntegrationSetting
 from . import pipeline_fields, pipelines, rbac
@@ -241,11 +242,21 @@ class RoleSerializer(serializers.ModelSerializer):
 class PipelineSerializer(serializers.ModelSerializer):
     stage_count = serializers.SerializerMethodField()
     lead_count = serializers.SerializerMethodField()
+    campaign_count = serializers.SerializerMethodField()
+    campaigns = serializers.SerializerMethodField()
 
     class Meta:
         model = Pipeline
-        fields = ['id', 'name', 'description', 'is_default', 'is_active', 'order', 'created_at', 'stage_count', 'lead_count']
+        fields = ['id', 'name', 'description', 'is_default', 'is_active', 'order', 'created_at', 'stage_count', 'lead_count',
+                  'campaign_count', 'campaigns']
         read_only_fields = ['created_at']
+
+    def get_campaigns(self, obj):
+        # the campaigns that use this pipeline ("used by 3 campaigns"); names are readable by anyone who sees campaigns
+        return [{'id': c.id, 'name': c.name} for c in obj.campaigns.all()]
+
+    def get_campaign_count(self, obj):
+        return len(obj.campaigns.all())
 
     def get_stage_count(self, obj):
         annotated = getattr(obj, 'stage_total', None)
@@ -276,6 +287,11 @@ class PipelineSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'is_default': 'There must always be a default pipeline: make another pipeline the default instead.'})
             if instance.is_default and data.get('is_active') is False:
                 raise serializers.ValidationError({'is_active': 'The default pipeline cannot be archived: make another pipeline the default first.'})
+            if data.get('is_active') is False and instance.is_active:
+                used = list(instance.campaigns.values_list('name', flat=True)[:3])
+                if used:
+                    raise serializers.ValidationError({'is_active': 'These campaigns use this pipeline: ' + ', '.join(used)
+                                                       + '. Change their pipeline first, then archive it.'})
         if data.get('is_default') and data.get('is_active') is False:
             raise serializers.ValidationError({'is_active': 'The default pipeline cannot be archived.'})
         return data
@@ -310,6 +326,9 @@ class CampaignSerializer(serializers.ModelSerializer):
     default_pipeline_id = serializers.PrimaryKeyRelatedField(
         source='default_pipeline', queryset=Pipeline.objects.all(), required=False, allow_null=True)
     default_pipeline_name = serializers.ReadOnlyField(source='default_pipeline.name', default=None)
+    pipeline_stage_count = serializers.SerializerMethodField()
+    pipeline_campaign_count = serializers.SerializerMethodField()
+    mismatched_lead_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Campaign
@@ -320,9 +339,44 @@ class CampaignSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('This pipeline is archived. Choose an active pipeline.')
         return value
 
+    def validate(self, data):
+        if 'default_pipeline' not in data:
+            return data
+        wanted = data['default_pipeline'] or Pipeline.objects.get(pk=default_pipeline_id())
+        instance = self.instance
+        changed = instance is None or wanted.id != instance.default_pipeline_id
+        if changed:
+            user = request_user(self)
+            if user is not None and not rbac.pipeline_allowed(user, wanted):
+                raise serializers.ValidationError({'default_pipeline_id': f"You do not have access to the pipeline '{wanted.name}'."})
+            if instance is not None and instance.leads.exists():
+                raise serializers.ValidationError({'default_pipeline_id': (
+                    'This campaign already has leads. Use "Change pipeline" on the campaign (Admin) so its leads move to '
+                    'the new pipeline together with the campaign.')})
+        return data
+
     def get_lead_count(self, obj):
         annotated = getattr(obj, 'lead_total', None)
         return annotated if annotated is not None else obj.leads.count()
+
+    def get_pipeline_stage_count(self, obj):
+        stats = self.context.get('pipeline_stats')
+        if stats is not None:
+            return stats['stages'].get(obj.default_pipeline_id, 0)
+        return LeadStage.objects.filter(pipeline_ref_id=obj.default_pipeline_id).count()
+
+    def get_pipeline_campaign_count(self, obj):
+        # how many campaigns (this one included) use the same pipeline: "shared with N-1 other campaigns"
+        stats = self.context.get('pipeline_stats')
+        if stats is not None:
+            return stats['campaigns'].get(obj.default_pipeline_id, 0)
+        return Campaign.objects.filter(default_pipeline_id=obj.default_pipeline_id).count()
+
+    def get_mismatched_lead_count(self, obj):
+        annotated = getattr(obj, 'mismatch_total', None)
+        if annotated is not None:
+            return annotated
+        return obj.leads.exclude(pipeline_id=obj.default_pipeline_id).count() if obj.default_pipeline_id else 0
 
 
 def normalize_options(value):
@@ -529,6 +583,10 @@ class LeadSerializer(serializers.ModelSerializer):
     pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline', queryset=Pipeline.objects.all(), required=False)
     pipeline_name = serializers.ReadOnlyField(source='pipeline.name')
     campaign_name = serializers.ReadOnlyField(source='campaign.name')
+    # The campaign's pipeline decides the lead's pipeline; a lead whose own pipeline differs (older data) is flagged
+    campaign_pipeline_id = serializers.ReadOnlyField(source='campaign.default_pipeline_id', default=None)
+    campaign_pipeline_name = serializers.ReadOnlyField(source='campaign.default_pipeline.name', default=None)
+    pipeline_matches_campaign = serializers.SerializerMethodField()
     course_name = serializers.ReadOnlyField(source='course.name', default=None)
     source_label = serializers.CharField(source='get_source_display', read_only=True, default=None)
     source_user_name = serializers.ReadOnlyField(source='source_user.username', default=None)
@@ -557,7 +615,7 @@ class LeadSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'email', 'phone', 'company', 'lead_source', 'campaign', 'campaign_name',
             'assigned_to', 'assigned_to_name', 'assigned_to_is_lst', 'stage', 'stage_name', 'stage_kind', 'is_final',
-            'pipeline_id', 'pipeline_name',
+            'pipeline_id', 'pipeline_name', 'campaign_pipeline_id', 'campaign_pipeline_name', 'pipeline_matches_campaign',
             'probability', 'lost_reason', 'lost_reason_ref', 'deal_value', 'forecasted_value', 'lead_score',
             'ai_status_summary', 'last_contacted_at', 'last_contacted_by', 'last_contacted_by_name',
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
@@ -697,31 +755,50 @@ class LeadSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(f"Unknown custom field id(s): {', '.join(map(str, unknown))}.")
         return cleaned
 
-    def _check_pipeline_and_stage(self, data):
-        """A lead's stage always belongs to the lead's pipeline.
+    def get_pipeline_matches_campaign(self, obj):
+        campaign = obj.campaign
+        return campaign is None or campaign.default_pipeline_id is None or campaign.default_pipeline_id == obj.pipeline_id
 
-        New lead: the stage decides the pipeline when only a stage is sent (old clients); otherwise the pipeline is
-        the chosen one, else the campaign's default, else the CRM default, and the stage defaults to its first stage.
-        Existing lead: the pipeline cannot be changed here, and a stage must be one of its pipeline's stages.
+    def _check_pipeline_and_stage(self, data):
+        """A lead's stage always belongs to the lead's pipeline, and a lead with a campaign is in its campaign's pipeline.
+
+        New lead with a campaign: the pipeline is the campaign's (a different one chosen on the form is refused).
+        New lead without a campaign: the chosen pipeline (or the stage's), else the course's, else the CRM default, and the
+        stage defaults to its first stage. Existing lead: the pipeline cannot be changed here (an Admin can move it with
+        "Move to another campaign" / "Change pipeline"), a new campaign must use the lead's pipeline, and a stage must be
+        one of the lead's pipeline's stages. Older leads that do not match their campaign are never blocked for other edits.
         """
         instance = self.instance
         stage = data.get('stage')
+        user = request_user(self)
         if instance is None:
             explicit = data.get('pipeline') or self.context.get('import_pipeline')
-            user = request_user(self)
-            if explicit is None and stage is not None:
-                pipeline = stage.pipeline_ref
-            else:
-                pipeline = pipelines.resolve_pipeline(explicit, data.get('campaign'), data.get('course'))
-                if explicit is None and user is not None and not rbac.pipeline_allowed(user, pipeline):
-                    # a campaign or the CRM default points at a pipeline this person cannot use: start in their own
-                    mine = Pipeline.objects.filter(pk__in=rbac.pipeline_ids(user), is_active=True).order_by('order', 'id')
-                    pipeline = next((p for p in mine if pipelines.first_stage(p) is not None), pipeline)
+            campaign = data.get('campaign')
+            if campaign is not None:
+                pipeline = pipelines.active_pipeline_or_error(pipelines.campaign_pipeline(campaign), 'campaign')
+                if explicit is not None and explicit.id != pipeline.id:
+                    raise serializers.ValidationError({'pipeline_id': (
+                        f"Campaign '{campaign.name}' uses the pipeline '{pipeline.name}', so this lead cannot be put in "
+                        f"'{explicit.name}'. Choose another campaign or leave the pipeline empty.")})
                 if stage is None:
                     stage = pipelines.first_stage(pipeline)
                     if stage is None:
                         raise serializers.ValidationError({'pipeline_id': f"Pipeline '{pipeline.name}' has no stages yet. Add a stage first."})
                     data['stage'] = stage
+            else:
+                if explicit is None and stage is not None:
+                    pipeline = stage.pipeline_ref
+                else:
+                    pipeline = pipelines.resolve_pipeline(explicit, None, data.get('course'))
+                    if explicit is None and user is not None and not rbac.pipeline_allowed(user, pipeline):
+                        # the CRM default points at a pipeline this person cannot use: start in their own
+                        mine = Pipeline.objects.filter(pk__in=rbac.pipeline_ids(user), is_active=True).order_by('order', 'id')
+                        pipeline = next((p for p in mine if pipelines.first_stage(p) is not None), pipeline)
+                    if stage is None:
+                        stage = pipelines.first_stage(pipeline)
+                        if stage is None:
+                            raise serializers.ValidationError({'pipeline_id': f"Pipeline '{pipeline.name}' has no stages yet. Add a stage first."})
+                        data['stage'] = stage
             if user is not None and not rbac.pipeline_allowed(user, pipeline):
                 raise serializers.ValidationError({'pipeline_id': f"You do not have access to the pipeline '{pipeline.name}'."})
             data['pipeline'] = pipeline
@@ -730,7 +807,14 @@ class LeadSerializer(serializers.ModelSerializer):
             return
         wanted = data.pop('pipeline', None)
         if wanted is not None and wanted.id != instance.pipeline_id:
-            raise serializers.ValidationError({'pipeline_id': 'A lead stays in its pipeline. An Admin can move it with "Change pipeline".'})
+            raise serializers.ValidationError({'pipeline_id': 'A lead stays in its pipeline. An Admin can move it with "Move to another campaign".'})
+        new_campaign = data.get('campaign')
+        if new_campaign is not None and new_campaign.id != instance.campaign_id:
+            theirs = pipelines.campaign_pipeline(new_campaign)
+            if theirs.id != instance.pipeline_id:
+                raise serializers.ValidationError({'campaign': (
+                    f"Campaign '{new_campaign.name}' uses the pipeline '{theirs.name}' and this lead is in "
+                    f"'{instance.pipeline.name}'. An Admin can move the lead to that campaign with \"Move to another campaign\".")})
         if stage is not None and stage.pipeline_ref_id != instance.pipeline_id:
             raise serializers.ValidationError({'stage': f"The stage '{stage.name}' is not in this lead's pipeline ({instance.pipeline.name})."})
 

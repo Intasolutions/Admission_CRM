@@ -257,8 +257,10 @@ def copy_attachments(source, new, mapping):
     {old stage id: new stage} so "required from stage" points at the copy's own stage."""
     for link in PipelineField.objects.filter(pipeline=source).order_by('order', 'id'):
         target = mapping.get(link.required_from_stage_id)
+        # "required from a stage" whose stage was not copied (a pipeline made from some of the stages) becomes optional
+        required = link.required and not (link.required_from_stage_id and target is None)
         PipelineField.objects.create(
-            pipeline=new, field_id=link.field_id, order=link.order, section=link.section, required=link.required,
+            pipeline=new, field_id=link.field_id, order=link.order, section=link.section, required=required,
             required_from_stage=target, on_website=link.on_website)
 
 

@@ -282,14 +282,19 @@ class NewLeadPipelineTests(RulesBase):
         lead = Lead.objects.get(pk=r.json()['id'])
         self.assertEqual((lead.pipeline_id, lead.stage_id), (self.p1.id, self.st['New Lead'].id))
 
-    def test_the_form_choice_beats_the_campaign_which_beats_the_default(self):
+    def test_the_campaign_decides_the_pipeline_and_a_different_choice_is_refused(self):
         campaign = Campaign.objects.create(name='Diploma push', default_pipeline=self.p2)
         r = self.api(self.admin, 'post', '/api/leads/', {'name': 'B', 'phone': '9320000002', 'campaign': campaign.id})
         self.assertEqual(r.status_code, 201, r.content)
         lead = Lead.objects.get(pk=r.json()['id'])
         self.assertEqual((lead.pipeline_id, lead.stage_id), (self.p2.id, self.st2['Enquiry'].id))
-        r = self.api(self.admin, 'post', '/api/leads/', {'name': 'C', 'phone': '9320000003', 'campaign': campaign.id, 'pipeline_id': self.p1.id})
-        self.assertEqual(Lead.objects.get(pk=r.json()['id']).pipeline_id, self.p1.id)
+        # the same pipeline named on the form is fine; another one is refused (a lead stays linked to its campaign)
+        r = self.api(self.admin, 'post', '/api/leads/', {'name': 'C', 'phone': '9320000003', 'campaign': campaign.id, 'pipeline_id': self.p2.id})
+        self.assertEqual(r.status_code, 201, r.content)
+        r = self.api(self.admin, 'post', '/api/leads/', {'name': 'C2', 'phone': '9320000013', 'campaign': campaign.id, 'pipeline_id': self.p1.id})
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('pipeline_id', r.json())
+        self.assertFalse(Lead.objects.filter(name='C2').exists())
 
     def test_a_marketer_adding_to_a_campaign_follows_its_pipeline(self):
         campaign = Campaign.objects.create(name='Diploma push', default_pipeline=self.p2)
@@ -313,9 +318,10 @@ class NewLeadPipelineTests(RulesBase):
         self.p2.save()
         r = self.api(self.admin, 'post', '/api/leads/', {'name': 'F', 'phone': '9320000007', 'pipeline_id': self.p2.id})
         self.assertEqual(r.status_code, 400, r.content)
-        campaign = Campaign.objects.create(name='Old push', default_pipeline=self.p2)       # its default is skipped quietly
+        campaign = Campaign.objects.create(name='Old push', default_pipeline=self.p2)       # older data: a campaign on an archived pipeline
         r = self.api(self.admin, 'post', '/api/leads/', {'name': 'G', 'phone': '9320000008', 'campaign': campaign.id})
-        self.assertEqual(Lead.objects.get(pk=r.json()['id']).pipeline_id, self.p1.id)
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('archived', str(r.json()))
 
     def test_a_pipeline_with_no_stages_says_so(self):
         empty = Pipeline.objects.create(name='Empty', order=3)
@@ -323,13 +329,17 @@ class NewLeadPipelineTests(RulesBase):
         self.assertEqual(r.status_code, 400, r.content)
         self.assertIn('no stages', str(r.json()))
 
-    def test_changing_the_campaign_of_a_lead_leaves_its_pipeline(self):
+    def test_changing_the_campaign_of_a_lead_never_changes_its_pipeline(self):
         lead = self.make_lead('Camp', '9320000010')
-        campaign = Campaign.objects.create(name='Diploma push', default_pipeline=self.p2)
-        r = self.api(self.admin, 'patch', f'/api/leads/{lead.id}/', {'campaign': campaign.id})
+        other = Campaign.objects.create(name='Diploma push', default_pipeline=self.p2)
+        r = self.api(self.admin, 'patch', f'/api/leads/{lead.id}/', {'campaign': other.id})
+        self.assertEqual(r.status_code, 400, r.content)            # another pipeline: only "Move to another campaign" can do it
+        self.assertIn('campaign', r.json())
+        same = Campaign.objects.create(name='Admissions push', default_pipeline=self.p1)
+        r = self.api(self.admin, 'patch', f'/api/leads/{lead.id}/', {'campaign': same.id})
         self.assertEqual(r.status_code, 200, r.content)
         lead.refresh_from_db()
-        self.assertEqual((lead.campaign_id, lead.pipeline_id), (campaign.id, self.p1.id))
+        self.assertEqual((lead.campaign_id, lead.pipeline_id), (same.id, self.p1.id))
 
     def test_the_list_filters_by_pipeline_and_the_export_names_it(self):
         mine = self.make_lead('InP1', '9320000011')

@@ -8,7 +8,7 @@ from django.db.models import Max, Q
 from rest_framework.exceptions import ValidationError
 
 from . import pipeline_fields
-from .models import LeadStage, Pipeline, default_pipeline_id
+from .models import Lead, LeadStage, Pipeline, default_pipeline_id
 from .rbac import EXIT_KINDS
 
 STAGE_COPY_FIELDS = ('name', 'color', 'order', 'is_final', 'probability', 'kind', 'pipeline',
@@ -34,12 +34,20 @@ def resolve_pipeline(explicit=None, campaign=None, course=None):
     return Pipeline.objects.get(pk=default_pipeline_id())
 
 
+def campaign_pipeline(campaign):
+    """The pipeline a campaign's leads live in (the CRM's default pipeline for an old campaign that names none)."""
+    return campaign.default_pipeline or Pipeline.objects.get(pk=default_pipeline_id())
+
+
+def _first_of(stages):
+    """The first open stage worked by Sales (or by nobody in particular) of an ordered list of stages, else the very first."""
+    # `s.pipeline` below is the old TEAM field of the stage
+    return next((s for s in stages if s.kind == 'open' and s.pipeline in ('sales', 'none')), None) or (stages[0] if stages else None)
+
+
 def first_stage(pipeline):
     """Where a new lead starts: the first open stage worked by Sales (or by nobody in particular), else the very first stage."""
-    stages = LeadStage.objects.filter(pipeline_ref=pipeline)
-    # `pipeline__in` below is the old TEAM field of the stage
-    return (stages.filter(pipeline__in=['sales', 'none'], kind='open').order_by('order', 'id').first()
-            or stages.order_by('order', 'id').first())
+    return _first_of(list(LeadStage.objects.filter(pipeline_ref=pipeline).order_by('order', 'id')))
 
 
 def next_open_stage(stage):
@@ -53,26 +61,78 @@ def next_open_stage(stage):
             .exclude(kind__in=EXIT_KINDS).order_by('order', 'id').first())
 
 
-def stage_for_move(old_stage, target_pipeline):
+def same_name(a, b):
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def stage_for_move(old_stage, target_pipeline, stages=None):
     """A sensible landing stage in `target_pipeline` for a lead moved from `old_stage`: the same kind of exit stage
-    for Lost / Next intake / Domestic, otherwise the first stage."""
-    if old_stage is not None and old_stage.kind in EXIT_KINDS:
-        return LeadStage.objects.filter(pipeline_ref=target_pipeline, kind=old_stage.kind).order_by('order', 'id').first()
-    return first_stage(target_pipeline)
+    for Lost / Next intake / Domestic; else the stage with the same name and kind (a pipeline made from the old stages
+    keeps the names, so the lead stays where it was); else the first stage. `stages` = the target's stages in order,
+    when the caller moves many leads and has them already."""
+    if stages is None:
+        stages = list(LeadStage.objects.filter(pipeline_ref=target_pipeline).order_by('order', 'id'))
+    if old_stage is not None:
+        if old_stage.kind in EXIT_KINDS:
+            return next((s for s in stages if s.kind == old_stage.kind), None)
+        match = next((s for s in stages if s.kind == old_stage.kind and same_name(s.name, old_stage.name)), None)
+        if match is not None:
+            return match
+    return _first_of(stages)
 
 
 def next_order():
     return (Pipeline.objects.aggregate(m=Max('order'))['m'] or 0) + 1
 
 
-def copy_pipeline(source, name, description=None):
+def chosen_stages(source, stages):
+    """`stages` = [{"id": a stage of `source`, "name"?: new name}, ...] in the wanted order -> [(stage, name)].
+    Lost / Next intake / Domestic always come along (the rules need them), at the end. Needs at least one open stage."""
+    source_stages = list(LeadStage.objects.filter(pipeline_ref=source).order_by('order', 'id'))
+    by_id = {s.id: s for s in source_stages}
+    if not isinstance(stages, list):
+        raise ValidationError({'stages': 'Send the stages as a list.'})
+    chosen, seen = [], set()
+    for item in stages:
+        raw = item.get('id') if isinstance(item, dict) else item
+        try:
+            stage = by_id.get(int(raw))
+        except (TypeError, ValueError):
+            stage = None
+        if stage is None:
+            raise ValidationError({'stages': f"Choose stages of '{source.name}' only."})
+        if stage.id in seen:
+            continue
+        seen.add(stage.id)
+        label = str((item.get('name') if isinstance(item, dict) else '') or stage.name).strip()[:100]
+        chosen.append((stage, label or stage.name))
+    chosen += [(s, s.name) for s in source_stages if s.kind in EXIT_KINDS and s.id not in seen]
+    if not any(s.kind == 'open' for s, _ in chosen):
+        raise ValidationError({'stages': 'Tick at least one open stage, so new leads have somewhere to start.'})
+    names = [label.casefold() for _, label in chosen]
+    if len(set(names)) != len(names):
+        raise ValidationError({'stages': 'Two stages have the same name. Give each stage its own name.'})
+    return chosen
+
+
+def copy_pipeline(source, name, description=None, stages=None):
     """A new pipeline that starts as a copy of `source`: same stages (types, teams, words for partners and students).
-    Its fields (order, sections, required, required-from-stage) are copied too."""
+    Its fields (order, sections, required, required-from-stage) are copied too. `stages` (see chosen_stages) copies
+    only the stages the owner ticked, in the order and with the names given."""
+    picked = chosen_stages(source, stages) if stages is not None else None
     new = Pipeline.objects.create(name=name, description=source.description if description is None else description,
                                   order=next_order())
     mapping = {}
-    for stage in LeadStage.objects.filter(pipeline_ref=source).order_by('order', 'id'):
+    if picked is None:
+        picked = [(s, s.name) for s in LeadStage.objects.filter(pipeline_ref=source).order_by('order', 'id')]
+        keep_order = True
+    else:
+        keep_order = False
+    for position, (stage, label) in enumerate(picked, start=1):
         values = {f: getattr(stage, f) for f in STAGE_COPY_FIELDS}
+        values['name'] = label
+        if not keep_order:
+            values['order'] = position
         mapping[stage.id] = LeadStage.objects.create(pipeline_ref=new, **values)
     pipeline_fields.copy_attachments(source, new, mapping)
     return new
@@ -103,4 +163,13 @@ def health(pipeline):
         add('warning', 'Paperwork stages but no Handoff stage, so Sales cannot hand a lead over.')
     if 'handoff' in kinds and 'paperwork' not in teams:
         add('warning', 'A Handoff stage but no Paperwork stages after it.')
+    # Leads and their campaign should share one pipeline; older leads may not (never blocked, only reported)
+    elsewhere = (Lead.objects.filter(campaign__default_pipeline=pipeline).exclude(pipeline=pipeline).count())
+    if elsewhere:
+        add('info', f"{elsewhere} lead(s) of campaigns that use this pipeline are in another pipeline. "
+                    "An Admin can fix them one by one with \"Move to another campaign\" on the lead page.")
+    away = (Lead.objects.filter(pipeline=pipeline, campaign__isnull=False, campaign__default_pipeline__isnull=False)
+            .exclude(campaign__default_pipeline=pipeline).count())
+    if away:
+        add('info', f"{away} lead(s) in this pipeline belong to a campaign that uses another pipeline.")
     return out + pipeline_fields.health(pipeline)

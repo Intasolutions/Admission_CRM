@@ -31,7 +31,7 @@ from .models import (
     Pipeline, PipelineField, IncentiveAccrual,
 )
 from .models_integrations import IntegrationSetting
-from . import pipeline_fields, pipelines, rbac
+from . import campaign_moves, pipeline_fields, pipelines, rbac
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
 from .rbac import (
     CLOSED_KINDS, EXIT_KINDS, can_work_on_lead, has_perm, is_admin, lead_scope, lead_scope_q,
@@ -241,7 +241,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'pipeline_stats': AnyOf('dashboard.view', 'pipeline.view', 'reports.view'),
         'audit_logs': 'leads.view',
         'export_csv': 'leads.export',
-        'change_pipeline': 'leads.change_pipeline',
+        'change_pipeline': 'leads.change_pipeline', 'move_campaign': 'leads.change_pipeline',
     }
 
     # ── Querysets ─────────────────────────────────────────────────────────────
@@ -319,7 +319,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         params = self.request.query_params
         queryset = self.apply_filters(self.scoped_queryset())
         queryset = queryset.select_related(
-            'stage', 'pipeline', 'campaign', 'assigned_to__profile__role', 'last_contacted_by', 'created_by',
+            'stage', 'pipeline', 'campaign__default_pipeline', 'assigned_to__profile__role', 'last_contacted_by', 'created_by',
         ).prefetch_related('custom_values__field', 'call_records__user')
 
         # Follow-up state as correlated EXISTS subqueries: no joins, so no duplicated rows
@@ -654,65 +654,104 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='change_pipeline')
     def change_pipeline(self, request, pk=None):
-        """Move a lead to another pipeline (needs leads.change_pipeline, Admin by default). Body:
-        ``{"pipeline_id", "reason", "stage"?}``. The lead lands on `stage` (a stage of the new pipeline), else on the
-        same kind of exit stage / the first stage. The old and new pipeline and the reason are written to its history.
-        A converted lead (seat confirmed, commission calculated, student login) cannot move."""
+        """Move a lead that has NO campaign to another pipeline (needs leads.change_pipeline, Admin by default). Body:
+        ``{"pipeline_id", "reason", "stage"?}``. A lead with a campaign follows its campaign's pipeline: it moves with
+        "move_campaign" instead. The lead lands on `stage` (a stage of the new pipeline), else on the stage with the same
+        name and type, the same kind of exit stage, or the first stage. The old and new pipeline and the reason are written
+        to its history. A converted lead (seat confirmed, commission calculated, student login) cannot move."""
         lead = self.get_object()
-        if not can_work_on_lead(request.user, lead):
-            raise PermissionDenied('You cannot work on this lead.')
-        assert_lead_open(request.user, lead)
-        reason = str(request.data.get('reason') or '').strip()
-        if not reason:
-            raise ValidationError({'reason': 'Write why this lead is moving to another pipeline.'})
         try:
             target = Pipeline.objects.get(pk=request.data.get('pipeline_id'))
         except (Pipeline.DoesNotExist, TypeError, ValueError):
             raise ValidationError({'pipeline_id': 'Choose the pipeline to move this lead to.'})
         if target.pk == lead.pipeline_id:
             raise ValidationError({'pipeline_id': 'This lead is already in that pipeline.'})
+        if lead.campaign_id and pipelines.campaign_pipeline(lead.campaign).pk != target.pk:
+            raise ValidationError({'pipeline_id': (
+                f"This lead belongs to campaign '{lead.campaign.name}', which uses the pipeline "
+                f"'{pipelines.campaign_pipeline(lead.campaign).name}'. Use \"Move to another campaign\" to move the lead "
+                "to a campaign that uses the pipeline you want.")})
+        return self._move_lead(request, lead, target)
+
+    @action(detail=True, methods=['post'], url_path='move_campaign')
+    def move_campaign(self, request, pk=None):
+        """Move a lead to another campaign, and into that campaign's pipeline (needs leads.change_pipeline, Admin by
+        default). Body: ``{"campaign_id", "reason", "stage"?}``. Everything `change_pipeline` says applies."""
+        lead = self.get_object()
+        try:
+            campaign = Campaign.objects.select_related('default_pipeline').get(pk=request.data.get('campaign_id'))
+        except (Campaign.DoesNotExist, TypeError, ValueError):
+            raise ValidationError({'campaign_id': 'Choose the campaign to move this lead to.'})
+        target = pipelines.campaign_pipeline(campaign)
+        if campaign.pk == lead.campaign_id and target.pk == lead.pipeline_id:
+            raise ValidationError({'campaign_id': 'This lead is already in that campaign and its pipeline.'})
+        return self._move_lead(request, lead, target, campaign)
+
+    def _move_lead(self, request, lead, target, campaign=None):
+        """The one place a lead changes pipeline and/or campaign by hand (see change_pipeline and move_campaign)."""
+        if not can_work_on_lead(request.user, lead):
+            raise PermissionDenied('You cannot work on this lead.')
+        assert_lead_open(request.user, lead)
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            raise ValidationError({'reason': 'Write why this lead is moving.'})
         pipelines.active_pipeline_or_error(target)
+        if not rbac.pipeline_allowed(request.user, target):
+            raise ValidationError({'pipeline_id': f"You do not have access to the pipeline '{target.name}'."})
 
-        old_stage, old_pipeline = lead.stage, lead.pipeline
+        old_stage, old_pipeline, old_campaign = lead.stage, lead.pipeline, lead.campaign
         if old_stage is not None and old_stage.kind in ('won', 'closed'):
-            raise ValidationError('A converted lead stays in its pipeline: its seat and commission are already recorded.')
+            raise ValidationError('A converted lead stays in its pipeline and campaign: its seat and commission are already recorded.')
         if IncentiveAccrual.objects.filter(lead=lead, reversed_at__isnull=True).exists():
-            raise ValidationError('Commission has been calculated for this lead, so it stays in its pipeline.')
+            raise ValidationError('Commission has been calculated for this lead, so it stays in its pipeline and campaign.')
         if hasattr(lead, 'student_account'):
-            raise ValidationError('This student already has a login, so the lead stays in its pipeline.')
+            raise ValidationError('This student already has a login, so the lead stays in its pipeline and campaign.')
 
-        raw_stage = request.data.get('stage')
-        if raw_stage in (None, '', 'null'):
-            stage = pipelines.stage_for_move(old_stage, target)
-            if stage is None:
-                kind = old_stage.kind.replace('_', ' ') if old_stage is not None and old_stage.kind in EXIT_KINDS else 'starting'
-                raise ValidationError({'stage': f"Pipeline '{target.name}' has no {kind} stage to put this lead in. Add one in Settings first."})
-        else:
-            try:
-                stage = LeadStage.objects.filter(pk=int(raw_stage), pipeline_ref=target).first()
-            except (TypeError, ValueError):
-                stage = None
-            if stage is None:
-                raise ValidationError({'stage': f"Choose a stage of '{target.name}'."})
-            if stage.kind in ('won', 'closed', 'handoff') or (
-                    stage.kind in EXIT_KINDS and (old_stage is None or old_stage.kind != stage.kind)):
-                raise ValidationError({'stage': 'Choose an open stage. Converted, hand-off and Lost stages are reached the normal way.'})
+        moving = target.pk != lead.pipeline_id
+        stage = old_stage
+        if moving:
+            raw_stage = request.data.get('stage')
+            if raw_stage in (None, '', 'null'):
+                stage = pipelines.stage_for_move(old_stage, target)
+                if stage is None:
+                    kind = old_stage.kind.replace('_', ' ') if old_stage is not None and old_stage.kind in EXIT_KINDS else 'starting'
+                    raise ValidationError({'stage': f"Pipeline '{target.name}' has no {kind} stage to put this lead in. Add one in Settings first."})
+            else:
+                try:
+                    stage = LeadStage.objects.filter(pk=int(raw_stage), pipeline_ref=target).first()
+                except (TypeError, ValueError):
+                    stage = None
+                if stage is None:
+                    raise ValidationError({'stage': f"Choose a stage of '{target.name}'."})
+                if stage.kind in ('won', 'closed', 'handoff') or (
+                        stage.kind in EXIT_KINDS and (old_stage is None or old_stage.kind != stage.kind)):
+                    raise ValidationError({'stage': 'Choose an open stage. Converted, hand-off and Lost stages are reached the normal way.'})
+        relinking = campaign is not None and campaign.pk != lead.campaign_id
 
         with transaction.atomic():
             lead._audit_user = request.user       # the pre_save signal writes the "Stage Changed" row
             lead.pipeline = target
             lead.stage = stage
-            lead.save(update_fields=['pipeline', 'stage', 'updated_at'])
-            LeadAuditLog.objects.create(
-                lead=lead, user=request.user, action='Pipeline Changed',
-                old_value=f"{old_pipeline.name} / {old_stage.name if old_stage else 'No stage'}",
-                new_value=f"{target.name} / {stage.name}. Reason: {reason}")
-            hidden = LeadCustomFieldValue.objects.filter(lead=lead).exclude(value='').exclude(
-                field_id__in=[spec.field.id for spec in pipeline_fields.specs_for(target.id)]).count()
-            Activity.objects.create(
-                lead=lead, user=request.user, activity_type='task',
-                note=f"Moved from pipeline '{old_pipeline.name}' to '{target.name}' (now in stage '{stage.name}'). Reason: {reason}"
-                     + (f" {hidden} saved detail(s) are kept but hidden, because the new pipeline does not use those fields." if hidden else ''))
+            if relinking:
+                lead.campaign = campaign
+            lead.save(update_fields=['pipeline', 'stage', 'campaign', 'updated_at'])
+            notes = []
+            if moving:
+                LeadAuditLog.objects.create(
+                    lead=lead, user=request.user, action='Pipeline Changed',
+                    old_value=f"{old_pipeline.name} / {old_stage.name if old_stage else 'No stage'}",
+                    new_value=f"{target.name} / {stage.name}. Reason: {reason}")
+                hidden = LeadCustomFieldValue.objects.filter(lead=lead).exclude(value='').exclude(
+                    field_id__in=[spec.field.id for spec in pipeline_fields.specs_for(target.id)]).count()
+                notes.append(f"Moved from pipeline '{old_pipeline.name}' to '{target.name}' (now in stage '{stage.name}')."
+                             + (f" {hidden} saved detail(s) are kept but hidden, because the new pipeline does not use those fields." if hidden else ''))
+            if relinking:
+                LeadAuditLog.objects.create(
+                    lead=lead, user=request.user, action='Campaign Changed',
+                    old_value=old_campaign.name if old_campaign else 'None', new_value=f"{campaign.name}. Reason: {reason}")
+                notes.append(f"Moved from campaign '{old_campaign.name if old_campaign else 'none'}' to '{campaign.name}'.")
+            Activity.objects.create(lead=lead, user=request.user, activity_type='task',
+                                    note=' '.join(notes) + f" Reason: {reason}")
         return Response(LeadSerializer(Lead.objects.get(pk=lead.pk), context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'], url_path='create_student_login')
@@ -906,6 +945,10 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 explicit = Pipeline.objects.get(pk=int(raw))
             except (TypeError, ValueError, Pipeline.DoesNotExist):
                 raise ValidationError({'pipeline_id': 'Choose a pipeline from the list.'})
+        if campaign is not None and explicit is not None and explicit.pk != pipelines.campaign_pipeline(campaign).pk:
+            raise ValidationError({'pipeline_id': (
+                f"Campaign '{campaign.name}' uses the pipeline '{pipelines.campaign_pipeline(campaign).name}', so its leads "
+                f"cannot go into '{explicit.name}'. Leave the pipeline empty or choose another campaign.")})
         pipeline = pipelines.resolve_pipeline(explicit, campaign)
         if not rbac.pipeline_allowed(request.user, pipeline):
             raise ValidationError({'pipeline_id': f"You do not have access to the pipeline '{pipeline.name}'."})
@@ -1267,7 +1310,7 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 'fields': AUTHENTICATED}
 
     def get_queryset(self):
-        queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True))
+        queryset = Pipeline.objects.annotate(stage_total=Count('stages', distinct=True)).prefetch_related('campaigns')
         if has_perm(self.request.user, 'settings.stages'):
             queryset = queryset.annotate(lead_total=Count('leads', distinct=True))
         else:
@@ -1279,6 +1322,9 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.is_default:
             raise ValidationError('The default pipeline cannot be deleted. Make another pipeline the default first.')
+        used = list(instance.campaigns.values_list('name', flat=True)[:3])
+        if used:
+            raise ValidationError('These campaigns use this pipeline: ' + ', '.join(used) + '. Change their pipeline first.')
         if instance.leads.exists():
             raise ValidationError('This pipeline has leads. Archive it instead of deleting it, so their history stays readable.')
         with transaction.atomic():
@@ -1288,7 +1334,9 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='copy')
     def duplicate(self, request, pk=None):
-        """A new pipeline that starts as a copy of this one (its stages, and its fields once those exist). Body: ``{"name"}``."""
+        """A new pipeline that starts as a copy of this one (its stages and fields). Body: ``{"name"}``, and optionally
+        ``"stages": [{"id": a stage of this pipeline, "name"?: new name}, ...]`` to copy only some stages, in that order
+        (Lost / Next intake / Domestic always come along)."""
         source = self.get_object()
         name = str(request.data.get('name') or '').strip()
         if not name:
@@ -1296,7 +1344,7 @@ class PipelineViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if Pipeline.objects.filter(name__iexact=name).exists():
             raise ValidationError({'name': 'A pipeline with this name already exists.'})
         with transaction.atomic():
-            new = pipelines.copy_pipeline(source, name)
+            new = pipelines.copy_pipeline(source, name, stages=request.data.get('stages'))
         return Response(self.get_serializer(Pipeline.objects.annotate(
             stage_total=Count('stages', distinct=True), lead_total=Count('leads', distinct=True)).get(pk=new.pk)).data, status=201)
 
@@ -1632,12 +1680,49 @@ class CampaignViewSet(RBACViewMixin, viewsets.ModelViewSet):
         'list': AnyOf('campaigns.view', 'leads.view'), 'retrieve': AnyOf('campaigns.view', 'leads.view'),
         'create': 'campaigns.create', 'update': 'campaigns.edit', 'partial_update': 'campaigns.edit',
         'destroy': 'campaigns.delete',
+        'change_pipeline': 'leads.change_pipeline',
     }
 
     def get_queryset(self):
         # Everyone can see campaigns (filters, lead forms); only admins manage them
-        return (Campaign.objects.annotate(lead_total=Count('leads'))
+        # (leads in another pipeline than their campaign's are counted with < and > because a negated join would split the count)
+        elsewhere = Q(leads__pipeline_id__lt=F('default_pipeline_id')) | Q(leads__pipeline_id__gt=F('default_pipeline_id'))
+        return (Campaign.objects.annotate(lead_total=Count('leads'), mismatch_total=Count('leads', filter=elsewhere))
+                .select_related('default_pipeline')
                 .prefetch_related('assigned_users__profile__role').order_by('id'))
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['pipeline_stats'] = {
+            'stages': dict(LeadStage.objects.values_list('pipeline_ref_id').annotate(n=Count('id'))),
+            'campaigns': dict(Campaign.objects.values_list('default_pipeline_id').annotate(n=Count('id'))),
+        }
+        return context
+
+    @action(detail=True, methods=['post'], url_path='change_pipeline')
+    def change_pipeline(self, request, pk=None):
+        """Connect the campaign to another pipeline and move its leads along (Admin by default). Body:
+        ``{"pipeline_id", "reason", "dry_run"?}``. With ``dry_run`` nothing changes and the answer says what WOULD happen
+        (how many leads move, from which stage to which, how many converted leads stay). Without it the campaign and its
+        leads move in one step, all or nothing, with a history line on every lead. A campaign without leads is simply
+        pointed at the pipeline."""
+        campaign = self.get_object()
+        try:
+            target = Pipeline.objects.get(pk=request.data.get('pipeline_id'))
+        except (Pipeline.DoesNotExist, TypeError, ValueError):
+            raise ValidationError({'pipeline_id': 'Choose the pipeline for this campaign.'})
+        if not rbac.pipeline_allowed(request.user, target):
+            raise ValidationError({'pipeline_id': f"You do not have access to the pipeline '{target.name}'."})
+        dry = str(request.data.get('dry_run', '')).lower() in ('true', '1', 'yes')
+        summary = campaign_moves.preview(campaign, target)
+        if dry:
+            return Response(summary)
+        if target.pk == campaign.default_pipeline_id and not summary['will_move']:
+            raise ValidationError({'pipeline_id': 'This campaign already uses that pipeline and all its leads are in it.'})
+        reason = str(request.data.get('reason') or '').strip()
+        result = campaign_moves.apply(campaign, target, request.user, reason)
+        campaign = self.get_queryset().get(pk=campaign.pk)
+        return Response({**result, 'campaign': self.get_serializer(campaign).data})
 
 
 class LeadDocumentViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSet):

@@ -109,10 +109,21 @@ class Campaign(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     collect_demographics = models.BooleanField(default=True)
     # New leads of this campaign start in this pipeline unless the form says otherwise (empty = the default pipeline)
+    # The campaign's pipeline: its leads live in it and use its stages and fields (several campaigns may share one).
+    # The name says "default" for historical reasons only; the API still calls it default_pipeline_id.
     default_pipeline = models.ForeignKey('Pipeline', on_delete=models.SET_NULL, null=True, blank=True, related_name='campaigns')
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        # A campaign always has a pipeline; old code that does not name one gets the CRM's default pipeline
+        if self.default_pipeline_id is None:
+            self.default_pipeline_id = default_pipeline_id()
+            update_fields = kwargs.get('update_fields')
+            if update_fields is not None and 'default_pipeline' not in update_fields:
+                kwargs['update_fields'] = list(update_fields) + ['default_pipeline']
+        super().save(*args, **kwargs)
 
 class Lead(models.Model):
     name = models.CharField(max_length=255)
