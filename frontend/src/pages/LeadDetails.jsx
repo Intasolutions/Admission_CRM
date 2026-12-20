@@ -1475,6 +1475,8 @@ const LeadDetails = () => {
                           email: { color: '#6366f1', icon: MailCheck, label: 'Email Outreach' },
                           meeting: { color: '#10b981', icon: Calendar, label: 'Meeting' },
                           task: { color: '#f59e0b', icon: CheckCircle2, label: 'Note' },
+                          note: { color: '#f59e0b', icon: CheckCircle2, label: 'Note' },
+                          whatsapp: { color: '#16a34a', icon: MailCheck, label: 'WhatsApp' },
                           document: { color: '#2563eb', icon: FileText, label: 'Document Uploaded' }
                         }[item.activity_type || 'document'] || { color: 'var(--text-secondary)', icon: FileText, label: 'Update' };
 

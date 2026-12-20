@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .models import Activity, LeadHandoff, Reminder, SalesTarget
 from .sales_app import period_start
@@ -226,3 +227,151 @@ class TeamActivityTests(SalesAppBase):
         for i in range(5):
             make_user(f'extra{i}', 'sales')
         self.assertEqual(queries(), base)
+
+
+class PhoneListTests(SalesAppBase):
+    """A1: what the phone's Leads tab needs: the next follow-up per lead, one-tap lists and sorting."""
+
+    def rows(self, user, query=''):
+        r = self.as_user(user).get(f'/api/leads/?no_pagination=true{query}')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def ids(self, user, query=''):
+        return [row['id'] for row in self.rows(user, query)]
+
+    def test_each_lead_row_carries_its_next_follow_up(self):
+        lead = self.make_lead('Asha', '9640000001', stage='S1', assigned_to=self.sales1)
+        later = self.remind(lead, self.sales1, timedelta(days=5))
+        sooner = self.remind(lead, self.sales1, timedelta(days=2))
+        self.remind(lead, self.sales1, timedelta(days=1), status='completed')
+        shown = parse_datetime(self.rows(self.sales1)[0]['next_followup_at'])
+        self.assertEqual(shown, sooner.scheduled_at)
+        self.assertNotEqual(shown, later.scheduled_at)
+
+    def test_a_lead_with_no_follow_up_shows_none(self):
+        self.make_lead('Bare', '9640000002', stage='S1', assigned_to=self.sales1)
+        self.assertIsNone(self.rows(self.sales1)[0]['next_followup_at'])
+
+    def test_an_overdue_follow_up_is_still_the_next_one(self):
+        lead = self.make_lead('Late', '9640000003', stage='S1', assigned_to=self.sales1)
+        late = self.remind(lead, self.sales1, timedelta(days=-2))
+        self.remind(lead, self.sales1, timedelta(days=3))
+        self.assertEqual(parse_datetime(self.rows(self.sales1)[0]['next_followup_at']), late.scheduled_at)
+        self.assertEqual(self.ids(self.sales1, '&quick=overdue'), [lead.id])
+
+    def test_quick_overdue_lists_only_leads_with_a_late_follow_up(self):
+        late = self.make_lead('Late', '9640000004', stage='S1', assigned_to=self.sales1)
+        ok = self.make_lead('Fine', '9640000005', stage='S1', assigned_to=self.sales1)
+        done = self.make_lead('Done', '9640000006', stage='S1', assigned_to=self.sales1)
+        self.remind(late, self.sales1, timedelta(days=-1))
+        self.remind(ok, self.sales1, timedelta(days=4))
+        self.remind(done, self.sales1, timedelta(days=-1), status='completed')
+        self.assertEqual(self.ids(self.sales1, '&quick=overdue'), [late.id])
+
+    def test_quick_today_lists_follow_ups_still_to_come_today(self):
+        now = timezone.now()
+        tonight = max(now + timedelta(minutes=1), period_start('day', now) + timedelta(hours=23, minutes=58))
+        today = self.make_lead('Today', '9640000007', stage='S1', assigned_to=self.sales1)
+        other = self.make_lead('Later', '9640000008', stage='S1', assigned_to=self.sales1)
+        Reminder.objects.create(lead=today, user=self.sales1, scheduled_at=tonight, status='pending')
+        self.remind(other, self.sales1, timedelta(days=3))
+        self.assertEqual(self.ids(self.sales1, '&quick=today'), [today.id])
+
+    def test_quick_never_called_and_no_follow_up(self):
+        never = self.make_lead('Never', '9640000009', stage='S1', assigned_to=self.sales1)
+        called = self.make_lead('Called', '9640000010', stage='S1', assigned_to=self.sales1, last_contacted_at=timezone.now())
+        self.remind(never, self.sales1, timedelta(days=2))
+        self.assertEqual(self.ids(self.sales1, '&quick=never_called'), [never.id])
+        self.assertEqual(self.ids(self.sales1, '&quick=no_followup'), [called.id])
+
+    def test_sorting_by_next_call_puts_the_soonest_first_and_leads_without_one_last(self):
+        a = self.make_lead('A', '9640000011', stage='S1', assigned_to=self.sales1)
+        b = self.make_lead('B', '9640000012', stage='S1', assigned_to=self.sales1)
+        c = self.make_lead('C', '9640000013', stage='S1', assigned_to=self.sales1)
+        self.remind(a, self.sales1, timedelta(days=5))
+        self.remind(b, self.sales1, timedelta(days=1))
+        self.assertEqual(self.ids(self.sales1, '&sort=next_call'), [b.id, a.id, c.id])
+
+    def test_the_quick_lists_never_show_a_lead_the_person_may_not_see(self):
+        # a Sales rep sees only the leads assigned to them (and the shared queue), whatever the filter says
+        mine = self.make_lead('Mine', '9640000014', stage='S1', assigned_to=self.sales1)
+        theirs = self.make_lead('Theirs', '9640000015', stage='S1', assigned_to=self.sales2)
+        self.assertEqual(self.ids(self.sales1, '&quick=never_called'), [mine.id])
+        self.assertNotIn(theirs.id, self.ids(self.sales1, f'&quick=never_called&assigned_to={self.sales2.id}'))
+
+    def test_a_filter_does_not_add_queries_per_lead(self):
+        for i in range(3):
+            lead = self.make_lead(f'L{i}', f'96500000{i:02d}', stage='S1', assigned_to=self.sales1)
+            self.remind(lead, self.sales1, timedelta(days=i - 1))
+        def queries():
+            with CaptureQueriesContext(connection) as ctx:
+                self.rows(self.sales1, '&quick=overdue&sort=next_call')
+            return len(ctx)
+        base = queries()
+        for i in range(5):
+            lead = self.make_lead(f'M{i}', f'96600000{i:02d}', stage='S1', assigned_to=self.sales1)
+            self.remind(lead, self.sales1, timedelta(days=-1))
+        self.assertEqual(queries(), base)
+
+
+class MyFollowUpsTests(SalesAppBase):
+    def get(self, user):
+        r = self.as_user(user).get('/api/my-followups/')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def test_three_lists_overdue_today_and_coming_up(self):
+        lead = self.make_lead('Asha', '9660000001', stage='S1', assigned_to=self.sales1)
+        now = timezone.now()
+        tonight = max(now + timedelta(minutes=1), period_start('day', now) + timedelta(hours=23, minutes=58))
+        late = self.remind(lead, self.sales1, timedelta(days=-2), note='call back')
+        today = Reminder.objects.create(lead=lead, user=self.sales1, scheduled_at=tonight, status='pending')
+        later = self.remind(lead, self.sales1, timedelta(days=4))
+        self.remind(lead, self.sales1, timedelta(days=-5), status='completed')
+        data = self.get(self.sales1)
+        self.assertEqual([r['id'] for r in data['overdue']], [late.id])
+        self.assertEqual(data['overdue'][0]['note'], 'call back')
+        self.assertEqual([r['id'] for r in data['today']], [today.id])
+        self.assertEqual([r['id'] for r in data['later']], [later.id])
+        self.assertEqual(data['later_total'], 1)
+
+    def test_only_my_own_follow_ups(self):
+        lead = self.make_lead('Asha', '9660000002', stage='S1', assigned_to=self.sales1)
+        self.remind(lead, self.sales2, timedelta(days=-1))
+        self.remind(lead, self.sales2, timedelta(days=3))
+        data = self.get(self.sales1)
+        self.assertEqual((data['overdue'], data['today'], data['later']), ([], [], []))
+
+    def test_a_lead_that_left_my_view_is_left_out(self):
+        lead = self.make_lead('Handed', '9660000003', stage='S2', assigned_to=self.sales1)
+        self.remind(lead, self.sales1, timedelta(days=3))
+        make_evidence(lead, self.sales1)
+        self.assertEqual(self.move(self.sales1, lead, 'Handoff').status_code, 200)
+        self.assertEqual(self.get(self.sales1)['later'], [])
+
+    def test_signed_out_is_refused(self):
+        from rest_framework.test import APIClient
+        self.assertEqual(APIClient().get('/api/my-followups/').status_code, 401)
+
+
+class WhatsAppAndNoteActivityTests(SalesAppBase):
+    def log(self, user, lead, kind, note='x'):
+        return self.as_user(user).post('/api/activities/', {'lead': lead.id, 'activity_type': kind, 'note': note}, format='json')
+
+    def test_a_whatsapp_message_and_a_note_can_be_logged(self):
+        lead = self.make_lead('Asha', '9670000001', stage='S1', assigned_to=self.sales1)
+        self.assertEqual(self.log(self.sales1, lead, 'whatsapp', 'Message sent').status_code, 201)
+        self.assertEqual(self.log(self.sales1, lead, 'note', 'Parents want a callback').status_code, 201)
+        self.assertEqual(Activity.objects.filter(lead=lead).count(), 2)
+
+    def test_a_whatsapp_message_does_not_count_as_a_call(self):
+        lead = self.make_lead('Asha', '9670000002', stage='S1', assigned_to=self.sales1)
+        self.assertEqual(self.log(self.sales1, lead, 'whatsapp').status_code, 201)
+        lead.refresh_from_db()
+        self.assertIsNone(lead.last_contacted_at)
+        self.assertEqual(self.day(self.sales1)['calls_today'], 0)
+
+    def test_an_unknown_type_is_still_refused(self):
+        lead = self.make_lead('Asha', '9670000003', stage='S1', assigned_to=self.sales1)
+        self.assertEqual(self.log(self.sales1, lead, 'carrier_pigeon').status_code, 400)

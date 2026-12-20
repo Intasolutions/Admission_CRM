@@ -349,6 +349,8 @@ class Activity(models.Model):
         ('meeting', 'Meeting'),
         ('task', 'Task'),
         ('follow_up', 'Follow-up'),
+        ('whatsapp', 'WhatsApp'),
+        ('note', 'Note'),
     ]
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='activities')
     user = models.ForeignKey(User, on_delete=models.CASCADE)

@@ -121,6 +121,25 @@ def my_day(user):
     return data
 
 
+def my_followups(user):
+    """The person's own open follow-ups in three lists: overdue, today (the rest of today) and coming up."""
+    now = timezone.now()
+    tomorrow = period_start('day', now) + timedelta(days=1)
+    data = {'generated_at': now, 'overdue': [], 'today': [], 'later': [], 'later_total': 0}
+    if not has_perm(user, 'reminders.view'):
+        return data
+    active = (Reminder.objects.filter(user=user, status__in=ACTIVE_REMINDER).filter(lead_scope_q(user, 'lead__'))
+              .select_related('lead__stage'))
+    if not has_perm(user, 'leads.view_closed'):
+        active = active.exclude(lead__stage__kind__in=CLOSED_KINDS)
+    later = active.filter(scheduled_at__gte=tomorrow)
+    data['overdue'] = [reminder_row(r, user) for r in active.filter(scheduled_at__lt=now).order_by('scheduled_at')[:LIST_LIMIT]]
+    data['today'] = [reminder_row(r, user) for r in active.filter(scheduled_at__gte=now, scheduled_at__lt=tomorrow).order_by('scheduled_at')[:LIST_LIMIT]]
+    data['later'] = [reminder_row(r, user) for r in later.order_by('scheduled_at')[:LIST_LIMIT]]
+    data['later_total'] = later.count()
+    return data
+
+
 def team_activity(viewer):
     """The manager's view: one row per active sales person, and the state of the shared queue."""
     from django.contrib.auth import get_user_model

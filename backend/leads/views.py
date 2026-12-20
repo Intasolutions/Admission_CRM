@@ -58,6 +58,7 @@ PAID_MESSAGE = 'This lead has incentive or payment records, which are kept perma
 MAX_IMPORT_ROWS = 20000
 IMPORT_CHUNK = 500
 FILLER_VALUES = {'', 'na', 'n/a', 'none', 'null', '-'}
+OPEN_REMINDER_STATUSES = ('pending', 'due', 'snoozed', 'rescheduled', 'missed')  # follow-ups still waiting to be done
 
 
 # ─── Request parsing helpers (bad input → 400, never 500) ──────────────────────
@@ -333,12 +334,20 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         scheduled_reminders = Reminder.objects.filter(
             lead=OuterRef('pk'), status__in=['pending', 'due'], scheduled_at__gte=now)
         any_future_reminder = Reminder.objects.filter(lead=OuterRef('pk'), scheduled_at__gt=now)
+        # The sales phone app: what is due when, per lead (the same "today" as My Day: server local time)
+        day_start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        open_reminders = Reminder.objects.filter(lead=OuterRef('pk'), status__in=OPEN_REMINDER_STATUSES)
+        due_today_reminders = open_reminders.filter(scheduled_at__gte=now, scheduled_at__lt=day_start + timedelta(days=1))
+        next_followup = open_reminders.order_by('scheduled_at')
 
         queryset = queryset.annotate(
             has_future_reminder=Exists(future_reminders),
             is_missed=Exists(missed_reminders),
             is_scheduled=Exists(scheduled_reminders),
             pending_reminder_flag=Exists(any_future_reminder),
+            next_followup_at=Subquery(next_followup.values('scheduled_at')[:1]),
+            is_overdue=Exists(open_reminders.filter(scheduled_at__lt=now)),
+            is_due_today=Exists(due_today_reminders),
         ).annotate(
             # At risk: no active future reminder, excluding Lost / Next-intake leads
             is_at_risk=Case(
@@ -356,6 +365,19 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(is_missed=True)
         if params.get('pending_followups') == 'true':
             queryset = queryset.filter(Q(is_scheduled=True) | Q(is_missed=True))
+
+        quick = params.get('quick')  # one-tap lists on the phone: overdue / today / never_called / no_followup
+        if quick == 'overdue':
+            queryset = queryset.filter(is_overdue=True)
+        elif quick == 'today':
+            queryset = queryset.filter(is_due_today=True)
+        elif quick == 'never_called':
+            queryset = queryset.filter(last_contacted_at__isnull=True)
+        elif quick == 'no_followup':
+            queryset = queryset.filter(is_at_risk=True)
+
+        if params.get('sort') == 'next_call':  # soonest follow-up first, leads without one last
+            return queryset.order_by(F('next_followup_at').asc(nulls_last=True), '-created_at')
 
         if params.get('user_priority_view') == 'true':
             return queryset.annotate(

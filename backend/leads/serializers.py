@@ -615,6 +615,7 @@ class LeadSerializer(serializers.ModelSerializer):
     call_records = CallRecordSerializer(many=True, read_only=True)
     forecasted_value = serializers.SerializerMethodField()
     has_pending_reminder = serializers.SerializerMethodField()
+    next_followup_at = serializers.SerializerMethodField()
     is_at_risk = serializers.BooleanField(read_only=True)
     collect_demographics = serializers.ReadOnlyField(source='campaign.collect_demographics', default=True)
     created_by_name = serializers.ReadOnlyField(source='created_by.username')
@@ -631,7 +632,7 @@ class LeadSerializer(serializers.ModelSerializer):
             'ai_status_summary', 'last_contacted_at', 'last_contacted_by', 'last_contacted_by_name',
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
             'created_by', 'created_by_name', 'custom_values', 'custom_data', 'call_records',
-            'has_pending_reminder', 'is_at_risk', 'collect_demographics',
+            'has_pending_reminder', 'next_followup_at', 'is_at_risk', 'collect_demographics',
             'source', 'source_label', 'source_user', 'source_user_name', 'preferred_course_text',
             'course', 'course_name', 'b2b_partner', 'b2b_tier', 'pending_action_note', 'has_student_login',
             'missing_required', 'whatsapp_opt_in',
@@ -711,6 +712,13 @@ class LeadSerializer(serializers.ModelSerializer):
         if annotated is not None:
             return annotated
         return obj.reminders.filter(scheduled_at__gt=timezone.now()).exists()
+
+    def get_next_followup_at(self, obj):
+        """When the lead's next follow-up is due (it may be in the past = overdue); None when there is none."""
+        if hasattr(obj, 'next_followup_at'):
+            return obj.next_followup_at  # the lead list computes it for every row in one query
+        reminder = obj.reminders.filter(status__in=['pending', 'due', 'snoozed', 'rescheduled', 'missed']).order_by('scheduled_at').first()
+        return reminder.scheduled_at if reminder else None
 
     def get_missing_required(self, obj):
         return pipeline_fields.missing_required(obj, self.context.setdefault('_field_specs', {}))

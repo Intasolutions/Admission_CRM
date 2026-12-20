@@ -2,19 +2,22 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, Text, View } from 'react-native';
 
+import CallForm from '../../components/CallForm';
+import PendingCallBanner from '../../components/PendingCallBanner';
 import ProofPicker from '../../components/ProofPicker';
-import { Btn, Card, Empty, ErrorBox, Field, H, Loading, Pill, Screen, Sheet, T, useLoad } from '../../components/ui';
+import { Btn, Card, Chips, Empty, ErrorBox, Field, H, Loading, Pill, Screen, Sheet, T, useLoad } from '../../components/ui';
 import { api, errorText } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { EXIT_KINDS, asList, callNumber, dialable, followUpChoices, smsNumber, whatsappNumber, type Lead, type Reminder, type Stage } from '../../lib/data';
+import { EXIT_KINDS, asList, callNumber, dialable, duePill, followUpChoices, smsNumber, whatsappNumber, type Lead, type Reminder, type Stage } from '../../lib/data';
+import { rememberCall } from '../../lib/pendingCall';
 import { clock, colors, when } from '../../lib/theme';
 
 type Activity = { id: number; activity_type: string; note: string; user_name: string; timestamp: string };
 type Doc = { id: number; file_name: string; category: string; user_name: string; uploaded_at: string };
 type Bundle = { lead: Lead; stages: Stage[]; reminders: Reminder[]; activities: Activity[]; documents: Doc[] };
-type SheetName = 'call' | 'stage' | 'followup' | 'proof' | 'lost' | null;
+type SheetName = 'call' | 'whatsapp' | 'stage' | 'followup' | 'proof' | 'lost' | null;
 
-const OUTCOMES = ['Spoke: interested', 'Spoke: needs time', 'No answer', 'Busy: call later', 'Not interested', 'Wrong number'];
+const WHATSAPP_CHOICES = ['Message sent', 'They replied', 'Sent the brochure', 'Sent the application link'];
 const none = <T,>(): Promise<T[]> => Promise.resolve([]);
 
 export default function LeadPage() {
@@ -23,6 +26,8 @@ export default function LeadPage() {
   const [sheet, setSheet] = useState<SheetName>(null);
   const [proofCount, setProofCount] = useState(0);
   const pendingCall = useRef(false);
+  const pendingWhatsapp = useRef(false);
+  const [bannerVersion, setBannerVersion] = useState(0);
 
   const { data, error, loading, refreshing, reload, silentReload } = useLoad<Bundle>(async () => {
     const lead = await api<Lead>(`/api/leads/${id}/`);
@@ -40,12 +45,16 @@ export default function LeadPage() {
     setSheet(name);
   };
 
-  // After a call the rep comes back to the app: offer to log it
+  // After a call (or a WhatsApp chat) the rep comes back to the app: offer to log it
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && pendingCall.current) {
+      if (state !== 'active') return;
+      if (pendingCall.current) {
         pendingCall.current = false;
         open('call');
+      } else if (pendingWhatsapp.current) {
+        pendingWhatsapp.current = false;
+        open('whatsapp');
       }
     });
     return () => sub.remove();
@@ -53,6 +62,7 @@ export default function LeadPage() {
 
   const done = () => {
     setSheet(null);
+    setBannerVersion((v) => v + 1);
     silentReload();
   };
 
@@ -68,6 +78,21 @@ export default function LeadPage() {
   const { lead, stages, reminders, activities, documents } = data;
   const canCall = dialable(lead.phone);
   const pendingReminders = reminders.filter((r) => ['pending', 'due', 'snoozed', 'rescheduled'].includes(r.status));
+  const counts = {
+    calls: activities.filter((a) => a.activity_type === 'call').length,
+    whatsapp: activities.filter((a) => a.activity_type === 'whatsapp').length,
+    notes: activities.filter((a) => a.activity_type === 'note').length,
+  };
+  const nextDue = duePill(lead.next_followup_at);
+  const startCall = () => {
+    pendingCall.current = true;
+    rememberCall(lead.id, lead.name);
+    callNumber(lead.phone!);
+  };
+  const startWhatsapp = () => {
+    pendingWhatsapp.current = true;
+    whatsappNumber(lead.phone!);
+  };
 
   const claim = async () => {
     try {
@@ -98,13 +123,25 @@ export default function LeadPage() {
           {lead.missing_required && lead.missing_required.length ? <T small color={colors.warn}>Some required details are missing. Fill them in on the web CRM.</T> : null}
         </Card>
 
+        {can('activities.create') ? <PendingCallBanner leadId={lead.id} version={bannerVersion} onUpdate={() => open('call')} /> : null}
+
+        <Card>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+            <Tile n={counts.calls} label="Calls" />
+            <Tile n={counts.whatsapp} label="WhatsApp" />
+            <Tile n={counts.notes} label="Notes" />
+            <Tile n={pendingReminders.length} label="Follow-ups" />
+          </View>
+          {nextDue ? <Pill text={`Next: ${nextDue.text}`} tone={nextDue.tone} /> : null}
+        </Card>
+
         {canCall ? (
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <View style={{ flex: 1 }}>
-              <Btn title="Call" onPress={() => { pendingCall.current = true; callNumber(lead.phone!); }} />
+              <Btn title="Call" onPress={startCall} />
             </View>
             <View style={{ flex: 1 }}>
-              <Btn kind="ghost" title="WhatsApp" onPress={() => whatsappNumber(lead.phone!)} />
+              <Btn kind="ghost" title="WhatsApp" onPress={startWhatsapp} />
             </View>
             <View style={{ flex: 1 }}>
               <Btn kind="ghost" title="SMS" onPress={() => smsNumber(lead.phone!)} />
@@ -116,6 +153,7 @@ export default function LeadPage() {
 
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {can('activities.create') ? <Action title="Log a call" onPress={() => open('call')} /> : null}
+          {can('activities.create') ? <Action title="Log WhatsApp" onPress={() => open('whatsapp')} /> : null}
           {can('reminders.manage') ? <Action title="Set follow-up" onPress={() => open('followup')} /> : null}
           {can('leads.change_stage') ? <Action title="Move stage" onPress={() => open('stage')} /> : null}
           {can('documents.upload') ? <Action title="Add proof" onPress={() => open('proof')} /> : null}
@@ -162,7 +200,10 @@ export default function LeadPage() {
       </Screen>
 
       <Sheet visible={sheet === 'call'} title="How did the call go?" onClose={() => setSheet(null)}>
-        <CallForm lead={lead} proofCount={proofCount} onProof={() => setProofCount((n) => n + 1)} onDone={done} />
+        <CallForm leadId={lead.id} onDone={done} />
+      </Sheet>
+      <Sheet visible={sheet === 'whatsapp'} title="What happened on WhatsApp?" onClose={() => setSheet(null)}>
+        <WhatsappForm lead={lead} onDone={done} />
       </Sheet>
       <Sheet visible={sheet === 'followup'} title="Set a follow-up" onClose={() => setSheet(null)}>
         <FollowUpForm lead={lead} proofCount={proofCount} onProof={() => setProofCount((n) => n + 1)} onDone={done} />
@@ -189,66 +230,45 @@ function Action({ title, onPress }: { title: string; onPress: () => void }) {
   );
 }
 
-function Chips<TV>({ items, value, onPick }: { items: { label: string; value: TV }[]; value: TV | null; onPick: (v: TV) => void }) {
+function Tile({ n, label }: { n: number; label: string }) {
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {items.map((i) => {
-        const on = i.value === value;
-        return (
-          <Pressable key={i.label} onPress={() => onPick(i.value)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: on ? colors.primary : colors.border }}>
-            <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>{i.label}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={{ alignItems: 'center' }}>
+      <T bold style={{ fontSize: 22 }}>{n}</T>
+      <T muted small>{label}</T>
     </View>
   );
 }
 
 type FormProps = { lead: Lead; proofCount: number; onProof: () => void };
 
-function CallForm({ lead, proofCount, onProof, onDone }: FormProps & { onDone: () => void }) {
-  const [outcome, setOutcome] = useState<string | null>(null);
+function WhatsappForm({ lead, onDone }: { lead: Lead; onDone: () => void }) {
+  const [what, setWhat] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const choices = followUpChoices();
-  const [when_, setWhen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const save = async () => {
-    const text = [outcome, note.trim()].filter(Boolean).join(': ');
-    if (!text) return setError('Choose how the call went or write a note.');
+    const text = [what, note.trim()].filter(Boolean).join(': ');
+    if (!text) return setError('Choose what happened or write a note.');
     setBusy(true);
     setError('');
     try {
-      await api('/api/activities/', { method: 'POST', body: { lead: lead.id, activity_type: 'call', note: text } });
+      await api('/api/activities/', { method: 'POST', body: { lead: lead.id, activity_type: 'whatsapp', note: text } });
+      onDone();
     } catch (e) {
+      setError(errorText((e as { data?: unknown }).data, (e as Error).message));
+    } finally {
       setBusy(false);
-      return setError(errorText((e as { data?: unknown }).data, (e as Error).message));
     }
-    if (when_ !== null) {
-      try {
-        await api('/api/reminders/', { method: 'POST', body: { lead: lead.id, scheduled_at: choices[when_].date.toISOString(), note: outcome || undefined } });
-      } catch (e) {
-        setBusy(false);
-        Alert.alert('Call saved, follow-up not saved', errorText((e as { data?: unknown }).data, (e as Error).message));
-        return onDone();
-      }
-    }
-    setBusy(false);
-    onDone();
   };
 
   return (
     <>
-      <Chips items={OUTCOMES.map((o) => ({ label: o, value: o }))} value={outcome} onPick={setOutcome} />
-      <Field label="Note (optional)" value={note} onChangeText={setNote} multiline placeholder="What was said?" />
-      <View style={{ gap: 6 }}>
-        <T bold>Next follow-up (optional)</T>
-        <Chips items={choices.map((c, i) => ({ label: c.label, value: i }))} value={when_} onPick={(v) => setWhen(when_ === v ? null : v)} />
-      </View>
-      {when_ !== null ? <ProofPicker leadId={lead.id} count={proofCount} onAdded={onProof} /> : null}
+      <Chips items={WHATSAPP_CHOICES.map((o) => ({ label: o, value: o }))} value={what} onPick={setWhat} />
+      <Field label="Note (optional)" value={note} onChangeText={setNote} multiline placeholder="What did they say?" />
       <ErrorBox text={error} />
-      <Btn title="Save call" onPress={save} busy={busy} />
+      <Btn title="Save" onPress={save} busy={busy} />
+      <Btn kind="ghost" title="Nothing was sent" onPress={onDone} />
     </>
   );
 }

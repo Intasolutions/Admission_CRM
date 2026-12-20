@@ -1,6 +1,7 @@
 """Phase 12: API for the Sales mobile app.
 
   GET  /api/my-day/                 leads.view          overdue and due follow-ups, fresh leads, the queue, targets
+  GET  /api/my-followups/           reminders.view      the person's own follow-ups: overdue, today, coming up
   GET  /api/team-activity/          reports.view        manager view: every sales person and the shared queue
   /api/sales-targets/               targets.manage      Admin sets the daily / weekly / monthly targets
 """
@@ -21,6 +22,14 @@ class MyDay(APIView):
 
     def get(self, request):
         return Response(sales_app.my_day(request.user))
+
+
+class MyFollowUps(APIView):
+    permission_classes = [HasPerm]
+    perm_map = {'get': 'reminders.view'}
+
+    def get(self, request):
+        return Response(sales_app.my_followups(request.user))
 
 
 class TeamActivity(APIView):

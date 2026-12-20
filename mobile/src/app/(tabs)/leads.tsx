@@ -1,20 +1,34 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { Empty, ErrorBox, Loading } from '../../components/ui';
+import { Chips, Empty, ErrorBox, Loading, Sheet, T } from '../../components/ui';
 import { LeadRow } from '../../components/rows';
 import { api, errorText } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { asList, type Lead } from '../../lib/data';
+import { asList, type Lead, type Stage } from '../../lib/data';
 import { colors, space } from '../../lib/theme';
 
 const PAGE = 20;
 
+// One-tap lists. `quick` is understood by the server; "unassigned" is the manager's.
+const QUICK = [
+  { label: 'All open', value: '' },
+  { label: 'Overdue', value: 'overdue' },
+  { label: 'Due today', value: 'today' },
+  { label: 'Never called', value: 'never_called' },
+  { label: 'No follow-up', value: 'no_followup' },
+];
+
 export default function Leads() {
-  const { me } = useAuth();
+  const { me, isManager } = useAuth();
   const params = useLocalSearchParams<{ assigned?: string }>();
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
+  const [quick, setQuick] = useState('');
+  const [soonest, setSoonest] = useState(false);
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [stagePicker, setStagePicker] = useState(false);
+  const [stages, setStages] = useState<Stage[] | null>(null);
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Lead[]>([]);
@@ -39,14 +53,17 @@ export default function Leads() {
           page: p,
           page_size: PAGE,
           search: query,
-          assigned_to: person ?? (scope === 'mine' ? myId : undefined),
-          user_priority_view: scope === 'mine' && !person ? 'true' : undefined,
+          assigned_to: quick === 'unassigned' ? 'unassigned' : person ?? (scope === 'mine' ? myId : undefined),
+          user_priority_view: scope === 'mine' && !person && !soonest ? 'true' : undefined,
           exclude_final: 'true',
+          quick: quick && quick !== 'unassigned' ? quick : undefined,
+          sort: soonest ? 'next_call' : undefined,
+          stage: stage?.id,
         },
       });
       return { list: asList<Lead>(data), more: Boolean((data as { next?: string }).next) };
     },
-    [query, scope, person, myId],
+    [query, scope, person, myId, quick, soonest, stage],
   );
 
   const show = useCallback(
@@ -70,6 +87,12 @@ export default function Leads() {
       alive = false;
     };
   }, [fetchPage, show]);
+
+  // The stage list is only fetched when the person opens the picker
+  const openStages = () => {
+    setStagePicker(true);
+    if (!stages) api('/api/stages/').then((d) => setStages(asList<Stage & { pipeline_name?: string }>(d))).catch(() => setStages([]));
+  };
 
   const loadMore = () => {
     if (!more || loading) return;
@@ -106,6 +129,21 @@ export default function Leads() {
             ))}
           </View>
         )}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {[...QUICK, ...(isManager ? [{ label: 'Unassigned', value: 'unassigned' }] : [])].map((q) => (
+            <Pressable key={q.value} onPress={() => setQuick(q.value)} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: colors.primary, backgroundColor: quick === q.value ? colors.primary : 'transparent' }}>
+              <Text style={{ color: quick === q.value ? '#fff' : colors.primary, fontWeight: '600' }}>{q.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable onPress={openStages} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: stage ? colors.primary : colors.border }}>
+            <Text style={{ color: stage ? '#fff' : colors.text, fontWeight: '600' }}>{stage ? `Stage: ${stage.name}  ×` : 'Any stage'}</Text>
+          </Pressable>
+          <Pressable onPress={() => setSoonest((v) => !v)} style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: soonest ? colors.primary : colors.border }}>
+            <Text style={{ color: soonest ? '#fff' : colors.text, fontWeight: '600' }}>Next call first</Text>
+          </Pressable>
+        </View>
         <ErrorBox text={error} />
       </View>
       <FlatList
@@ -120,6 +158,23 @@ export default function Leads() {
         ListEmptyComponent={loading ? <Loading /> : <Empty text="No leads found." />}
         ListFooterComponent={loading && rows.length ? <Loading /> : undefined}
       />
+      <Sheet visible={stagePicker} title="Show one stage" onClose={() => setStagePicker(false)}>
+        {stages ? (
+          <>
+            <Chips
+              items={[{ label: 'Any stage', value: 0 }, ...stages.map((st) => ({ label: `${st.name}${(st as { pipeline_name?: string }).pipeline_name ? ` (${(st as { pipeline_name?: string }).pipeline_name})` : ''}`, value: st.id }))]}
+              value={stage?.id ?? 0}
+              onPick={(id) => {
+                setStage(stages.find((st) => st.id === id) ?? null);
+                setStagePicker(false);
+              }}
+            />
+            {!stages.length ? <T muted>No stages to show.</T> : null}
+          </>
+        ) : (
+          <Loading />
+        )}
+      </Sheet>
     </View>
   );
 }

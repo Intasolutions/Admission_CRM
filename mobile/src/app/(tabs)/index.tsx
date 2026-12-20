@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
-import { Bar, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
+import { Bar, Btn, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
+import PendingCallBanner from '../../components/PendingCallBanner';
 import { LeadRow, ReminderRow, type DayReminder } from '../../components/rows';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
@@ -42,6 +43,7 @@ export default function MyDay() {
         <T muted>{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</T>
       </View>
       <ErrorBox text={error} />
+      <PendingCallBanner onUpdate={(call) => router.push(`/lead/${call.leadId}`)} />
       {loading ? <Loading /> : null}
       {data ? (
         <>
@@ -52,6 +54,10 @@ export default function MyDay() {
               <Stat n={data.calls_today} label="Calls today" />
             </View>
           </Card>
+
+          {data.overdue.length + data.today.length + data.new_leads.length > 0 ? (
+            <Btn title={`Start calling (${new Set([...data.overdue.map((r) => r.lead_id), ...data.today.map((r) => r.lead_id), ...data.new_leads.map((l) => l.id)]).size})`} onPress={() => router.push('/calling')} />
+          ) : null}
 
           {data.targets.length ? (
             <Card>
@@ -92,7 +98,7 @@ export default function MyDay() {
             </>
           ) : null}
 
-          {data.upcoming_count ? <T muted small style={{ textAlign: 'center' }}>{data.upcoming_count} more follow-ups are scheduled for later.</T> : null}
+          <Btn kind="ghost" title={data.upcoming_count ? `All follow-ups (${data.upcoming_count} more later)` : 'All follow-ups'} onPress={() => router.push('/followups')} />
         </>
       ) : null}
     </Screen>

@@ -149,6 +149,22 @@ export function Bar({ percent, tone }: { percent: number; tone?: string }) {
   );
 }
 
+/** A row of choices; tap one to pick it. */
+export function Chips<TV>({ items, value, onPick }: { items: { label: string; value: TV }[]; value: TV | null; onPick: (v: TV) => void }) {
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {items.map((i) => {
+        const on = i.value === value;
+        return (
+          <Pressable key={i.label} onPress={() => onPick(i.value)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: on ? colors.primary : colors.border }}>
+            <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>{i.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 export function Field({ label, ...props }: TextInputProps & { label: string }) {
   return (
     <View style={{ gap: 4 }}>

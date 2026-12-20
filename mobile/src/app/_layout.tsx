@@ -26,6 +26,8 @@ function Gate() {
     <Stack screenOptions={{ headerStyle: { backgroundColor: colors.card }, headerTintColor: colors.text, contentStyle: { backgroundColor: colors.bg } }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="lead/[id]" options={{ title: 'Lead' }} />
+      <Stack.Screen name="followups" options={{ title: 'Follow-ups' }} />
+      <Stack.Screen name="calling" options={{ title: 'Start calling' }} />
     </Stack>
   );
 }

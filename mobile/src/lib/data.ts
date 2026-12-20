@@ -22,6 +22,7 @@ export type Lead = {
   contact_masked: boolean;
   is_at_risk: boolean;
   has_pending_reminder: boolean;
+  next_followup_at: string | null;
   missing_required?: unknown[];
 };
 
@@ -73,6 +74,26 @@ export function nameWithExt(name: string | null | undefined, mime: string, fallb
 export function money(v?: string | number | null) {
   const n = Number(v || 0);
   return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+/** The follow-up pill on a lead row: overdue (red), later today (amber), later (grey). null when nothing is due. */
+export function duePill(iso?: string | null): { text: string; tone: 'danger' | 'warn' | 'neutral' } | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.getTime() < now.getTime()) return { text: `Overdue ${agoWords(now.getTime() - d.getTime())}`, tone: 'danger' };
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) return { text: `Due today ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`, tone: 'warn' };
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (d.toDateString() === tomorrow.toDateString()) return { text: 'Due tomorrow', tone: 'neutral' };
+  return { text: `Follow-up ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`, tone: 'neutral' };
+}
+
+function agoWords(ms: number): string {
+  const mins = Math.round(ms / 60000);
+  if (mins < 60) return `${Math.max(mins, 1)} min`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)} h`;
+  return `${Math.round(mins / 1440)} d`;
 }
 
 /** Follow-up time choices (no date-picker library: plain choices people actually use). */
