@@ -548,6 +548,9 @@ MATRIX = [
     ('GET',  '/api/reports/lost-reasons/',           'A', 'A', 'D', 'D', 'D', 'D', 'D'),
     ('GET',  '/api/reports/payouts/',                'A', 'D', 'D', 'D', 'A', 'D', 'D'),
     ('GET',  '/api/reports/evidence/',               'A', 'A', 'D', 'D', 'D', 'D', 'D'),
+    ('GET',  '/api/my-day/',                         'A', 'A', 'A', 'A', 'D', 'A', 'D'),
+    ('GET',  '/api/team-activity/',                  'A', 'A', 'D', 'D', 'D', 'D', 'D'),
+    ('GET',  '/api/sales-targets/',                  'A', 'D', 'D', 'D', 'D', 'D', 'D'),
     ('GET',  '/api/partner/leads/',                  'D', 'D', 'D', 'D', 'D', 'D', 'A'),
     ('GET',  '/api/student/me/',                     'D', 'D', 'D', 'D', 'D', 'D', 'D'),
 ]

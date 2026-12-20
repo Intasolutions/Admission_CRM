@@ -5,7 +5,7 @@ from django.contrib.auth.models import User
 from .models import (
     LeadStage, Campaign, Lead, CustomField, 
     LeadCustomFieldValue, Activity, Reminder, 
-    UserProfile, LeadDocument, Role, RoleAuditLog
+    UserProfile, LeadDocument, Role, RoleAuditLog, SalesTarget
 )
 
 # --- Inlines ---
@@ -245,3 +245,9 @@ class IntegrationSettingAdmin(admin.ModelAdmin):
     list_display = ('provider', 'is_connected', 'updated_at')
     list_filter = ('is_connected',)
     search_fields = ('provider',)
+
+
+@admin.register(SalesTarget)
+class SalesTargetAdmin(admin.ModelAdmin):
+    list_display = ('user', 'kind', 'period', 'value')
+    list_filter = ('kind', 'period')

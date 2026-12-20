@@ -575,6 +575,7 @@ class InternalTask(models.Model):
 
 from .models_integrations import IntegrationSetting
 from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
+from .models_sales import SalesTarget  # noqa: E402,F401
 
 
 class LostReason(models.Model):

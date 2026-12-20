@@ -280,6 +280,15 @@ The dashboard is picked by what the person can do, not by role name: Admin and M
 
 **Route sweep (`PermissionSweepTests`):** the test reads the real URL table. Anonymous callers must get 401 on every route except the declared public ones; a role with no permissions must get 403 except a short declared list of pick-lists; partners and students may reach only their own portal. A new route that breaks one of these rules fails the build until its rule is written down.
 
+## Sales mobile app (Phase 12)
+One new permission, **`targets.manage`** (Set sales targets): Admin has it; any other role gets it only through Roles & Permissions. Everything else the app does uses the permissions that already exist (the app is only another screen on the same API).
+
+| Endpoint | Permission | What it returns |
+|---|---|---|
+| `GET /api/my-day/` | `leads.view` | The signed-in person's overdue and due-today follow-ups (only those on leads they may still open; phone numbers masked without `leads.view_contact`), leads assigned to them that nobody has called yet, the shared Sales queue size, calls logged today and progress against their targets |
+| `GET /api/team-activity/` | `reports.view` and the see-all lead scope | One row per active sales person (open leads, untouched leads, overdue follow-ups, calls today, follow-ups set today, hand-overs this month, target progress) and how long the oldest unclaimed lead has waited |
+| `/api/sales-targets/` | `targets.manage` | Admin's daily / weekly / monthly targets: calls logged, follow-ups set, leads handed to Paperwork. A target with no person is the default for everybody without a personal one. A target only measures; it never blocks or changes a lead |
+
 ## Outside users: partners and students (Phase 5 and 6)
 Roles flagged *external* (B2B Partner, Student) never use the staff app or any staff API. The only staff endpoint they may call is `GET /api/users/me/` (their own profile). Each portal has its own API (`/api/partner/`, `/api/student/`) with its own strict serializers. A staff member who types `/partner` sees "Access denied".
 

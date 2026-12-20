@@ -90,6 +90,9 @@ CATALOG = [
         ('students.manage', 'Create student logins', "Give a student a login for the student portal (their phone number + a password).", ['leads.view'], False),
         ('students.confirm_class_start', 'Confirm that classes have started', 'Close a converted admission with proof that the student started classes. Locks the lead for everyone but Admin.', ['leads.view', 'leads.change_stage'], True),
     ]},
+    {'key': 'targets', 'label': 'Sales targets', 'description': 'What each sales person is expected to reach (calls, follow-ups, hand-overs).', 'permissions': [
+        ('targets.manage', 'Set sales targets', 'Choose the daily, weekly or monthly targets shown to sales people in the mobile app.', [], False),
+    ]},
     {'key': 'catalog', 'label': 'Course catalog and website', 'description': 'Colleges, courses, fees and brochures shown on the public website.', 'permissions': [
         ('catalog.manage', 'Manage colleges, courses and brochures', 'Create, edit, publish and archive what the public website shows.', [], True),
     ]},

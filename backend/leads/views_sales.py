@@ -1,0 +1,71 @@
+"""Phase 12: API for the Sales mobile app.
+
+  GET  /api/my-day/                 leads.view          overdue and due follow-ups, fresh leads, the queue, targets
+  GET  /api/team-activity/          reports.view        manager view: every sales person and the shared queue
+  /api/sales-targets/               targets.manage      Admin sets the daily / weekly / monthly targets
+"""
+from rest_framework import serializers, viewsets
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from . import sales_app
+from .models import SalesTarget
+from .permissions import HasPerm
+from .rbac import is_external, lead_scope
+
+
+class MyDay(APIView):
+    permission_classes = [HasPerm]
+    perm_map = {'get': 'leads.view'}
+
+    def get(self, request):
+        return Response(sales_app.my_day(request.user))
+
+
+class TeamActivity(APIView):
+    permission_classes = [HasPerm]
+    perm_map = {'get': 'reports.view'}
+
+    def get(self, request):
+        if lead_scope(request.user) != 'all':
+            raise PermissionDenied('The team view is for people who can see every lead.')
+        return Response(sales_app.team_activity(request.user))
+
+
+class SalesTargetSerializer(serializers.ModelSerializer):
+    user_name = serializers.ReadOnlyField(source='user.username', default=None)
+    kind_label = serializers.CharField(source='get_kind_display', read_only=True)
+    period_label = serializers.CharField(source='get_period_display', read_only=True)
+
+    class Meta:
+        model = SalesTarget
+        fields = ['id', 'user', 'user_name', 'kind', 'kind_label', 'period', 'period_label', 'value']
+
+    def validate_value(self, value):
+        if value < 1:
+            raise serializers.ValidationError('A target must be at least 1.')
+        return value
+
+    def validate_user(self, user):
+        if user is not None and (not user.is_active or is_external(user)):
+            raise serializers.ValidationError('Choose a person on the staff who can sign in.')
+        return user
+
+    def validate(self, data):
+        # Same person (or "everyone"), kind and period twice would make two answers to one question
+        get = lambda name: data[name] if name in data else getattr(self.instance, name, None)
+        clash = SalesTarget.objects.filter(user=get('user'), kind=get('kind'), period=get('period'))
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError('There is already a target for this person, kind and period. Edit that one.')
+        return data
+
+
+class SalesTargetViewSet(viewsets.ModelViewSet):
+    permission_classes = [HasPerm]
+    serializer_class = SalesTargetSerializer
+    queryset = SalesTarget.objects.select_related('user')
+    pagination_class = None
+    perm_map = {a: 'targets.manage' for a in ('list', 'retrieve', 'create', 'update', 'partial_update', 'destroy')}
