@@ -12,6 +12,7 @@ from .views_vault import LostReasonViewSet, LostVaultViewSet
 from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
 from .views_library import StageLibraryViewSet
+from .views_messaging import MessagingViewSet
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
@@ -27,6 +28,7 @@ router.register(r'custom-fields', CustomFieldViewSet, basename='customfield')
 router.register(r'campaigns', CampaignViewSet, basename='campaign')
 router.register(r'documents', LeadDocumentViewSet, basename='document')
 router.register(r'integrations', IntegrationViewSet, basename='integration')
+router.register(r'messaging', MessagingViewSet, basename='messaging')
 router.register(r'workflows', WorkflowViewSet, basename='workflow')
 router.register(r'workflow-logs', WorkflowLogViewSet, basename='workflow-log')
 router.register(r'call-records', CallRecordViewSet, basename='call-record')

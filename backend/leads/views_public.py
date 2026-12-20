@@ -14,7 +14,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from . import pipeline_fields, pipelines
+from . import messaging, pipeline_fields, pipelines
 from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadCustomFieldValue
 from .utils_phone import InvalidPhone, normalize_phone
 
@@ -205,6 +205,7 @@ class InquirySerializer(serializers.Serializer):
     message = serializers.CharField(max_length=1000, required=False, allow_blank=True)
     answers = serializers.JSONField(required=False)                                    # {question id: answer}
     website = serializers.CharField(max_length=200, required=False, allow_blank=True)  # honeypot: real people leave it empty
+    whatsapp_opt_in = serializers.BooleanField(required=False, default=False)          # the unticked "Send me updates on WhatsApp" box
 
     def validate_name(self, value):
         value = ' '.join(value.split())
@@ -266,12 +267,14 @@ def inquiry(request):
         with transaction.atomic():
             lead = Lead.objects.create(
                 name=data['name'][:255], phone=phone, email=data.get('email') or None, stage=stage, assigned_to=None,
-                source='website', lead_source='Website', course=course,
+                source='website', lead_source='Website', course=course, whatsapp_opt_in=bool(data.get('whatsapp_opt_in')),
                 company=(course.name if course else None), preferred_course_text=(course.name if course else None))
             if note:
                 LeadAuditLog.objects.create(lead=lead, user=None, action='Website Inquiry', new_value=note[:500])
             LeadCustomFieldValue.objects.bulk_create(
                 [LeadCustomFieldValue(lead=lead, field_id=fid, value=value) for fid, value in answers.items()])
+            # the welcome WhatsApp (off unless Admin switched it on, and only for a student who agreed); after the lead is saved
+            transaction.on_commit(lambda: messaging.on_inquiry(lead.id, course.id if course else None))
     except IntegrityError:
         pass   # the same phone arrived at the same moment: one lead is enough
     return Response({'ok': True, 'message': THANKS}, status=201)

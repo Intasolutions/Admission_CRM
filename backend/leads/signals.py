@@ -5,6 +5,11 @@ from django.dispatch import receiver
 from .models import Lead, LeadAuditLog, LeadDocument, Role, StudentAccount, UserProfile
 
 
+def _notify_stage_change(lead_id):
+    from . import messaging   # imported here: messaging needs the models, which import this module's receivers
+    messaging.on_stage_change(lead_id)
+
+
 @receiver(pre_save, sender=Lead)
 def track_lead_changes(sender, instance, **kwargs):
     """Single source of the lead audit trail (stage, deal value, assignment changes).
@@ -28,6 +33,15 @@ def track_lead_changes(sender, instance, **kwargs):
             old_value=str(old_instance.stage) if old_instance.stage else "None",
             new_value=str(instance.stage) if instance.stage else "None"
         )
+
+        # tell the student, if they agreed and Admin switched it on; after the change is saved, and never able to break it
+        lead_id = instance.id
+        transaction.on_commit(lambda: _notify_stage_change(lead_id))
+
+    if old_instance.whatsapp_opt_in != instance.whatsapp_opt_in:
+        LeadAuditLog.objects.create(
+            lead=instance, user=user, action="WhatsApp Opt-in Changed",
+            old_value='Yes' if old_instance.whatsapp_opt_in else 'No', new_value='Yes' if instance.whatsapp_opt_in else 'No')
 
     if old_instance.deal_value != instance.deal_value:
         LeadAuditLog.objects.create(

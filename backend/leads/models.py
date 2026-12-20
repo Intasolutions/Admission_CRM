@@ -200,6 +200,8 @@ class Lead(models.Model):
         ('other', 'Other'),
     ]
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, null=True, blank=True, db_index=True)
+    # The student agreed to WhatsApp messages (ticked on the website form, or by staff). No tick, no automatic message.
+    whatsapp_opt_in = models.BooleanField(default=False)
     # The marketer / partner who earns the lead-source share. Empty = unallocated (company pool).
     source_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='sourced_leads')
     import_batch = models.ForeignKey('ImportBatch', on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
@@ -572,6 +574,7 @@ class InternalTask(models.Model):
         return self.title
 
 from .models_integrations import IntegrationSetting
+from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
 
 
 class LostReason(models.Model):

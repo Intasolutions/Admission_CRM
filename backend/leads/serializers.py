@@ -634,7 +634,7 @@ class LeadSerializer(serializers.ModelSerializer):
             'has_pending_reminder', 'is_at_risk', 'collect_demographics',
             'source', 'source_label', 'source_user', 'source_user_name', 'preferred_course_text',
             'course', 'course_name', 'b2b_partner', 'b2b_tier', 'pending_action_note', 'has_student_login',
-            'missing_required',
+            'missing_required', 'whatsapp_opt_in',
         ]
         read_only_fields = ['created_by', 'created_at', 'updated_at', 'source', 'source_user', 'b2b_partner', 'b2b_tier']
         extra_kwargs = {
