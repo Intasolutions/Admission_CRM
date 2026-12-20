@@ -45,7 +45,7 @@ from leads.models import (  # noqa: E402
     Activity, Brochure, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
     LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Pipeline, Reminder, Role,
     SplitRule, UserProfile, Workflow, WorkflowLog, IncentiveAccrual, IncentiveAllocation,
-    IncentiveEntry, LibraryStage,
+    IncentiveEntry, LibraryStage, SalesTarget,
 )
 from leads import stage_library  # noqa: E402
 from seed_data import seed  # noqa: E402
@@ -1290,15 +1290,40 @@ def add_phase11_to_existing_data():
     return True
 
 
+def sales_targets_demo():
+    """The Sales mobile app's targets (Phase 12): the same default for everybody, and one personal target that beats it.
+    Set through the API as Admin, like Admin would on the screen."""
+    for kind, period, value in (('calls', 'day', 12), ('followups', 'day', 8), ('handoffs', 'month', 6)):
+        call('admin', 'post', 'sales-targets/', {'user': None, 'kind': kind, 'period': period, 'value': value}, expect=(201,))
+    call('admin', 'post', 'sales-targets/', {'user': uid('rahul.sales'), 'kind': 'calls', 'period': 'day', 'value': 15}, expect=(201,))
+
+
+def add_sales_targets_to_existing_data():
+    """An older demo database has no sales targets: add them, in a savepoint. Keyed on any target existing, so a second run adds nothing."""
+    if SalesTarget.objects.exists():
+        return False
+    print('Adding the sales targets (for the Sales mobile app) to the demo data already in this database...')
+    prepare()
+    try:
+        with transaction.atomic():
+            sales_targets_demo()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f'Could not add the sales targets ({error!r}). The existing demo data was not changed.')
+        return False
+    print('The sales targets are added. They show on the My Day screen of the Sales mobile app.')
+    return True
+
+
 def add_to_existing_data():
     """The older demo data is already here: add whichever newer parts are missing, one after the other."""
     added = add_short_diploma_to_existing_data()
     added = add_phase10_to_existing_data() or added
     added = add_phase11_to_existing_data() or added
+    added = add_sales_targets_to_existing_data() or added
     if added:
         stage_library.link_existing_stages(LeadStage, LibraryStage)   # stages an earlier part made through the API (safe to repeat)
     if (not added and Pipeline.objects.filter(name=SD_NAME).exists() and Pipeline.objects.filter(name=WB_NAME).exists()
-            and LibraryStage.objects.filter(name__iexact=LIB_MARKER).exists()):
+            and LibraryStage.objects.filter(name__iexact=LIB_MARKER).exists() and SalesTarget.objects.exists()):
         print('Demo data is already in this database. To start again run reset_local_db.py.')
     return added
 
@@ -1336,6 +1361,7 @@ def run():
     with workflows_paused():
         phase10_demo()           # after the older data, so that is exactly what it was before this part existed
     phase11_demo()               # last: links every demo stage to the Stage library, then adds / changes library stages
+    sales_targets_demo()
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()

@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Admissions Sales",
+    "slug": "admissions-sales",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "admissionssales",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.admissioncrm.sales",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Take a photo of proof (a call screenshot or a receipt) for a lead.",
+          "photosPermission": "Choose a photo of proof for a lead.",
+          "microphonePermission": "Record a voice note as proof for a lead."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Record a voice note as proof for a lead."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#1d4ed8"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

@@ -6,7 +6,8 @@
     "dev": "node scripts/dev.mjs",
     "setup": "node scripts/dev.mjs --setup-only",
     "test": "node scripts/dev.mjs --test",
-    "db:reset": "node scripts/dev.mjs --reset-db"
+    "db:reset": "node scripts/dev.mjs --reset-db",
+    "phone-api": "node scripts/phone-api.mjs"
   },
   "engines": {
     "node": ">=18"

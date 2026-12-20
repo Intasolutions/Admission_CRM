@@ -1,0 +1,95 @@
+import { Alert, Linking } from 'react-native';
+
+export type Lead = {
+  id: number;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  stage: number | null;
+  stage_name: string | null;
+  stage_kind: string | null;
+  pipeline_id: number;
+  pipeline_name: string;
+  campaign_name: string | null;
+  course_name: string | null;
+  assigned_to: number | null;
+  assigned_to_name: string | null;
+  last_contacted_at: string | null;
+  created_at: string;
+  place: string | null;
+  qualification: string | null;
+  pending_action_note: string;
+  contact_masked: boolean;
+  is_at_risk: boolean;
+  has_pending_reminder: boolean;
+  missing_required?: unknown[];
+};
+
+export type Stage = { id: number; name: string; order: number; kind: string; pipeline_id: number; probability: number };
+export type Reminder = { id: number; lead: number; scheduled_at: string; status: string; note: string | null };
+
+export const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];
+
+/** Django lists come back plain or wrapped in {results}. */
+export function asList<T = any>(data: any): T[] {
+  return Array.isArray(data) ? data : data?.results ?? [];
+}
+
+/** A masked number (••••1234) cannot be dialled. */
+export function dialable(phone?: string | null): boolean {
+  return !!phone && !phone.includes('•');
+}
+
+function digits(phone: string) {
+  return phone.replace(/[^\d+]/g, '');
+}
+
+export async function openLink(url: string, failure: string) {
+  try {
+    await Linking.openURL(url);
+  } catch {
+    Alert.alert('Cannot open', failure);
+  }
+}
+
+export const callNumber = (phone: string) => openLink(`tel:${digits(phone)}`, 'This phone cannot place calls.');
+export const smsNumber = (phone: string) => openLink(`sms:${digits(phone)}`, 'This phone cannot send text messages.');
+export const whatsappNumber = (phone: string) => {
+  // wa.me wants the country code without "+". A 10-digit Indian number gets 91.
+  let d = digits(phone).replace('+', '');
+  if (d.length === 10) d = `91${d}`;
+  return openLink(`https://wa.me/${d}`, 'WhatsApp is not installed on this phone.');
+};
+
+const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf', 'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg' };
+
+/** The server decides by file extension, so make sure the name ends with a proper one. */
+export function nameWithExt(name: string | null | undefined, mime: string, fallbackBase: string): string {
+  const base = name && name.trim() ? name.trim() : fallbackBase;
+  if (/\.[a-z0-9]{2,4}$/i.test(base)) return base;
+  return `${base}.${EXT[mime] || 'jpg'}`;
+}
+
+export function money(v?: string | number | null) {
+  const n = Number(v || 0);
+  return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+}
+
+/** Follow-up time choices (no date-picker library: plain choices people actually use). */
+export function followUpChoices(): { label: string; date: Date }[] {
+  const at = (days: number, hour: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, 0, 0, 0);
+    return d;
+  };
+  const hour = new Date(Date.now() + 60 * 60 * 1000);
+  const evening = at(0, 18);
+  return [
+    { label: 'In 1 hour', date: hour },
+    ...(evening.getTime() > Date.now() + 30 * 60 * 1000 ? [{ label: 'This evening 6 pm', date: evening }] : []),
+    { label: 'Tomorrow 10 am', date: at(1, 10) },
+    { label: 'In 3 days', date: at(3, 10) },
+    { label: 'Next week', date: at(7, 10) },
+  ];
+}

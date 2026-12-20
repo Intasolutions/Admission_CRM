@@ -1,0 +1,40 @@
+import * as Notifications from 'expo-notifications';
+import { Stack, router } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+
+import Login from '../components/Login';
+import { Loading } from '../components/ui';
+import { AuthProvider, useAuth } from '../lib/auth';
+import { colors } from '../lib/theme';
+
+function Gate() {
+  const { ready, me } = useAuth();
+
+  useEffect(() => {
+    // Tapping a follow-up alert opens that lead
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const id = response.notification.request.content.data?.leadId;
+      if (id) router.push(`/lead/${id}`);
+    });
+    return () => sub.remove();
+  }, []);
+
+  if (!ready) return <Loading />;
+  if (!me) return <Login />;
+  return (
+    <Stack screenOptions={{ headerStyle: { backgroundColor: colors.card }, headerTintColor: colors.text, contentStyle: { backgroundColor: colors.bg } }}>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="lead/[id]" options={{ title: 'Lead' }} />
+    </Stack>
+  );
+}
+
+export default function Root() {
+  return (
+    <AuthProvider>
+      <StatusBar style="dark" />
+      <Gate />
+    </AuthProvider>
+  );
+}

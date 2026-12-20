@@ -1,0 +1,109 @@
+import { router } from 'expo-router';
+import { useEffect } from 'react';
+import { View } from 'react-native';
+
+import { Bar, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
+import { LeadRow, ReminderRow, type DayReminder } from '../../components/rows';
+import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
+import type { Lead } from '../../lib/data';
+import { scheduleReminders } from '../../lib/notifications';
+import { colors } from '../../lib/theme';
+
+type Target = { kind: string; label: string; period: string; period_label: string; target: number; done: number; percent: number };
+type Day = {
+  overdue: DayReminder[];
+  today: DayReminder[];
+  upcoming_count: number;
+  new_leads: Pick<Lead, 'id' | 'name' | 'phone' | 'stage_name' | 'created_at'>[];
+  queue: number;
+  calls_today: number;
+  targets: Target[];
+};
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+export default function MyDay() {
+  const { me } = useAuth();
+  const { data, error, loading, refreshing, reload } = useLoad(() => api<Day>('/api/my-day/'));
+
+  // Alerts for the follow-ups still to come today, set again every time this screen loads
+  useEffect(() => {
+    if (data) scheduleReminders(data.today);
+  }, [data]);
+
+  return (
+    <Screen onRefresh={reload} refreshing={refreshing}>
+      <View>
+        <T bold style={{ fontSize: 22 }}>{greeting()}{me?.first_name ? `, ${me.first_name}` : ''}</T>
+        <T muted>{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</T>
+      </View>
+      <ErrorBox text={error} />
+      {loading ? <Loading /> : null}
+      {data ? (
+        <>
+          <Card>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+              <Stat n={data.overdue.length} label="Overdue" color={data.overdue.length ? colors.danger : colors.text} />
+              <Stat n={data.today.length} label="Due today" />
+              <Stat n={data.calls_today} label="Calls today" />
+            </View>
+          </Card>
+
+          {data.targets.length ? (
+            <Card>
+              <H>Targets</H>
+              {data.targets.map((t) => (
+                <View key={`${t.kind}${t.period}`} style={{ gap: 4 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <T small>{t.label} {t.period_label}</T>
+                    <T small bold>{t.done} / {t.target}</T>
+                  </View>
+                  <Bar percent={t.percent} />
+                </View>
+              ))}
+            </Card>
+          ) : null}
+
+          {data.queue > 0 ? (
+            <Card onPress={() => router.push('/(tabs)/queue')} style={{ backgroundColor: colors.warnBg, borderColor: '#fde68a' }}>
+              <T bold>{data.queue} new {data.queue === 1 ? 'lead is' : 'leads are'} waiting in the queue</T>
+              <T small muted>Tap to claim one before someone else does.</T>
+            </Card>
+          ) : null}
+
+          {data.overdue.length ? (
+            <>
+              <H right={<Pill text={`${data.overdue.length}`} tone="danger" />}>Overdue follow-ups</H>
+              {data.overdue.map((r) => <ReminderRow key={r.id} r={r} overdue />)}
+            </>
+          ) : null}
+
+          <H right={<Pill text={`${data.today.length}`} />}>Due today</H>
+          {data.today.length ? data.today.map((r) => <ReminderRow key={r.id} r={r} />) : <Empty text="No follow-ups left for today." />}
+
+          {data.new_leads.length ? (
+            <>
+              <H>New leads to call first</H>
+              {data.new_leads.map((l) => <LeadRow key={l.id} lead={l as Lead} />)}
+            </>
+          ) : null}
+
+          {data.upcoming_count ? <T muted small style={{ textAlign: 'center' }}>{data.upcoming_count} more follow-ups are scheduled for later.</T> : null}
+        </>
+      ) : null}
+    </Screen>
+  );
+}
+
+function Stat({ n, label, color }: { n: number; label: string; color?: string }) {
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <T bold style={{ fontSize: 26, color: color || colors.text }}>{n}</T>
+      <T muted small>{label}</T>
+    </View>
+  );
+}

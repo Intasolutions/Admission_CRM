@@ -532,6 +532,10 @@ ready-made sets; a change to a library stage reaches the pipelines only when Adm
 (never the type, team, order or forecast %). Plan, decisions and test scenarios: `docs/plan-stage-library.md` (section 8: what was decided while building).
 Built in three steps: L1 backend (migrations 0052 and 0053, `/api/stage-library/`, add from the library, update with a preview), L2 screens (Settings > Stage library, the Add Stage search, Update pipelines), L3 demo data and docs. 605 backend tests, 150 browser tests in 12 specs.
 
+### Phase 12 — Sales mobile app (BUILT 20 Dec 2026, waiting for the owner to test on an Android phone; branch `feat/sales-app-s1`)
+
+A phone app for the Sales team (Expo / React Native, folder `mobile/`) on the SAME API, so no rule is copied: My Day (overdue and due follow-ups, new leads, queue, targets), Leads, Queue with Claim, the lead page (call, WhatsApp, SMS, log the call, follow-up, move stage, Lost, proof from camera / file / voice note), Me (earnings), and a Team tab for managers. New on the server: `GET /api/my-day/`, `GET /api/team-activity/`, `/api/sales-targets/` (permission `targets.manage`). Plan, decisions and what is not in version 1 (offline saving, call recording, server push): `docs/plan-sales-app.md`; how to try it: `mobile/README.md`.
+
 ## 5. Summary schedule (one developer, indicative)
 
 | Phase | Work | Duration |
@@ -548,6 +552,7 @@ Built in three steps: L1 backend (migrations 0052 and 0053, `/api/stage-library/
 | 9 | Multiple pipelines and fields per pipeline | DONE (built in five stacked steps P1 to P5) |
 | 10 | Campaign, pipeline, stages (campaigns own a pipeline, leads stay linked) | DONE (C1 rules, C2 screens, C3 finish; needs owner review) |
 | 11 | Stage library (searchable stages, linked copies in pipelines, update together) | DONE (L1 backend, L2 screens, L3 finish; needs owner review) |
+| 12 | Sales mobile app (Android, same API; My Day, leads, proof, targets, team view) | BUILT (backend + app; needs owner testing on a phone) |
 
 Phases 3 and 4 can run in parallel with two developers. Phase 1 must finish first because every later phase depends on its visibility rules.
 

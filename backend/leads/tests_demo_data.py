@@ -614,6 +614,29 @@ class DemoDataTests(TestCase):
         self.assertIn('Demo data is already in this database', out.getvalue())
         self.assertEqual(library_before, sorted(LibraryStage.objects.values_list('id', 'name', 'color', 'partner_label')))
 
+    def test_the_sales_app_has_demo_targets_and_the_part_can_be_added_to_an_older_database(self):
+        from .models import SalesTarget
+        self.assertEqual(SalesTarget.objects.filter(user__isnull=True).count(), 3)
+        mine = login('rahul.sales').get('/api/my-day/').json()
+        calls = [t for t in mine['targets'] if t['kind'] == 'calls' and t['period'] == 'day'][0]
+        self.assertEqual(calls['target'], 15)                       # his own target beats the default of 12
+        other = login('priya.sales').get('/api/my-day/').json()
+        self.assertEqual([t['target'] for t in other['targets'] if t['kind'] == 'calls'], [12])
+        team = login('admin').get('/api/team-activity/')
+        self.assertEqual(team.status_code, 200)
+        self.assertIn('rahul.sales', [p['username'] for p in team.json()['people']])
+        # an older database has none: the part is added alone, and a second run adds nothing
+        SalesTarget.objects.all().delete()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn('The sales targets are added', out.getvalue())
+        self.assertEqual(SalesTarget.objects.count(), 4)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(seed_demo_data.run())
+        self.assertEqual(SalesTarget.objects.count(), 4)
+
     @staticmethod
     def _remove_phase10():
         """Turn the seeded database back into one that has the older demo data and Short Diploma, but not the Phase 10 part."""
