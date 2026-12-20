@@ -66,14 +66,10 @@ const groupBySection = (fields) => {
 
 /**
  * Create / edit lead dialog.
- * Optional props `stages`, `users`, `campaigns`: when the parent already has them, pass them in and the modal
- * skips its own fetch for that list (anything not passed is fetched when the modal opens).
- * A lead WITH a campaign is always in its campaign's pipeline: choosing the campaign decides the pipeline (the pipeline
- * box is replaced by plain text), the stages and the extra fields, and only `campaign` is sent to the server.
- * A lead WITHOUT a campaign picks its pipeline by hand; `defaultPipelineId` is where it starts when the person has not
- * chosen one (the board passes the pipeline it is showing), else the CRM's default pipeline.
- * The extra fields come from the lead's pipeline (GET /pipelines/{id}/fields/) and change when the pipeline changes.
- * A lead keeps its pipeline: on edit the pipeline is only shown (an Admin moves the lead from the lead page).
+ * Optional props `stages`, `users`, `campaigns`: pass them in to skip the modal's own fetch of that list.
+ * A lead WITH a campaign is in its campaign's pipeline (the campaign decides it; only `campaign` is sent).
+ * A lead WITHOUT one picks a pipeline by hand, starting at `defaultPipelineId`, else the CRM's default.
+ * Extra fields come from the lead's pipeline (GET /pipelines/{id}/fields/). On edit the pipeline is only shown.
  */
 const LeadModal = ({
   isOpen,
@@ -256,7 +252,7 @@ const LeadModal = ({
     onClose();
   };
 
-  // What the person sees in a field: what they typed, else what the lead already has, else the field's default (new leads only)
+  // A field's shown value: what was typed, else the lead's own, else the default (new leads only)
   const customValue = (field) => {
     const typed = formData.custom_data[field.id];
     if (typed !== undefined) return typed;

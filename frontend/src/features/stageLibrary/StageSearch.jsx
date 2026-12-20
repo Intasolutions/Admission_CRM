@@ -8,12 +8,12 @@ const SHOWN = 8;
 
 /**
  * Search the Stage library and pick a stage.
- *  - `pipelineId`: the entries this pipeline already has are marked "already here" and cannot be picked again.
- *  - `excludeIds`: library ids already chosen elsewhere on the screen (they are marked "already added").
- *  - `hideKinds`: stage types that are not offered (the campaign form leaves out Lost / Next Intake / Domestic: they come with the pipeline).
- *  - `onPick(entry)`: the person pressed Add on a result.
+ *  - `pipelineId`: entries this pipeline already has are marked "already here" and cannot be picked.
+ *  - `excludeIds`: library ids chosen elsewhere on the screen (marked "already added").
+ *  - `hideKinds`: stage types not offered (e.g. Lost / Next Intake / Domestic in the campaign form).
+ *  - `onPick(entry)`: Add was pressed on a result.
  *  - `onCreate(name)`: when given, the last line offers "Create "xyz" as a new stage".
- *  - `refreshKey`: change it to load the list again (after something was added).
+ *  - `refreshKey`: change it to reload the list.
  */
 const StageSearch = ({ label = 'Search the Stage library', placeholder = 'Type a stage name, for example Counselling', pipelineId = null, excludeIds = [], hideKinds = [], onPick, onCreate = null, busy = false, pickLabel = 'Add', refreshKey = 0 }) => {
   const inputId = useId();

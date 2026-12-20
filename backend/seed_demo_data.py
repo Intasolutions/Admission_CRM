@@ -83,9 +83,8 @@ FIRST = ['Aarav', 'Ananya', 'Rohan', 'Diya', 'Karthik', 'Ishita', 'Sanjay', 'Neh
 LAST = ['Iyer', 'Gupta', 'Khan', 'Nambiar', 'Patel', 'Singh', 'Chatterjee', 'Fernandes', 'Reddy', 'Kulkarni',
         'Bhat', 'Mishra']
 
-# The second demo pipeline. Stage conventions are the Admissions ones (seed_data.py): colour, probability, final flag,
-# kind, team lane and the student's 7-step tracker. Everyone in it is on the Sales lane (it has no Paperwork team);
-# Lost / Next Intake are "not tied to a team", like the Admissions exits.
+# The second demo pipeline. Stage conventions follow Admissions (seed_data.py). Everyone is on the Sales lane
+# (no Paperwork team); Lost / Next Intake are "not tied to a team", like the Admissions exits.
 SD_NAME = 'Short Diploma'
 # name, colour, order, is_final, probability, kind, team lane, student step
 SD_STAGES = [
@@ -121,27 +120,25 @@ SD_CAMPAIGN = 'Skill Up: Short Diplomas 2027'
 SD_REP = 'tara.sales'      # a Sales rep who may only work in Short Diploma
 
 # The Phase 10 demo: "a campaign is connected to a pipeline, and the pipeline has the stages".
-# 1. A third pipeline made from SOME of the Admissions stages (the copy API with a list of stages), in another order,
-#    one of them renamed. Lost / Next Intake / Domestic come along by themselves.
+# 1. A third pipeline made from SOME of the Admissions stages (copy API), reordered, one renamed.
+#    Lost / Next Intake / Domestic come along by themselves.
 WB_NAME = 'Weekend Batch'
 WB_DESCRIPTION = ('Made from some of the Admissions stages for weekend open days: counselling happens on the day, then a '
                   'follow-up call. No Paperwork team.')
-# (Admissions stage, new name or None), in the order the new pipeline gets them (Admissions order is 1, 2, 3, 4, 10)
+# (Admissions stage, new name or None), in the new pipeline's order
 WB_PICKS = [('New Lead', None), ('Counseling Done', None), ('Contact Initiated', 'First call'),
             ('Course & College Selected', None), ('Fee Paid & Seat Converted', None)]
 WB_ROUTE = ['New Lead', 'Counseling Done', 'First call', 'Course & College Selected', 'Fee Paid & Seat Converted']
 WB_STAGE_NAMES = WB_ROUTE + ['Lost', 'Next Intake', 'Domestic']
 WB_CAMPAIGN = 'Weekend Batch Open Day'
-# 2. A second campaign on the Short Diploma pipeline (so the pipeline is shared), a small campaign on the standard
-#    pipeline that is later connected to Weekend Batch (its leads move along), and one old lead that does not match.
+# 2. A second Short Diploma campaign (shared pipeline), a small standard-pipeline campaign later connected to
+#    Weekend Batch (its leads move along), and one old lead that does not match.
 SD_SECOND_CAMPAIGN = 'Skill Up: Evening Classes'
 AUTUMN_CAMPAIGN = 'Autumn Trial Intake'
 OLD_LEAD_NAME = 'Harini Subramanian'
 
-# The Phase 11 demo: the Stage library. Every demo pipeline stage is linked to a library stage (in several pipelines the
-# same library stage is "used in N pipelines"); three library stages no pipeline uses yet (so "not used in any pipeline"
-# and "add from the library" have something to show); and one library stage changed AFTER it was copied, so its copies in
-# Admissions and Weekend Batch "look different" and the Update pipelines preview has content. Nothing here adds a lead.
+# The Phase 11 demo: the Stage library. Every demo stage is linked to a library stage; three library stages are
+# unused by any pipeline; one was changed AFTER copying, so the Update pipelines preview has content. No leads added.
 LIB_MARKER = 'Campus Visit'          # the top-up on an older database is keyed on this library stage
 LIB_UNUSED = [
     {'name': LIB_MARKER, 'color': '#0ea5e9', 'probability': 45, 'kind': 'open', 'team': 'sales',
@@ -684,7 +681,7 @@ def activity_and_follow_ups(everything):
     for i, (hours, text) in enumerate(plan):
         lead = owned[i % len(owned)]
         remind(lead.id, lead.assigned_to.username, hours, text)
-    # The Dashboard's follow-up cards count the signed-in person's OWN reminders, so Admin and Manager get a few too
+    # Dashboard follow-up cards count the signed-in person's OWN reminders, so Admin and Manager get a few too
     for who, hours, text, lead in [('admin', -20, 'Overdue: ask Priya why this lead has gone quiet', owned[0]),
                                    ('admin', 2, 'Due today: approve the fee instalment plan', owned[1]),
                                    ('admin', 30, 'Tomorrow: review the Diwali campaign results', owned[2]),
@@ -963,7 +960,7 @@ def short_diploma_demo():
     call('admin', 'post', f"leads/{out['documents'][0]}/create_student_login/", {'password': PASSWORD}, expect=(201,))
     Lead.objects.filter(pk=out['documents'][0]).update(pending_action_note='Please upload a scan of your ID proof and your last mark sheet.')
 
-    # One partner referral that was in Admissions: Admin moves it here with a written reason (its Current level is still missing)
+    # One Admissions partner referral: Admin moves it here with a written reason (its Current level is still missing)
     moved = (Lead.objects.filter(b2b_partner__username='abhilash.partner', pipeline__is_default=True, stage__kind='open',
                                  stage__pipeline='sales', assigned_to__isnull=True).order_by('-id').first())
     if moved is not None:

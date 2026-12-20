@@ -49,7 +49,7 @@ SCREENS = {
     'abhilash.partner': ['partner/leads/', 'partner/earnings/'],
 }
 SD_STAGE_NAMES = ['Enquiry', 'Counselling', 'Documents', 'Enrolled', 'Course Completed', 'Lost', 'Next Intake']
-# Weekend Batch: 5 of the 14 Admissions stages in another order (one renamed), then the exit stages that always come along
+# Weekend Batch: 5 of the 14 Admissions stages, reordered (one renamed), then the exit stages
 WB_STAGE_NAMES = ['New Lead', 'Counseling Done', 'First call', 'Course & College Selected', 'Fee Paid & Seat Converted',
                   'Lost', 'Next Intake', 'Domestic']
 SKILL_UP = 'Skill Up: Short Diplomas 2027'
@@ -175,7 +175,7 @@ class DemoDataTests(TestCase):
             self.assertEqual(lead.stage.pipeline_ref_id, lead.pipeline_id, f'{lead.name}: stage and pipeline disagree')
         for kind in ('open', 'won', 'closed', 'lost', 'next_intake'):
             self.assertTrue(leads.filter(stage__kind=kind).exists(), kind)
-        # "Current level" is required from the start: every lead created here has it; the one moved in from Admissions does not
+        # "Current level" is required from the start: leads created here have it; the one moved from Admissions does not
         moved = leads.filter(audit_logs__action='Pipeline Changed').distinct()
         self.assertEqual(moved.count(), 1)
         self.assertIn('Reason: ', moved.get().audit_logs.get(action='Pipeline Changed').new_value)
@@ -281,7 +281,7 @@ class DemoDataTests(TestCase):
         self.assertEqual([s.name for s in stages], WB_STAGE_NAMES)
         self.assertEqual([s.order for s in stages], list(range(1, 9)))
         self.assertEqual([s.kind for s in stages], ['open', 'open', 'open', 'open', 'won', 'lost', 'next_intake', 'domestic'])
-        # five Admissions stages (not all fourteen), in a DIFFERENT order than in Admissions, plus the exit stages that come along
+        # five Admissions stages, in a DIFFERENT order, plus the exit stages
         old = {s.name: s for s in LeadStage.objects.filter(pipeline_ref=home)}
         self.assertEqual(len(old), 14)
         as_in_admissions = ['Contact Initiated' if s.name == 'First call' else s.name for s in stages[:5]]    # the new order, old names
@@ -289,7 +289,7 @@ class DemoDataTests(TestCase):
                                                  'Fee Paid & Seat Converted'})
         self.assertEqual(len(as_in_admissions), 5)
         self.assertNotEqual(as_in_admissions, sorted(as_in_admissions, key=lambda name: old[name].order))      # another order than Admissions
-        # the rename: the old "Contact Initiated" is now "First call" and keeps what it was (colour, chance, type, team, tracker step)
+        # the rename: "Contact Initiated" is now "First call" and keeps its colour, chance, type, team and tracker step
         self.assertFalse(LeadStage.objects.filter(pipeline_ref=wb, name='Contact Initiated').exists())
         first_call = stages[2]
         for stage in stages:
@@ -297,11 +297,11 @@ class DemoDataTests(TestCase):
             self.assertNotEqual(stage.id, was.id, 'the stages are copies, not the same rows')
             self.assertEqual((stage.color, stage.probability, stage.kind, stage.student_step, stage.is_final),
                              (was.color, was.probability, was.kind, was.student_step, was.is_final), stage.name)
-        # no Paperwork team here, so the converted stage was moved to the Sales lane; the exits are "not tied to a team", as before
+        # no Paperwork team here, so the converted stage moved to the Sales lane; the exits stay "not tied to a team"
         self.assertEqual([s.pipeline for s in stages], ['sales'] * 5 + ['none'] * 3)
         self.assertEqual(old['Fee Paid & Seat Converted'].pipeline, 'paperwork')           # Admissions is untouched
         self.assertEqual(LeadStage.objects.filter(pipeline_ref=home).count(), 14)
-        # its fields came along with the copy (Admissions has none of its own; the five older fields apply to every pipeline)
+        # its fields came along with the copy (the five older fields apply to every pipeline)
         self.assertEqual(len(pipeline_fields.specs_for(wb.id)), 5)
         # nothing is missing for the pipeline to work; the only note is that no stage says "class started"
         health = login('admin').get(f'/api/pipelines/{wb.id}/health/').json()
@@ -337,7 +337,7 @@ class DemoDataTests(TestCase):
         self.assertEqual({e.status for e in entries}, {'payable', 'company'})
         self.assertEqual({e.beneficiary.username for e in entries if e.status == 'payable'}, {'rahul.sales', 'nikhil.marketer'})
         self.assertFalse(IncentiveEntry.objects.filter(lead__pipeline=wb, status='awaiting_allocation').exists())
-        # the marketer who runs the campaign sees its leads (not the Lost / Domestic ones: those are for people who may view closed leads)
+        # the marketer who runs the campaign sees its leads, but not the Lost / Domestic ones (closed-lead viewers only)
         names = {row['name'] for row in rows_of(login('nikhil.marketer').get('/api/leads/?no_pagination=1')) if row['campaign_name'] == WEEKEND}
         self.assertEqual(names, {'Isha Verma', 'Mohit Arora', 'Sana Qureshi', 'Devika Menon'})
         board = login('priya.sales').get(f'/api/leads/?pipeline_id={wb.id}&no_pagination=1')
@@ -475,7 +475,7 @@ class DemoDataTests(TestCase):
         before = self._snapshot()
         self.assertFalse(Pipeline.objects.filter(name='Weekend Batch').exists())
         self.assertEqual(Lead.objects.count(), 96 - 12)
-        # a failure at the very last step leaves the older data exactly as it was (the changed campaign included), and says so
+        # a failure at the very last step leaves the older data as it was (the changed campaign included), and says so
         out = io.StringIO()
         with mock.patch.object(seed_demo_data, 'old_mismatched_lead', side_effect=RuntimeError('boom')), contextlib.redirect_stdout(out):
             self.assertFalse(seed_demo_data.run())
@@ -529,7 +529,7 @@ class DemoDataTests(TestCase):
         self.assertEqual(LeadStage.objects.filter(pipeline_ref=pipeline).count(), 7)
         self.assertEqual(Lead.objects.filter(pipeline=pipeline).count(), 15)   # 13 of its own + the 2 of the Evening Classes campaign
         self.assertEqual(Reminder.objects.count(), before[3] + 4)       # its four follow-ups; the workflows did not fire
-        # one referral moved over to Short Diploma, one old lead added to Admissions (it belongs to a Short Diploma campaign)
+        # one referral moved to Short Diploma, one old lead added to Admissions (its campaign is Short Diploma)
         self.assertEqual(Lead.objects.filter(pipeline__is_default=True).count(), before[1] - 1 + 1)
         self.assertTrue(Pipeline.objects.filter(name='Weekend Batch').exists())
         self.assertEqual(Lead.objects.count(), 96)
@@ -573,7 +573,7 @@ class DemoDataTests(TestCase):
         changed = {c['field'] for r in preview['copies'] for c in r['changes']}
         self.assertIn('color', changed)
         self.assertGreater(preview['leads_in_those_stages'], 0)
-        # and nothing else is out of step by accident, except the renamed copy "First call" (its name differs on purpose)
+        # and nothing else is out of step, except the renamed copy "First call" (on purpose)
         others = [r for r in rows_of(admin.get('/api/stage-library/')) if r['id'] != entry.id and r['differs_count']]
         self.assertEqual([r['name'] for r in others], ['Contact Initiated'])
 
@@ -586,7 +586,7 @@ class DemoDataTests(TestCase):
         self._remove_phase11()
         self.assertEqual(LeadStage.objects.filter(library_stage__isnull=True).count(), LeadStage.objects.count())
         before = self._snapshot()
-        # a failure at the last step leaves everything as it was, the stages the earlier steps linked or added included
+        # a failure at the last step leaves everything as it was, including the stages earlier steps linked or added
         out = io.StringIO()
         with mock.patch.object(seed_demo_data, 'LIB_CHANGED', 'No Such Stage'), contextlib.redirect_stdout(out):
             self.assertFalse(seed_demo_data.run())

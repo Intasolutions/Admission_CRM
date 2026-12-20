@@ -1,4 +1,4 @@
-// The Stage library (Settings > Stage library): stages that pipelines take a copy of. Everything here needs `settings.stages`.
+// The Stage library (Settings > Stage library): stages pipelines copy from. Needs `settings.stages`.
 import api from './client';
 import { asList } from './lists';
 

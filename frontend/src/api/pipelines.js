@@ -1,7 +1,7 @@
 // Pipelines, the field library and the fields each pipeline uses.
 //
 // Words: in the API the OLD stage field `pipeline` (sales / paperwork / none) is the TEAM that works a stage.
-// A real pipeline is always `pipeline_id` / `pipeline_name`. Screens say "Team" for the first and "Pipeline" for the second.
+// A real pipeline is always `pipeline_id` / `pipeline_name`. Screens say "Team" / "Pipeline" respectively.
 import api from './client';
 import { asList } from './lists';
 import { EXIT_KINDS } from '../constants/stageKinds';

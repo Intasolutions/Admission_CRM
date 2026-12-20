@@ -123,7 +123,7 @@ const Dashboard = () => {
     fetchStats();
   }, [fetchStats]);
 
-  // The campaigns for the filter next to the pipeline filter (only for people who may read them: the server answers 403 otherwise)
+  // Campaign filter: only for people who may read campaigns (the server answers 403 otherwise)
   const canListCampaigns = canAny(['leads.view', 'campaigns.view']);
   useEffect(() => {
     if (!canListCampaigns) return undefined;

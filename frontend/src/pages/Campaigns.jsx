@@ -85,7 +85,7 @@ const Campaigns = () => {
   // What was chosen in "Pipeline and stages for this campaign" (the pipeline itself is not part of formData)
   const [choice, setChoice] = useState(emptyChoice);
   const patchChoice = useCallback((patch) => setChoice((prev) => ({ ...prev, ...patch })), []);
-  // The "Change pipeline" preview dialog: { campaign, initialTarget, deleteOnCancel } (deleteOnCancel = a copy made a moment ago)
+  // The "Change pipeline" preview dialog: { campaign, initialTarget, deleteOnCancel }
   const [pipelineDialog, setPipelineDialog] = useState(null);
   const [busyCopyId, setBusyCopyId] = useState(null);
 

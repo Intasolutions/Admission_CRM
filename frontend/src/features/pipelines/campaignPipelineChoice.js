@@ -1,10 +1,7 @@
-// The "Pipeline and stages for this campaign" part of the campaign form: what the person chose, as plain data.
-//
-//   mode 'existing': connect the campaign to a pipeline that already exists (`pipelineId`; '' = the standard one)
-//   mode 'new':      make a new pipeline from the stages of `sourceId`: tick the stages to keep, put them in order, rename;
-//                    stages can also be added from the Stage library (rows with `libraryId`)
-//
-// Lost / Next intake / Domestic stages always come along (the rules need them), so they are never offered as a choice.
+// What the person chose in the campaign form's "Pipeline and stages" part, as plain data.
+//   mode 'existing': use a pipeline that already exists (`pipelineId`; '' = the standard one)
+//   mode 'new':      build one from the stages of `sourceId` (tick, reorder, rename) plus Stage library rows (`libraryId`)
+// Lost / Next intake / Domestic always come along, so they are never offered.
 import { EXIT_KINDS } from '../../constants/stageKinds';
 
 export const emptyChoice = () => ({
@@ -18,7 +15,7 @@ export const rowsFromStages = (stages) => [...stages].sort(byOrderThenId).map((s
   id: s.id, name: s.name, original: s.name, kind: s.kind || 'open', keep: true, libraryStageId: s.library_stage || null,
 }));
 
-/** A row for a stage taken from the Stage library (it is added to the new pipeline as it is; it can be renamed or removed). */
+/** A row for a stage taken from the Stage library (can be renamed or removed). */
 export const rowFromLibrary = (entry) => ({
   id: `lib-${entry.id}`, libraryId: entry.id, name: entry.name, original: entry.name, kind: entry.kind || 'open', keep: true,
 });
@@ -41,7 +38,7 @@ export const stageProblem = (rows) => {
   return '';
 };
 
-/** The body for POST pipelines/{id}/copy/: the ticked stages and the library stages in their order (exit stages are added by the server). */
+/** The body for POST pipelines/{id}/copy/: ticked and library stages in order (the server adds the exit stages). */
 export const copyStagesBody = (rows) => rows
   .filter((r) => r.libraryId || (!isExitRow(r) && r.keep))
   .map((r) => (r.libraryId ? { library_id: r.libraryId, name: finalName(r) } : { id: r.id, name: finalName(r) }));

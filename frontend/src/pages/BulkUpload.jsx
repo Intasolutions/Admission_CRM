@@ -32,7 +32,7 @@ const BulkUpload = () => {
     api.get('campaigns/').then((res) => setCampaigns(asList(res.data))).catch(() => {});
   }, []);
 
-  // The pipeline the leads will really go to: the campaign's when a campaign is chosen, else the one chosen, else the standard one
+  // The pipeline the leads go to: the campaign's, else the one chosen, else the standard one
   const pipelineFor = (choice, campaign) => {
     if (campaign) {
       const fromCampaign = campaigns.find((c) => String(c.id) === String(campaign))?.default_pipeline_id;
