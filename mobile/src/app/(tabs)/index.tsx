@@ -7,7 +7,7 @@ import PendingCallBanner from '../../components/PendingCallBanner';
 import { LeadRow, ReminderRow, type DayReminder } from '../../components/rows';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import type { Lead } from '../../lib/data';
+import { talkTime, type Lead } from '../../lib/data';
 import { scheduleReminders } from '../../lib/notifications';
 import { colors } from '../../lib/theme';
 
@@ -19,6 +19,8 @@ type Day = {
   new_leads: Pick<Lead, 'id' | 'name' | 'phone' | 'stage_name' | 'created_at'>[];
   queue: number;
   calls_today: number;
+  answered_today: number;
+  talk_seconds_today: number;
   targets: Target[];
 };
 
@@ -53,6 +55,7 @@ export default function MyDay() {
               <Stat n={data.today.length} label="Due today" />
               <Stat n={data.calls_today} label="Calls today" />
             </View>
+            {data.calls_today ? <T muted small style={{ textAlign: 'center' }}>{data.answered_today} answered · {talkTime(data.talk_seconds_today)} talking</T> : null}
           </Card>
 
           {data.overdue.length + data.today.length + data.new_leads.length > 0 ? (
@@ -99,6 +102,7 @@ export default function MyDay() {
           ) : null}
 
           <Btn kind="ghost" title={data.upcoming_count ? `All follow-ups (${data.upcoming_count} more later)` : 'All follow-ups'} onPress={() => router.push('/followups')} />
+          <Btn kind="ghost" title="Recent calls" onPress={() => router.push('/calls')} />
         </>
       ) : null}
     </Screen>

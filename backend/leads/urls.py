@@ -13,7 +13,7 @@ from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
 from .views_library import StageLibraryViewSet
 from .views_messaging import MessagingViewSet
-from .views_sales import MyDay, MyFollowUps, SalesTargetViewSet, TeamActivity
+from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
@@ -71,6 +71,7 @@ urlpatterns = [
     # Role dashboards and reports (server-side, same visibility rule as every lead query)
     path('my-day/', MyDay.as_view(), name='my-day'),
     path('my-followups/', MyFollowUps.as_view(), name='my-followups'),
+    path('recent-calls/', RecentCalls.as_view(), name='recent-calls'),
     path('team-activity/', TeamActivity.as_view(), name='team-activity'),
     path('dashboard/overview/', views_reports.Overview.as_view(), name='dashboard-overview'),
     path('reports/funnel/', views_reports.Funnel.as_view(), name='report-funnel'),

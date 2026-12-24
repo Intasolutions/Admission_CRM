@@ -637,6 +637,20 @@ class DemoDataTests(TestCase):
             self.assertFalse(seed_demo_data.run())
         self.assertEqual(SalesTarget.objects.count(), 4)
 
+    def test_demo_calls_have_details_and_an_older_database_gets_them_once(self):
+        from .models import Activity
+        calls = Activity.objects.filter(activity_type='call', note__in=list(seed_demo_data.DEMO_CALLS))
+        self.assertTrue(calls.filter(call_status='connected', call_duration__gt=0).exists())
+        self.assertFalse(calls.filter(call_outcome='').exists())
+        calls.update(call_outcome='', call_direction='', call_status='', call_duration=None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn('Added call details', out.getvalue())
+        self.assertFalse(calls.filter(call_outcome='').exists())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(seed_demo_data.run())
+
     @staticmethod
     def _remove_phase10():
         """Turn the seeded database back into one that has the older demo data and Short Diploma, but not the Phase 10 part."""

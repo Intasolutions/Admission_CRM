@@ -265,6 +265,10 @@ Course amounts: B.Sc Nursing 60,000; MBA 45,000; BBA 25,000; B.Tech 55,000. Spli
 | Aishwarya Patel | 9800000464 | Offer Letter Received; student login; fee note |
 | Karthik Chatterjee | 9800000555 | Lost with the reason "Other" and its written note |
 
+## Call details (Sales phone app)
+
+The demo calls carry direction, answered or not, and talk time. Open a lead whose history says "Called the student. Interested, asked for the fee structure." to see "Outgoing · Answered · 4 min" on the web and the **Answered** and **Talk time** tiles in the phone app. In the app, **Recent calls** on My Day lists them. The demo calls are dated on earlier days, so the "today" numbers start at zero until you log a call.
+
 ## Limits to know about
 
 - Follow-up times are relative to the moment the data was built. "Due today" items become overdue as the hours pass: run `npm run db:reset` for a fresh set.

@@ -8,11 +8,11 @@ import ProofPicker from '../../components/ProofPicker';
 import { Btn, Card, Chips, Empty, ErrorBox, Field, H, Loading, Pill, Screen, Sheet, T, useLoad } from '../../components/ui';
 import { api, errorText } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { EXIT_KINDS, asList, callNumber, dialable, duePill, followUpChoices, smsNumber, whatsappNumber, type Lead, type Reminder, type Stage } from '../../lib/data';
+import { EXIT_KINDS, asList, callLine, callNumber, dialable, duePill, followUpChoices, smsNumber, talkTime, whatsappNumber, type CallDetails, type Lead, type Reminder, type Stage } from '../../lib/data';
 import { rememberCall } from '../../lib/pendingCall';
 import { clock, colors, when } from '../../lib/theme';
 
-type Activity = { id: number; activity_type: string; note: string; user_name: string; timestamp: string };
+type Activity = CallDetails & { id: number; activity_type: string; note: string; user_name: string; timestamp: string };
 type Doc = { id: number; file_name: string; category: string; user_name: string; uploaded_at: string };
 type Bundle = { lead: Lead; stages: Stage[]; reminders: Reminder[]; activities: Activity[]; documents: Doc[] };
 type SheetName = 'call' | 'whatsapp' | 'stage' | 'followup' | 'proof' | 'lost' | null;
@@ -80,6 +80,8 @@ export default function LeadPage() {
   const pendingReminders = reminders.filter((r) => ['pending', 'due', 'snoozed', 'rescheduled'].includes(r.status));
   const counts = {
     calls: activities.filter((a) => a.activity_type === 'call').length,
+    answered: activities.filter((a) => a.call_status === 'connected').length,
+    talk: activities.reduce((sum, a) => sum + (a.call_duration || 0), 0),
     whatsapp: activities.filter((a) => a.activity_type === 'whatsapp').length,
     notes: activities.filter((a) => a.activity_type === 'note').length,
   };
@@ -128,6 +130,10 @@ export default function LeadPage() {
         <Card>
           <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
             <Tile n={counts.calls} label="Calls" />
+            <Tile n={counts.answered} label="Answered" />
+            <Tile n={talkTime(counts.talk)} label="Talk time" />
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
             <Tile n={counts.whatsapp} label="WhatsApp" />
             <Tile n={counts.notes} label="Notes" />
             <Tile n={pendingReminders.length} label="Follow-ups" />
@@ -179,6 +185,7 @@ export default function LeadPage() {
                 <T small bold>{a.activity_type.replace('_', ' ')} · {a.user_name}</T>
                 <T small muted>{clock(a.timestamp)}</T>
               </View>
+              {callLine(a) ? <T small muted>{callLine(a)}</T> : null}
               <T>{a.note}</T>
             </Card>
           ))
@@ -230,7 +237,7 @@ function Action({ title, onPress }: { title: string; onPress: () => void }) {
   );
 }
 
-function Tile({ n, label }: { n: number; label: string }) {
+function Tile({ n, label }: { n: number | string; label: string }) {
   return (
     <View style={{ alignItems: 'center' }}>
       <T bold style={{ fontSize: 22 }}>{n}</T>

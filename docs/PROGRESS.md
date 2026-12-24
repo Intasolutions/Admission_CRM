@@ -123,7 +123,13 @@ Decisions made while building (not asked, easy to change): the follow-ups screen
 - [x] A1.5 App (tiles on the lead page; `lib/pendingCall.ts` + `components/PendingCallBanner.tsx`, shown on My Day and the lead page): lead page summary tiles (calls, WhatsApp, notes, follow-ups) and the "Update your last call" banner until an outcome is saved
 - [x] A1.6 App (WhatsApp button asks on return; "Log WhatsApp" action): WhatsApp "sent / they replied" logging after the WhatsApp button
 - [x] A1.7 Checks: 645 backend tests pass (629 before + 16 new: 8 phone-list, 4 follow-ups, 3 WhatsApp/note, 1 permission row); app `tsc --noEmit` and `expo lint` clean; web `LeadDetails.jsx` labels the new activity types and lints clean; roadmap and `mobile/README.md` updated; committed. **Not yet clicked through on a phone** (the new screens are only type- and lint-checked; the API behind them is tested) - please try: My Day > Start calling, Leads filters, All follow-ups, call then come back (the sheet and the banner)
-- [ ] A2 Structured call log (status, direction, duration, outcome code; "answered" and "talk time" tiles) - not started
+- [x] A2 Structured call log (status, direction, duration, outcome code; "answered" and "talk time" tiles; Recent calls) - BUILT 24 Dec 2026, waiting for the owner to test on a phone
+  - [x] A2.1 Backend: optional call fields on `Activity` (migration 0058), rules, `GET /api/recent-calls/`, answered / talk time in My Day and team view, tests
+  - [x] A2.2 App: call form (who called, outcome, minutes talked), Answered and Talk time tiles, call details in history, Recent calls screen, Team tab
+  - [x] A2.3 Web lead timeline shows the details, demo calls carry them, docs, committed
+  - Checks: 658 backend tests; app type check, lint and Android bundle; web lint and build; browser: 143 passed in the full run, then specs 02 and 11 rerun alone 22 of 22 (my new test had a wrong selector, one campaign test timed out and skipped the rest of its file), 154 tests in all
+  - Decided while building: details are on `Activity`, not the Twilio `CallRecord` (no double counting); typed in by hand; never proof for a stage change; "Wrong number" counts as neither answered nor unanswered
+  - Noticed, not changed: the web lead page's WhatsApp button still logs a **call** activity, so it adds to "calls today" (the `whatsapp` type now exists; ask the owner before changing it)
 - [ ] A3 Manager tools (call lists, counsellor report, admissions target) - waits for owner answers
 - [ ] A4 Course guide, A5 application link - not started
 - [ ] A6 Native call capture and recordings (development build) - not started

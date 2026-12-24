@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
 import { View } from 'react-native';
 
-import { Bar, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
+import { Bar, Btn, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
 import { api } from '../../lib/api';
+import { talkTime } from '../../lib/data';
 import { colors } from '../../lib/theme';
 
 type Person = {
@@ -12,6 +13,8 @@ type Person = {
   untouched_leads: number;
   overdue_followups: number;
   calls_today: number;
+  answered_today: number;
+  talk_seconds_today: number;
   followups_today: number;
   handoffs_this_month: number;
   targets: { kind: string; label: string; period: string; period_label: string; target: number; done: number; percent: number }[];
@@ -30,6 +33,7 @@ export default function TeamTab() {
             <H>Shared queue</H>
             <T>{data.queue.waiting} waiting{data.queue.waiting ? `, the oldest for ${data.queue.oldest_waiting_hours} hours` : ''}</T>
           </Card>
+          <Btn kind="ghost" title="Recent calls" onPress={() => router.push('/calls')} />
           {!data.people.length ? <Empty text="No active sales people found." /> : null}
           {data.people.map((p) => (
             <Card key={p.id} onPress={() => router.push({ pathname: '/(tabs)/leads', params: { assigned: String(p.id) } })}>
@@ -44,6 +48,7 @@ export default function TeamTab() {
                 <Mini n={p.followups_today} label="Follow-ups set" />
                 <Mini n={p.handoffs_this_month} label="Handed off (month)" />
               </View>
+              {p.calls_today ? <T small muted>Today: {p.answered_today} answered, {talkTime(p.talk_seconds_today)} talking</T> : null}
               {p.targets.map((t) => (
                 <View key={`${t.kind}${t.period}`} style={{ gap: 3 }}>
                   <T small muted>{t.label} {t.period_label}: {t.done} of {t.target}</T>

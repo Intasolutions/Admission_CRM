@@ -218,3 +218,19 @@ test.describe('the type of an uploaded file (UI)', () => {
     await sales.dispose();
   });
 });
+
+test.describe('a call logged on the phone', () => {
+  test('the lead page shows whether it was answered and for how long', async ({ page }) => {
+    const sales = await client('sales1');
+    const lead = await makeLead(sales, { name: uniq('CallLog ') });
+    const saved = await sales.post('activities/', {
+      lead: lead.id, activity_type: 'call', note: 'Spoke about the fees', call_outcome: 'interested', call_duration: 180,
+    });
+    expect(saved.status).toBe(201);
+    await loginUI(page, 'sales1');
+    await page.goto(`/leads/${lead.id}`);
+    await expect(page.getByText('Outgoing · Answered · 3 min')).toBeVisible();
+    await expect(page.getByText('Spoke about the fees', { exact: true })).toBeVisible();
+    await sales.dispose();
+  });
+});

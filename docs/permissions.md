@@ -286,6 +286,7 @@ One new permission, **`targets.manage`** (Set sales targets): Admin has it; any 
 | Endpoint | Permission | What it returns |
 |---|---|---|
 | `GET /api/my-day/` | `leads.view` | The signed-in person's overdue and due-today follow-ups (only those on leads they may still open; phone numbers masked without `leads.view_contact`), leads assigned to them that nobody has called yet, the shared Sales queue size, calls logged today and progress against their targets |
+| `GET /api/recent-calls/` | `activities.view` (`?team=1` also needs `reports.view` and the see-all lead scope) | The latest 50 calls the person logged, on leads they may still open (phone numbers masked without `leads.view_contact`), and today's calls, answered calls and talk time. `?team=1` lists everybody's. Call details (direction, answered, talk time, outcome) are saved through `/api/activities/` with `activities.create`; they are typed in by hand and are never proof for a stage change |
 | `GET /api/team-activity/` | `reports.view` and the see-all lead scope | One row per active sales person (open leads, untouched leads, overdue follow-ups, calls today, follow-ups set today, hand-overs this month, target progress) and how long the oldest unclaimed lead has waited |
 | `/api/sales-targets/` | `targets.manage` | Admin's daily / weekly / monthly targets: calls logged, follow-ups set, leads handed to Paperwork. A target with no person is the default for everybody without a personal one. A target only measures; it never blocks or changes a lead |
 

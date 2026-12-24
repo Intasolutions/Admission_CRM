@@ -4,15 +4,15 @@ import { useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import { api, errorText } from '../lib/api';
-import { followUpChoices } from '../lib/data';
+import { CALL_OUTCOMES, followUpChoices } from '../lib/data';
 import { forgetCall } from '../lib/pendingCall';
 import ProofPicker from './ProofPicker';
 import { Btn, Chips, ErrorBox, Field, T } from './ui';
 
-export const OUTCOMES = ['Spoke: interested', 'Spoke: needs time', 'No answer', 'Busy: call later', 'Not interested', 'Wrong number'];
-
 export default function CallForm({ leadId, onDone }: { leadId: number; onDone: () => void }) {
   const [outcome, setOutcome] = useState<string | null>(null);
+  const [direction, setDirection] = useState('outgoing');
+  const [minutes, setMinutes] = useState('');
   const [note, setNote] = useState('');
   const [choices] = useState(followUpChoices);
   const [when_, setWhen] = useState<number | null>(null);
@@ -20,13 +20,30 @@ export default function CallForm({ leadId, onDone }: { leadId: number; onDone: (
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const picked = CALL_OUTCOMES.find((o) => o.value === outcome);
+  const label = picked?.label;
+
   const save = async () => {
-    const text = [outcome, note.trim()].filter(Boolean).join(': ');
+    const text = [label, note.trim()].filter(Boolean).join(': ');
     if (!text) return setError('Choose how the call went or write a note.');
+    // Talk time only for an answered call; some phones type a comma for the decimal point
+    const typed = picked?.answered ? minutes.trim().replace(',', '.') : '';
+    const talked = typed ? Number(typed) : 0;
+    if (!Number.isFinite(talked) || talked < 0 || talked > 360) return setError('Write the minutes as a number, for example 3.');
     setBusy(true);
     setError('');
     try {
-      await api('/api/activities/', { method: 'POST', body: { lead: leadId, activity_type: 'call', note: text } });
+      await api('/api/activities/', {
+        method: 'POST',
+        body: {
+          lead: leadId,
+          activity_type: 'call',
+          note: text,
+          call_direction: direction,
+          call_outcome: outcome || undefined,
+          call_duration: talked ? Math.round(talked * 60) : undefined,
+        },
+      });
     } catch (e) {
       setBusy(false);
       return setError(errorText((e as { data?: unknown }).data, (e as Error).message));
@@ -34,7 +51,7 @@ export default function CallForm({ leadId, onDone }: { leadId: number; onDone: (
     await forgetCall(leadId);
     if (when_ !== null) {
       try {
-        await api('/api/reminders/', { method: 'POST', body: { lead: leadId, scheduled_at: choices[when_].date.toISOString(), note: outcome || undefined } });
+        await api('/api/reminders/', { method: 'POST', body: { lead: leadId, scheduled_at: choices[when_].date.toISOString(), note: label } });
       } catch (e) {
         setBusy(false);
         Alert.alert('Call saved, follow-up not saved', errorText((e as { data?: unknown }).data, (e as Error).message));
@@ -47,7 +64,9 @@ export default function CallForm({ leadId, onDone }: { leadId: number; onDone: (
 
   return (
     <>
-      <Chips items={OUTCOMES.map((o) => ({ label: o, value: o }))} value={outcome} onPick={setOutcome} />
+      <Chips items={[{ label: 'I called', value: 'outgoing' }, { label: 'They called', value: 'incoming' }]} value={direction} onPick={setDirection} />
+      <Chips items={CALL_OUTCOMES} value={outcome} onPick={setOutcome} />
+      {picked?.answered ? <Field label="Minutes talked (optional)" value={minutes} onChangeText={setMinutes} keyboardType="decimal-pad" placeholder="For example 3" /> : null}
       <Field label="Note (optional)" value={note} onChangeText={setNote} multiline placeholder="What was said?" />
       <View style={{ gap: 6 }}>
         <T bold>Next follow-up (optional)</T>

@@ -1314,12 +1314,36 @@ def add_sales_targets_to_existing_data():
     return True
 
 
+# The demo calls that carry structured details: note text -> (outcome, direction, talk time in seconds)
+DEMO_CALLS = {
+    'Called the student. Interested, asked for the fee structure.': ('interested', 'outgoing', 260),
+    'No answer. Will try again in the evening.': ('no_answer', 'outgoing', None),
+    'Called Rohit: wants the web development diploma, asked about the evening batch.': ('interested', 'outgoing', 340),
+    'Confirmed the fee instalments with her father.': ('needs_time', 'incoming', 185),
+    'Joined a cheaper local institute.': ('not_interested', 'outgoing', 95),
+    'Called Mohit after the open day: he liked the weekend timetable.': ('interested', 'outgoing', 420),
+}
+
+
+def call_details_demo():
+    """Give the demo calls their structured details. Only the demo's own texts are touched, and only once."""
+    changed = 0
+    for text, (outcome, direction, seconds) in DEMO_CALLS.items():
+        status = 'no_answer' if outcome == 'no_answer' else 'connected'
+        changed += Activity.objects.filter(activity_type='call', note=text, call_outcome='').update(
+            call_outcome=outcome, call_direction=direction, call_status=status, call_duration=seconds)
+    return changed
+
+
 def add_to_existing_data():
     """The older demo data is already here: add whichever newer parts are missing, one after the other."""
     added = add_short_diploma_to_existing_data()
     added = add_phase10_to_existing_data() or added
     added = add_phase11_to_existing_data() or added
     added = add_sales_targets_to_existing_data() or added
+    if call_details_demo():
+        print('Added call details (answered, talk time) to the demo calls.')
+        added = True
     if added:
         stage_library.link_existing_stages(LeadStage, LibraryStage)   # stages an earlier part made through the API (safe to repeat)
     if (not added and Pipeline.objects.filter(name=SD_NAME).exists() and Pipeline.objects.filter(name=WB_NAME).exists()
@@ -1362,6 +1386,7 @@ def run():
         phase10_demo()           # after the older data, so that is exactly what it was before this part existed
     phase11_demo()               # last: links every demo stage to the Stage library, then adds / changes library stages
     sales_targets_demo()
+    call_details_demo()
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()

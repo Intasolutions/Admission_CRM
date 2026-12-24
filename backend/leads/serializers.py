@@ -917,6 +917,35 @@ class ActivitySerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['user']
 
+    CALL_FIELDS = ('call_direction', 'call_status', 'call_duration', 'call_outcome')
+    MAX_CALL_SECONDS = 6 * 60 * 60
+
+    def validate(self, data):
+        data = super().validate(data)
+        get = lambda name: data[name] if name in data else getattr(self.instance, name, None)
+        if not any(get(name) not in (None, '') for name in self.CALL_FIELDS):
+            return data
+        if get('activity_type') != 'call':
+            raise serializers.ValidationError('Call details can only be saved on a call.')
+
+        direction = get('call_direction') or 'outgoing'
+        data['call_direction'] = direction
+        outcome, status = get('call_outcome'), get('call_status')
+        # What the outcome says about whether the call was answered (a wrong number says nothing about the lead)
+        implied = {'interested': 'connected', 'needs_time': 'connected', 'not_interested': 'connected',
+                   'busy': 'busy', 'no_answer': 'missed' if direction == 'incoming' else 'no_answer'}.get(outcome)
+        if implied:
+            if data.get('call_status') and data['call_status'] != implied:
+                raise serializers.ValidationError({'call_status': 'This does not match how the call went.'})
+            data['call_status'] = status = implied
+
+        duration = get('call_duration')
+        if duration and status and status != 'connected':
+            raise serializers.ValidationError({'call_duration': 'A call that was not answered has no talk time.'})
+        if duration and duration > self.MAX_CALL_SECONDS:
+            raise serializers.ValidationError({'call_duration': 'Talk time cannot be more than 6 hours.'})
+        return data
+
 
 class ReminderSerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
     lead_name = serializers.ReadOnlyField(source='lead.name')

@@ -358,6 +358,22 @@ class Activity(models.Model):
     note = models.TextField()
     timestamp = models.DateTimeField(auto_now_add=True)
 
+    # The structured call log: only for activity_type 'call', all optional (typed in by the person who called)
+    CALL_DIRECTIONS = [('outgoing', 'Outgoing'), ('incoming', 'Incoming')]
+    CALL_STATUSES = [('connected', 'Answered'), ('no_answer', 'No answer'), ('busy', 'Busy'), ('missed', 'Missed')]
+    CALL_OUTCOMES = [
+        ('interested', 'Spoke: interested'),
+        ('needs_time', 'Spoke: needs time'),
+        ('not_interested', 'Not interested'),
+        ('no_answer', 'No answer'),
+        ('busy', 'Busy: call later'),
+        ('wrong_number', 'Wrong number'),
+    ]
+    call_direction = models.CharField(max_length=10, choices=CALL_DIRECTIONS, blank=True, default='')
+    call_status = models.CharField(max_length=10, choices=CALL_STATUSES, blank=True, default='')
+    call_duration = models.PositiveIntegerField(null=True, blank=True, help_text='Talk time in seconds')
+    call_outcome = models.CharField(max_length=20, choices=CALL_OUTCOMES, blank=True, default='')
+
     class Meta:
         indexes = [models.Index(fields=['lead', 'timestamp'], name='activity_lead_ts_idx')]
 

@@ -15,6 +15,7 @@ import api from '../api/client';
 import { asList } from '../api/lists';
 import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { DOCUMENT_TYPES, documentTypeLabel } from '../constants/documentTypes';
+import { callLine } from '../constants/callDetails';
 import { apiErrorMessage } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import ChangePipelineDialog from '../features/pipelines/ChangePipelineDialog';
@@ -1554,6 +1555,9 @@ const LeadDetails = () => {
                                   )}
                                 </div>
                               </div>
+                              {item.type === 'activity' && callLine(item.raw) && (
+                                <p style={{ fontSize: '12px', fontWeight: '700', margin: '0 0 6px', color: 'var(--text-secondary)' }}>{callLine(item.raw)}</p>
+                              )}
                               <p style={{ fontSize: '14px', margin: 0, lineHeight: '1.6', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.note}</p>
                               {item.type === 'document' && (
                                 <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>

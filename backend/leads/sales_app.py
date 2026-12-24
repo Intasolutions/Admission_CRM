@@ -5,7 +5,7 @@ Everything here is read-only and computed inside the same visibility rule as eve
 """
 from datetime import timedelta
 
-from django.db.models import Count, Min, Q
+from django.db.models import Count, Min, Q, Sum
 from django.utils import timezone
 
 from .models import Activity, Lead, LeadHandoff, Reminder, SalesTarget
@@ -43,6 +43,20 @@ def counts_since(kind, since, user_ids=None):
     if user_ids is not None:
         rows = rows.filter(**{f'{key}__in': user_ids})
     return {r[key]: r['n'] for r in rows.values(key).annotate(n=Count('id'))}
+
+
+NO_CALLS = {'calls': 0, 'answered': 0, 'talk_seconds': 0}
+
+
+def _call_numbers():
+    return {'calls': Count('id'), 'answered': Count('id', filter=Q(call_status='connected')), 'talk_seconds': Sum('call_duration')}
+
+
+def call_stats(since, user_ids):
+    """``{user id: {calls, answered, talk_seconds}}`` since ``since`` (one query)."""
+    rows = (Activity.objects.filter(activity_type='call', timestamp__gte=since, user_id__in=user_ids)
+            .values('user_id').annotate(**_call_numbers()))
+    return {r['user_id']: {'calls': r['calls'], 'answered': r['answered'], 'talk_seconds': r['talk_seconds'] or 0} for r in rows}
 
 
 def target_table(user_ids):
@@ -97,8 +111,9 @@ def my_day(user):
     now = timezone.now()
     today_start = period_start('day', now)
     tomorrow = today_start + timedelta(days=1)
+    calls = call_stats(today_start, [user.id]).get(user.id, NO_CALLS)
     data = {'generated_at': now, 'overdue': [], 'today': [], 'upcoming_count': 0, 'new_leads': [], 'queue': 0,
-            'calls_today': Activity.objects.filter(user=user, activity_type='call', timestamp__gte=today_start).count(),
+            'calls_today': calls['calls'], 'answered_today': calls['answered'], 'talk_seconds_today': calls['talk_seconds'],
             'targets': progress_for([user.id], now)[user.id]}
 
     if has_perm(user, 'reminders.view'):
@@ -140,6 +155,28 @@ def my_followups(user):
     return data
 
 
+def recent_calls(user, everyone=False):
+    """The latest calls logged, newest first, on leads the person may still open: their own, or (for the team view)
+    everybody's. The numbers for today count the work done, like My Day does."""
+    today_start = period_start('day')
+    rows = Activity.objects.filter(activity_type='call').filter(lead_scope_q(user, 'lead__'))
+    if not has_perm(user, 'leads.view_closed'):
+        rows = rows.exclude(lead__stage__kind__in=CLOSED_KINDS)
+    today = Activity.objects.filter(activity_type='call', timestamp__gte=today_start)
+    if not everyone:
+        rows, today = rows.filter(user=user), today.filter(user=user)
+    totals = today.aggregate(**_call_numbers())
+    return {
+        'today': {**totals, 'talk_seconds': totals['talk_seconds'] or 0},
+        'calls': [{
+            'id': a.id, 'lead_id': a.lead_id, 'lead_name': a.lead.name, 'phone': mask(a.lead.phone, user),
+            'user_name': a.user.get_full_name() or a.user.username, 'timestamp': a.timestamp,
+            'call_direction': a.call_direction, 'call_status': a.call_status, 'call_duration': a.call_duration,
+            'call_outcome': a.call_outcome, 'note': a.note,
+        } for a in rows.select_related('lead', 'user').order_by('-timestamp', '-id')[:LIST_LIMIT]],
+    }
+
+
 def team_activity(viewer):
     """The manager's view: one row per active sales person, and the state of the shared queue."""
     from django.contrib.auth import get_user_model
@@ -154,7 +191,7 @@ def team_activity(viewer):
         open=Count('id'), untouched=Count('id', filter=Q(last_contacted_at__isnull=True)))}
     overdue = dict(Reminder.objects.filter(user_id__in=ids, status__in=ACTIVE_REMINDER, scheduled_at__lt=now)
                    .filter(lead_scope_q(viewer, 'lead__')).values_list('user').annotate(n=Count('id')))
-    calls_today = counts_since('calls', period_start('day', now), ids)
+    calls_today = call_stats(period_start('day', now), ids)
     followups_today = counts_since('followups', period_start('day', now), ids)
     handoffs_month = counts_since('handoffs', period_start('month', now), ids)
     progress = progress_for(ids, now)
@@ -169,7 +206,9 @@ def team_activity(viewer):
             'open_leads': per_person.get(p.id, {}).get('open', 0),
             'untouched_leads': per_person.get(p.id, {}).get('untouched', 0),
             'overdue_followups': overdue.get(p.id, 0),
-            'calls_today': calls_today.get(p.id, 0),
+            'calls_today': calls_today.get(p.id, NO_CALLS)['calls'],
+            'answered_today': calls_today.get(p.id, NO_CALLS)['answered'],
+            'talk_seconds_today': calls_today.get(p.id, NO_CALLS)['talk_seconds'],
             'followups_today': followups_today.get(p.id, 0),
             'handoffs_this_month': handoffs_month.get(p.id, 0),
             'targets': progress[p.id],

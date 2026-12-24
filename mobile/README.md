@@ -11,6 +11,8 @@ The Sales team's phone app (Android first). It is another front door to the **sa
 - **All follow-ups** (button on My Day): Overdue, Later today, Coming up
 - **Update your last call**: the phone remembers a call until how it went is saved; the reminder shows on My Day and on that lead
 - Lead page also has summary tiles (calls, WhatsApp, notes, follow-ups) and WhatsApp logging ("Message sent", "They replied")
+- **Call details**: "I called" or "They called", how it went, and the minutes talked. The lead page shows **Answered** and **Talk time**, My Day and Team show today's answered calls and talk time
+- **Recent calls** (button on My Day and Team): the latest 50 calls; managers can switch to everyone's
 - **Me**: earnings (balance, entries) and sign out
 - **Team** (managers and Admin only): every sales person's open leads, uncalled leads, overdue follow-ups, calls and target progress, and how long the oldest queue lead has waited
 - Follow-up **alerts** are local notifications set on the phone from today's follow-ups every time My Day loads

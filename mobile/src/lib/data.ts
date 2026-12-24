@@ -114,3 +114,32 @@ export function followUpChoices(): { label: string; date: Date }[] {
     { label: 'Next week', date: at(7, 10) },
   ];
 }
+
+/** How a call went. The server works out "answered" from this. */
+export const CALL_OUTCOMES = [
+  { value: 'interested', label: 'Spoke: interested', answered: true },
+  { value: 'needs_time', label: 'Spoke: needs time', answered: true },
+  { value: 'not_interested', label: 'Not interested', answered: true },
+  { value: 'no_answer', label: 'No answer', answered: false },
+  { value: 'busy', label: 'Busy: call later', answered: false },
+  { value: 'wrong_number', label: 'Wrong number', answered: false },
+];
+
+export type CallDetails = { call_direction: string; call_status: string; call_duration: number | null };
+
+export function talkTime(seconds?: number | null): string {
+  const s = seconds || 0;
+  if (!s) return '0 min';
+  if (s < 60) return `${s} s`;
+  const mins = Math.round(s / 60);
+  if (mins < 60) return `${mins} min`;
+  return `${Math.floor(mins / 60)} h ${mins % 60} min`;
+}
+
+const STATUS_WORDS: Record<string, string> = { connected: 'Answered', no_answer: 'No answer', busy: 'Busy', missed: 'Missed' };
+
+/** "Outgoing · Answered · 3 min", or '' for a call logged without details. */
+export function callLine(c: CallDetails): string {
+  const direction = c.call_direction === 'incoming' ? 'Incoming' : c.call_direction === 'outgoing' ? 'Outgoing' : '';
+  return [direction, STATUS_WORDS[c.call_status], c.call_duration ? talkTime(c.call_duration) : ''].filter(Boolean).join(' · ');
+}

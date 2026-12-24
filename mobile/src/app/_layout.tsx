@@ -28,6 +28,7 @@ function Gate() {
       <Stack.Screen name="lead/[id]" options={{ title: 'Lead' }} />
       <Stack.Screen name="followups" options={{ title: 'Follow-ups' }} />
       <Stack.Screen name="calling" options={{ title: 'Start calling' }} />
+      <Stack.Screen name="calls" options={{ title: 'Recent calls' }} />
     </Stack>
   );
 }

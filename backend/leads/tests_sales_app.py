@@ -375,3 +375,117 @@ class WhatsAppAndNoteActivityTests(SalesAppBase):
     def test_an_unknown_type_is_still_refused(self):
         lead = self.make_lead('Asha', '9670000003', stage='S1', assigned_to=self.sales1)
         self.assertEqual(self.log(self.sales1, lead, 'carrier_pigeon').status_code, 400)
+
+
+class CallLogTests(SalesAppBase):
+    """A2: the structured call log: direction, answered or not, talk time and outcome, and the Recent calls list."""
+
+    def log(self, user, lead, **fields):
+        body = {'lead': lead.id, 'activity_type': 'call', 'note': 'called', **fields}
+        return self.as_user(user).post('/api/activities/', body, format='json')
+
+    def recent(self, user, query=''):
+        return self.as_user(user).get(f'/api/recent-calls/{query}')
+
+    def lead(self, phone='9680000001', owner=None, stage='S1'):
+        return self.make_lead('Asha', phone, stage=stage, assigned_to=owner or self.sales1)
+
+    def test_an_answered_call_keeps_its_details(self):
+        r = self.log(self.sales1, self.lead(), call_outcome='interested', call_duration=180)
+        self.assertEqual(r.status_code, 201, r.content)
+        saved = Activity.objects.get(pk=r.json()['id'])
+        self.assertEqual((saved.call_direction, saved.call_status, saved.call_duration, saved.call_outcome),
+                         ('outgoing', 'connected', 180, 'interested'))
+
+    def test_the_outcome_decides_whether_the_call_was_answered(self):
+        lead = self.lead()
+        cases = [({'call_outcome': 'no_answer'}, 'no_answer'), ({'call_outcome': 'busy'}, 'busy'),
+                 ({'call_outcome': 'no_answer', 'call_direction': 'incoming'}, 'missed'),
+                 ({'call_outcome': 'wrong_number'}, '')]
+        for fields, expected in cases:
+            r = self.log(self.sales1, lead, **fields)
+            self.assertEqual((r.status_code, r.json()['call_status']), (201, expected), fields)
+
+    def test_a_call_without_details_is_still_accepted(self):
+        r = self.log(self.sales1, self.lead())
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((r.json()['call_direction'], r.json()['call_status'], r.json()['call_duration']), ('', '', None))
+
+    def test_details_that_contradict_each_other_are_refused(self):
+        lead = self.lead()
+        for fields in ({'call_outcome': 'no_answer', 'call_status': 'connected'},
+                       {'call_outcome': 'busy', 'call_duration': 60},
+                       {'call_status': 'no_answer', 'call_duration': 60},
+                       {'call_duration': 7 * 60 * 60},
+                       {'call_duration': -5},
+                       {'call_outcome': 'sold'}):
+            self.assertEqual(self.log(self.sales1, lead, **fields).status_code, 400, fields)
+        self.assertEqual(self.log(self.sales1, lead, activity_type='note', call_duration=60).status_code, 400)
+        self.assertFalse(Activity.objects.filter(lead=lead).exists())
+
+    def test_an_edit_cannot_leave_talk_time_on_an_unanswered_call(self):
+        lead = self.lead()
+        pk = self.log(self.sales1, lead, call_outcome='interested', call_duration=60).json()['id']
+        url = f'/api/activities/{pk}/'
+        self.assertEqual(self.as_user(self.sales1).patch(url, {'call_outcome': 'no_answer'}, format='json').status_code, 400)
+        r = self.as_user(self.sales1).patch(url, {'call_outcome': 'no_answer', 'call_duration': None}, format='json')
+        self.assertEqual((r.status_code, r.json()['call_status']), (200, 'no_answer'), r.content)
+
+    def test_logging_call_details_is_not_proof_for_a_stage_change(self):
+        lead = self.lead()
+        self.log(self.sales1, lead, call_outcome='interested', call_duration=600)
+        self.assertEqual(self.patch(self.sales1, lead, stage=self.st['S2'].id).status_code, 400)
+
+    def test_my_day_and_the_team_view_count_answered_calls_and_talk_time(self):
+        lead = self.lead()
+        self.log(self.sales1, lead, call_outcome='interested', call_duration=120)
+        self.log(self.sales1, lead, call_outcome='needs_time', call_duration=60)
+        self.log(self.sales1, lead, call_outcome='no_answer')
+        day = self.day(self.sales1)
+        self.assertEqual((day['calls_today'], day['answered_today'], day['talk_seconds_today']), (3, 2, 180))
+        team = self.as_user(self.admin).get('/api/team-activity/').json()
+        p = {x['username']: x for x in team['people']}
+        self.assertEqual((p['sales1']['answered_today'], p['sales1']['talk_seconds_today']), (2, 180))
+        self.assertEqual((p['sales2']['calls_today'], p['sales2']['talk_seconds_today']), (0, 0))
+
+    def test_recent_calls_are_my_own_newest_first(self):
+        lead = self.lead()
+        first = self.log(self.sales1, lead, call_outcome='no_answer').json()['id']
+        second = self.log(self.sales1, lead, call_outcome='interested', call_duration=90).json()['id']
+        self.log(self.sales2, self.lead('9680000002', owner=self.sales2), call_outcome='interested')
+        self.log(self.sales1, lead, activity_type='note')
+        data = self.recent(self.sales1).json()
+        self.assertEqual([c['id'] for c in data['calls']], [second, first])
+        self.assertEqual(data['today'], {'calls': 2, 'answered': 1, 'talk_seconds': 90})
+
+    def test_only_someone_who_sees_every_lead_gets_the_teams_calls(self):
+        self.log(self.sales1, self.lead(), call_outcome='interested')
+        self.log(self.sales2, self.lead('9680000002', owner=self.sales2), call_outcome='busy')
+        self.assertEqual(self.recent(self.sales1, '?team=1').status_code, 403)
+        self.assertEqual(len(self.recent(self.admin, '?team=1').json()['calls']), 2)
+        self.assertEqual(self.recent(self.admin).json()['calls'], [])
+
+    def test_a_lead_that_left_my_view_is_left_out_of_recent_calls(self):
+        lead = self.lead(stage='S2')
+        self.log(self.sales1, lead, call_outcome='interested')
+        make_evidence(lead, self.sales1)
+        self.assertEqual(self.move(self.sales1, lead, 'Handoff').status_code, 200)
+        data = self.recent(self.sales1).json()
+        self.assertEqual(data['calls'], [])
+        self.assertEqual(data['today']['calls'], 1)          # the work was still done
+
+    def test_signed_out_is_refused(self):
+        from rest_framework.test import APIClient
+        self.assertEqual(APIClient().get('/api/recent-calls/').status_code, 401)
+
+    def test_the_number_of_queries_does_not_grow_with_the_number_of_calls(self):
+        lead = self.lead()
+        def queries():
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.recent(self.admin, '?team=1').status_code, 200)
+            return len(ctx)
+        self.log(self.sales1, lead)
+        base = queries()
+        for _ in range(5):
+            self.log(self.sales1, lead)
+        self.assertEqual(queries(), base)

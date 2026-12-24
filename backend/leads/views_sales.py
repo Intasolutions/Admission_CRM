@@ -2,6 +2,7 @@
 
   GET  /api/my-day/                 leads.view          overdue and due follow-ups, fresh leads, the queue, targets
   GET  /api/my-followups/           reminders.view      the person's own follow-ups: overdue, today, coming up
+  GET  /api/recent-calls/           activities.view     the latest calls logged; ?team=1 everybody's (reports.view + see all)
   GET  /api/team-activity/          reports.view        manager view: every sales person and the shared queue
   /api/sales-targets/               targets.manage      Admin sets the daily / weekly / monthly targets
 """
@@ -13,7 +14,7 @@ from rest_framework.views import APIView
 from . import sales_app
 from .models import SalesTarget
 from .permissions import HasPerm
-from .rbac import is_external, lead_scope
+from .rbac import has_perm, is_external, lead_scope
 
 
 class MyDay(APIView):
@@ -30,6 +31,17 @@ class MyFollowUps(APIView):
 
     def get(self, request):
         return Response(sales_app.my_followups(request.user))
+
+
+class RecentCalls(APIView):
+    permission_classes = [HasPerm]
+    perm_map = {'get': 'activities.view'}
+
+    def get(self, request):
+        everyone = request.query_params.get('team') in ('1', 'true')
+        if everyone and not (has_perm(request.user, 'reports.view') and lead_scope(request.user) == 'all'):
+            raise PermissionDenied("Other people's calls are for people who can see every lead.")
+        return Response(sales_app.recent_calls(request.user, everyone))
 
 
 class TeamActivity(APIView):
