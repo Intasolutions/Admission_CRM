@@ -23,6 +23,7 @@ import MoveCampaignDialog from '../features/pipelines/MoveCampaignDialog';
 import { moveLeadToCampaign, nextOpenStage, pipelinesApi, serverMessage } from '../api/pipelines';
 import Dialog from '../components/ui/Dialog';
 import StudentPanel from '../components/StudentPanel';
+import EnquiryPanel from '../components/EnquiryPanel';
 import { confirmDialog, promptDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
 
@@ -1232,6 +1233,8 @@ const LeadDetails = () => {
               </div>
             </div>
           </div>
+
+          <EnquiryPanel key={`app-${lead.id}`} leadId={lead.id} canMake={canCreateActivity} />
 
           <StudentPanel key={`${lead.id}-${lead.pending_action_note || ''}`} lead={lead} stageKind={leadKind} onChanged={fetchData} />
 

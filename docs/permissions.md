@@ -290,6 +290,8 @@ One new permission, **`targets.manage`** (Set sales targets): Admin has it; any 
 | `GET /api/team-activity/` | `reports.view` and the see-all lead scope | One row per active sales person (open leads, untouched leads, overdue follow-ups, calls today, follow-ups set today, hand-overs this month, target progress) and how long the oldest unclaimed lead has waited |
 | `GET /api/team-report/`, `/api/team-report/<person>/` | `reports.view` and the see-all lead scope | A month of the team and of one counsellor: enquiries, admissions against target, calls, answered, talk time, pipeline by stage, longest calls |
 | `/api/call-lists/` | `leads.view` to use your own; `calllists.manage` to make, see all and delete | A named list of leads for one person. It only ever holds leads that person may open and never changes who owns them. Logging a call ticks the lead off |
+| `/api/leads/{id}/application/` | `leads.view` to read, `activities.create` to make the link or fill it in | The application form of an enquiry. The public form `/api/public/application/{token}/` needs no login, shows only the first name and course, and can be sent once |
+| `GET /api/courses/{id}/guide/` | `leads.view` | The counsellor's course guide. Writing it needs `catalog.manage`; the website never shows it |
 | `/api/sales-targets/` | `targets.manage` | Admin's daily / weekly / monthly targets: calls logged, follow-ups set, leads handed to Paperwork. A target with no person is the default for everybody without a personal one. A target only measures; it never blocks or changes a lead |
 
 ## Outside users: partners and students (Phase 5 and 6)

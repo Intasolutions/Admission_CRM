@@ -615,7 +615,7 @@ class InternalTask(models.Model):
 
 from .models_integrations import IntegrationSetting
 from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
-from .models_sales import CallList, CallListItem, SalesTarget  # noqa: E402,F401
+from .models_sales import CallList, CallListItem, LeadApplication, SalesTarget  # noqa: E402,F401
 
 
 class LostReason(models.Model):
@@ -728,6 +728,8 @@ class Course(models.Model):
     career_outcomes = models.TextField(blank=True, default='', max_length=2000)    # one per line
     faqs = models.TextField(blank=True, default='', max_length=5000)               # a question line, its answer, a blank line
     whatsapp_text = models.TextField(blank=True, default='', max_length=2000)      # empty = written from the fields above
+    # Extra questions on the application form of an enquiry, one per line. A line starting with * must be answered.
+    application_questions = models.TextField(blank=True, default='', max_length=3000)
 
     class Meta:
         ordering = ['name']

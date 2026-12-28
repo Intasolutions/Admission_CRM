@@ -11,7 +11,7 @@ import { pipelinesApi } from '../api/pipelines';
 const STATUS = { draft: 'Draft (hidden)', active: 'Active (on website)', archived: 'Archived' };
 const COLLEGE_BLANK = { name: '', city: '', state: '', country: 'India', description: '', accreditation: '', website: '', status: 'draft' };
 const COURSE_BLANK = { name: '', college: '', duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft', pipeline_id: '',
-  sales_pitch: '', class_mode: '', timings: '', registration_fee: '', career_outcomes: '', faqs: '', whatsapp_text: '' };
+  sales_pitch: '', class_mode: '', timings: '', registration_fee: '', career_outcomes: '', faqs: '', whatsapp_text: '', application_questions: '' };
 
 const Field = ({ id, label, children }) => (
   <div style={{ marginBottom: 10 }}>
@@ -98,7 +98,7 @@ const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
       eligibility: form.eligibility, description: form.description, fee_structure: form.fee_structure, status: form.status,
       pipeline_id: form.pipeline_id === '' ? null : Number(form.pipeline_id),
       sales_pitch: form.sales_pitch, class_mode: form.class_mode, timings: form.timings, career_outcomes: form.career_outcomes, faqs: form.faqs,
-      whatsapp_text: form.whatsapp_text, registration_fee: form.registration_fee === '' ? null : form.registration_fee };
+      whatsapp_text: form.whatsapp_text, application_questions: form.application_questions, registration_fee: form.registration_fee === '' ? null : form.registration_fee };
     try {
       if (course) await api.patch(`courses/${course.id}/`, body); else await api.post('courses/', body);
       toast.success(course ? 'Course saved' : 'Course added');
@@ -138,6 +138,7 @@ const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
           <Field id="crs-outcomes" label="Career outcomes (one per line)"><textarea id="crs-outcomes" className="glass-input" rows={3} value={form.career_outcomes} onChange={set('career_outcomes')} /></Field>
           <Field id="crs-faqs" label="Questions and answers (question on one line, answer below, blank line between)"><textarea id="crs-faqs" className="glass-input" rows={5} value={form.faqs} onChange={set('faqs')} /></Field>
           <Field id="crs-wa" label="Ready WhatsApp message (empty = written from the fields)"><textarea id="crs-wa" className="glass-input" rows={3} value={form.whatsapp_text} onChange={set('whatsapp_text')} /></Field>
+          <Field id="crs-appq" label="Extra application form questions (one per line, * = must be answered)"><textarea id="crs-appq" className="glass-input" rows={3} value={form.application_questions} onChange={set('application_questions')} /></Field>
         </fieldset>
         <Field id="crs-status" label="Show on the website?"><StatusSelect id="crs-status" value={form.status} onChange={set('status')} /></Field>
         {course && <IntakeEditor courseId={course.id} />}

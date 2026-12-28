@@ -26,7 +26,7 @@ from .rbac import has_perm
 PCT_FIELDS = ['marketer_pct', 'sales_pct', 'paperwork_pct', 'admin_pct', 'b2b_tier1_pct', 'b2b_tier2_pct']
 
 
-GUIDE_FIELDS = ['sales_pitch', 'class_mode', 'timings', 'registration_fee', 'career_outcomes', 'faqs', 'whatsapp_text']
+GUIDE_FIELDS = ['sales_pitch', 'class_mode', 'timings', 'registration_fee', 'career_outcomes', 'faqs', 'whatsapp_text', 'application_questions']
 CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_total', 'fee_structure', 'status'] + GUIDE_FIELDS
 
 

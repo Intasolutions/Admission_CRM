@@ -131,3 +131,44 @@ class ReportTests(ManagerBase):
             person = make_user(f'more{i}', 'sales')
             self.call(person, self.lead(10 + i, person))
         self.assertEqual(queries(), base)
+
+
+class ApplicationFormTests(ManagerBase):
+    """A5: the application form of an enquiry."""
+
+    def url(self, lead):
+        return f'/api/leads/{lead.id}/application/'
+
+    def make(self, questions=''):
+        from .models import Course
+        course = Course.objects.create(name='BBA', application_questions=questions)
+        lead = self.lead(1, self.sales1, course=course)
+        data = self.as_user(self.sales1).post(self.url(lead), {}, format='json').json()
+        return lead, data, '/api/public/application/' + data['link'].rstrip('/').split('/')[-1] + '/'
+
+    FULL = {'date_of_birth': '2007-01-02', 'parent_name': 'P', 'parent_phone': '9000000000', 'address': 'Here', 'qualification': '12th'}
+
+    def test_the_student_fills_it_in_once_from_the_link(self):
+        from rest_framework.test import APIClient
+        lead, data, link = self.make('*Preferred batch\nHostel needed?')
+        self.assertEqual([q['label'] for q in data['questions']][-2:], ['Preferred batch', 'Hostel needed?'])
+        page = APIClient().get(link)
+        self.assertContains(page, 'Preferred batch')
+        self.assertNotContains(page, lead.phone)
+        self.assertContains(APIClient().post(link, self.FULL), 'Please answer: Preferred batch', status_code=400)
+        self.assertContains(APIClient().post(link, {**self.FULL, 'q:Preferred batch': '<b>July</b>'}), 'Thank you')
+        APIClient().post(link, {**self.FULL, 'q:Preferred batch': 'changed'})
+        state = self.as_user(self.sales1).get(self.url(lead)).json()
+        self.assertEqual((state['filled_by'], state['answers']['q:Preferred batch']), ('the student (link)', '<b>July</b>'))
+
+    def test_staff_can_fill_it_in(self):
+        lead, _, _ = self.make()
+        self.assertEqual(self.as_user(self.sales1).post(self.url(lead), {'answers': {}}, format='json').status_code, 400)
+        r = self.as_user(self.sales1).post(self.url(lead), {'answers': self.FULL}, format='json')
+        self.assertEqual((r.status_code, r.json()['filled_by']), (200, 'sales1'))
+
+    def test_only_people_who_may_open_the_lead(self):
+        lead, _, _ = self.make()
+        self.assertEqual(self.as_user(self.pw).get(self.url(lead)).status_code, 404)
+        from rest_framework.test import APIClient
+        self.assertEqual(APIClient().get('/api/public/application/nonsense/').status_code, 404)

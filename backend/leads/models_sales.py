@@ -54,3 +54,14 @@ class CallListItem(models.Model):
     class Meta:
         ordering = ['id']
         constraints = [models.UniqueConstraint(fields=['call_list', 'lead'], name='unique_lead_per_call_list')]
+
+
+class LeadApplication(models.Model):
+    """The application form of one enquiry: a private link the student fills in, or staff fill in for them."""
+    lead = models.OneToOneField('Lead', on_delete=models.CASCADE, related_name='application')
+    token = models.CharField(max_length=64, unique=True)
+    answers = models.JSONField(default=dict, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    # Empty once submitted = the student filled it in from the link
+    filled_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)

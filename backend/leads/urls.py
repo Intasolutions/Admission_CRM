@@ -15,6 +15,7 @@ from .views_library import StageLibraryViewSet
 from .views_messaging import MessagingViewSet
 from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity, TeamReport
 from .views_calllists import CallListViewSet
+from .views_application import LeadApplicationView, public_application
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
@@ -53,6 +54,8 @@ router.register(r'rbac/audit', RoleAuditLogViewSet, basename='rbac-audit')
 # `leads/sheet_import/` (pk='sheet_import') and the webhook is unreachable.
 urlpatterns = [
     path('leads/sheet_import/', SheetImportView.as_view(), name='sheet-import'),
+    path('leads/<int:pk>/application/', LeadApplicationView.as_view(), name='lead-application'),
+    path('public/application/<str:token>/', public_application, name='public-application'),
     path('rbac/catalog/', CatalogView.as_view(), name='rbac-catalog'),
     path('rbac/matrix/', MatrixView.as_view(), name='rbac-matrix'),
     # Public website API (no login, read-only, plus the inquiry form)

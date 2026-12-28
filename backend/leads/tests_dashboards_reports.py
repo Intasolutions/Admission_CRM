@@ -388,7 +388,7 @@ class LostAndProofThroughEveryDoorTests(DashBase):
 # ── T7.3: the permission sweep ────────────────────────────────────────────────
 
 # Routes that are open on purpose (no login). Everything else must refuse anonymous callers.
-PUBLIC = {'token_obtain_pair', 'token_refresh', 'token_blacklist', 'sheet-import', 'document-download', 'public-colleges', 'public-college',
+PUBLIC = {'public-application', 'token_obtain_pair', 'token_refresh', 'token_blacklist', 'sheet-import', 'document-download', 'public-colleges', 'public-college',
           'public-courses', 'public-course', 'public-compare', 'public-cities', 'public-brochure', 'public-sitemap',
           'public-inquiry'}
 # Staff routes any signed-in staff member may open without a special permission (lists the UI needs everywhere).

@@ -132,7 +132,7 @@ Decisions made while building (not asked, easy to change): the follow-ups screen
   - Noticed, not changed: the web lead page's WhatsApp button still logs a **call** activity, so it adds to "calls today" (the `whatsapp` type now exists; ask the owner before changing it)
 - [x] A3 Manager tools - BUILT: call lists (`/api/call-lists/`, web **Call lists** page, app screens), counsellor and team report (`/api/team-report/`, web Reports > Counsellors, app), admissions target (`Lead.admitted_at` / `admitted_by`, set on reaching a won stage; migrations 0059, 0060). 670 backend tests
 - [x] A4 Course guide - BUILT: guide fields on the course (migration 0061, web course form), `GET /api/courses/{id}/guide/`, app guide screen with WhatsApp and share
-- [ ] A5 Application link for an enquiry
+- [x] A5 Application link for an enquiry - BUILT: `LeadApplication` (migration 0062), `/api/leads/{id}/application/`, public form at `/api/public/application/{token}/` (served by the API itself, so the link works wherever the app's server does), lead panel on web, app screen
 - [ ] A7 Admit student / fees (built before A6, which needs a native build)
 - [ ] A6 Native call capture and recordings (development build)
 

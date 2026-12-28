@@ -15,6 +15,7 @@ The Sales team's phone app (Android first). It is another front door to the **sa
 - **Call lists** (button on My Day and Team): the lists a manager made on the web, with progress; logging a call ticks the lead off
 - **Counsellor report** (tap a person on Team): admissions against target, calls, answered, talk time, reach and longest calls this month
 - **Course guide** (lead page, or Me > Course guides): pitch, fees, next batch, questions and answers, and a ready WhatsApp message. Admin fills it in on the web course form
+- **Application form** (lead page): send the student a private link to fill in, or fill it in with them. Admin adds course questions on the web course form
 - **Recent calls** (button on My Day and Team): the latest 50 calls; managers can switch to everyone's
 - **Me**: earnings (balance, entries) and sign out
 - **Team** (managers and Admin only): every sales person's open leads, uncalled leads, overdue follow-ups, calls and target progress, and how long the oldest queue lead has waited
