@@ -57,7 +57,7 @@ There is exactly **one** local database: `backend/db.sqlite3` (what `npm run dev
 The browser tests still use their own throw-away database (`frontend/e2e/.tmp`), rebuilt on every run; it is not a second copy of your data.
 
 ## College and course details (requested 28 Dec 2026)
-Plan: `docs/plan-college-catalog.md`. Owner approved 28 Dec 2026 ("go ahead", suggested answers). **BUILT, waiting for the owner to test; not on `main` yet.**
+Plan: `docs/plan-college-catalog.md`. Owner approved 28 Dec 2026 ("go ahead", suggested answers). **BUILT, waiting for the owner to test. Pushed to `main` 28 Dec 2026 (owner: "yes, push it to main so it goes live") at `f7fd473`, with the website redesign; the live deploy has not been checked.**
 - [x] C1 `University`, `CollegeImage`, `CourseFee`, extra college fields (migration 0067), `/api/universities/`, `/api/college-images/`, public image and university endpoints, `tests_college_catalog.py`. Needs `Pillow`.
 - [x] C2 Catalog screens (`features/catalog/`): Universities tab, college tabs (Details, Photos, Brochure, Courses), fee table in the course form.
 - [x] C3 Website (college photos and campus details, fee table, university filter and compare row), phone app course guide, demo data, `e2e/14-college-catalog.spec.js`.
