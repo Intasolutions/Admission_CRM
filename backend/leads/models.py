@@ -615,6 +615,7 @@ class InternalTask(models.Model):
 
 from .models_integrations import IntegrationSetting
 from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
+from .models_fees import Admission, Batch, FeePayment  # noqa: E402,F401
 from .models_sales import CallList, CallListItem, LeadApplication, SalesTarget  # noqa: E402,F401
 
 

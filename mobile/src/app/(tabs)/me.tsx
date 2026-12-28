@@ -67,6 +67,7 @@ export default function Me() {
         </>
       ) : null}
 
+      {can('fees.collect') ? <Btn kind="ghost" title="Fee balances" onPress={() => router.push('/fees')} /> : null}
       <Btn kind="ghost" title="Course guides" onPress={() => router.push('/guides')} />
 
       <Card>

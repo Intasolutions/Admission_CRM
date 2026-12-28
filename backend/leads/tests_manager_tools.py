@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from .models import CallList, SalesTarget
+from .models import CallList, Role, SalesTarget
 from .tests_sales_app import SalesAppBase
 from .testing import make_evidence
 
@@ -172,3 +172,83 @@ class ApplicationFormTests(ManagerBase):
         self.assertEqual(self.as_user(self.pw).get(self.url(lead)).status_code, 404)
         from rest_framework.test import APIClient
         self.assertEqual(APIClient().get('/api/public/application/nonsense/').status_code, 404)
+
+
+class AdmissionTests(ManagerBase):
+    """A7: admitting a student and the money."""
+
+    def setUp(self):
+        from .models import Batch, Course
+        # Sales does not admit by default; this gives the rep the permission so the fee rules can be tried as one
+        role = Role.objects.get(key='sales')
+        role.permissions = list(role.permissions) + ['admissions.create']
+        role.save(update_fields=['permissions'])
+        self.course = Course.objects.create(name='BBA', fee_total=100000)
+        self.batch = Batch.objects.create(course=self.course, name='Morning', capacity=1)
+        self.student = self.lead(1, self.sales1, course=self.course)
+
+    def url(self, lead=None):
+        return f'/api/leads/{(lead or self.student).id}/admission/'
+
+    def admit(self, user=None, lead=None, **body):
+        body = {'academic_note': 'Mornings', **body}
+        return self.as_user(user or self.sales1).post(self.url(lead), body, format='json')
+
+    def test_admitting_gives_a_number_a_receipt_and_a_balance(self):
+        r = self.admit(batch=self.batch.id, payment={'amount': '25000', 'mode': 'upi', 'reference': 'T1'})
+        self.assertEqual(r.status_code, 201, r.content)
+        a = r.json()['admission']
+        self.assertTrue(a['number'].startswith('ADM-'))
+        self.assertEqual((a['agreed_fee'], a['paid'], a['balance']), ('100000.00', '25000.00', '75000.00'))
+        receipt = self.as_user(self.sales1).get(f"/api/payments/{a['payments'][0]['id']}/receipt/")
+        self.assertContains(receipt, a['payments'][0]['receipt_number'])
+
+    def test_admitting_does_not_move_the_stage(self):
+        stage = self.student.stage_id
+        self.admit()
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.stage_id, stage)
+
+    def test_only_a_manager_changes_the_fee_and_must_say_why(self):
+        self.assertEqual(self.admit(agreed_fee='90000', discount_reason='sibling').status_code, 403)
+        self.assertEqual(self.admit(self.admin, agreed_fee='90000').status_code, 400)
+        self.assertEqual(self.admit(self.admin, agreed_fee='90000', discount_reason='sibling').status_code, 201)
+
+    def test_bad_admissions_are_refused_and_leave_nothing(self):
+        from .models import Admission
+        for body in ({'academic_note': ''}, {'payment': {'amount': '200000', 'mode': 'cash'}}, {'payment': {'amount': '10', 'mode': 'gold'}},
+                     {'balance_due_date': '2027-13-40'}, {'batch': 999999}, {'payment': {'amount': '10', 'mode': 'cash', 'paid_on': '2999-01-01'}}):
+            self.assertEqual(self.admit(**body).status_code, 400, body)
+        self.assertFalse(Admission.objects.exists())
+
+    def test_once_only_and_a_full_batch_refuses(self):
+        self.assertEqual(self.admit(batch=self.batch.id).status_code, 201)
+        self.assertEqual(self.admit().status_code, 400)
+        other = self.lead(2, self.sales1, course=self.course)
+        self.assertEqual(self.admit(lead=other, batch=self.batch.id).status_code, 400)
+
+    def test_payments_balances_and_cancelling(self):
+        pk = self.admit(balance_due_date='2001-01-01').json()['admission']['id']
+        url = f'/api/admissions/{pk}/payments/'
+        self.assertEqual(self.as_user(self.sales1).post(url, {'amount': '1', 'mode': 'cash'}, format='json').status_code, 403)
+        r = self.as_user(self.admin).post(url, {'amount': '40000', 'mode': 'cash'}, format='json')
+        self.assertEqual(r.json()['balance'], '60000.00')
+        rows = self.as_user(self.admin).get('/api/admissions/?overdue=1').json()
+        self.assertEqual((len(rows), rows[0]['balance'], rows[0]['overdue']), (1, '60000.00', True))
+        payment = r.json()['payments'][0]['id']
+        cancel = f'/api/payments/{payment}/cancel/'
+        self.assertEqual(self.as_user(self.admin).post(cancel, {}, format='json').status_code, 400)
+        self.assertEqual(self.as_user(self.admin).post(cancel, {'reason': 'wrong'}, format='json').json()['balance'], '100000.00')
+        self.assertEqual(self.as_user(self.admin).post(cancel, {'reason': 'again'}, format='json').status_code, 400)
+
+    def test_a_lead_with_an_admission_cannot_be_deleted(self):
+        from .models import Admission
+        self.admit()
+        r = self.as_user(self.admin).delete(f'/api/leads/{self.student.id}/')
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertTrue(Admission.objects.exists())
+
+    def test_someone_who_cannot_open_the_lead_sees_nothing(self):
+        a = self.admit(payment={'amount': '5', 'mode': 'cash'}).json()['admission']
+        self.assertEqual(self.as_user(self.pw).get(self.url()).status_code, 404)
+        self.assertEqual(self.as_user(self.pw).get(f"/api/payments/{a['payments'][0]['id']}/receipt/").status_code, 404)

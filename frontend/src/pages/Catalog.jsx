@@ -85,6 +85,42 @@ const IntakeEditor = ({ courseId }) => {
   );
 };
 
+const BatchEditor = ({ courseId }) => {
+  const [rows, setRows] = useState([]);
+  const [form, setForm] = useState({ name: '', start_date: '', timing: '', mentor: '', capacity: '' });
+  const load = useCallback(() => api.get('batches/', { params: { course: courseId } }).then((r) => setRows(asList(r.data))), [courseId]);
+  useEffect(() => { const t = setTimeout(() => load().catch(() => {}), 0); return () => clearTimeout(t); }, [load]);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const add = async () => {
+    if (!form.name.trim()) { toast.error('Enter the batch name.'); return; }
+    try {
+      await api.post('batches/', { ...form, course: courseId, start_date: form.start_date || null, capacity: form.capacity || null });
+      setForm({ name: '', start_date: '', timing: '', mentor: '', capacity: '' });
+      load();
+    } catch (err) { toast.error(apiErrorMessage(err, 'Could not add the batch')); }
+  };
+  const remove = (r) => api.delete(`batches/${r.id}/`).then(load).catch((err) => toast.error(apiErrorMessage(err, 'Could not remove the batch')));
+  return (
+    <fieldset style={{ border: '1px solid var(--border-color)', borderRadius: 8, padding: 10, marginTop: 8 }}>
+      <legend className="ui-label">Batches</legend>
+      {rows.map((r) => (
+        <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+          <span style={{ flex: 1 }}>{[r.name, r.start_date, r.timing, r.mentor].filter(Boolean).join(' · ')} ({r.student_count}{r.capacity ? ` of ${r.capacity}` : ''} students)</span>
+          <button type="button" className="btn-secondary" aria-label={`Remove batch ${r.name}`} onClick={() => remove(r)}>Remove</button>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <input className="glass-input" style={{ flex: '2 1 140px' }} aria-label="Batch name" placeholder="Morning batch" value={form.name} onChange={set('name')} />
+        <input className="glass-input" style={{ flex: '1 1 130px' }} type="date" aria-label="Batch start date" value={form.start_date} onChange={set('start_date')} />
+        <input className="glass-input" style={{ flex: '1 1 100px' }} aria-label="Batch timing" placeholder="Timing" value={form.timing} onChange={set('timing')} />
+        <input className="glass-input" style={{ flex: '1 1 100px' }} aria-label="Batch mentor" placeholder="Mentor" value={form.mentor} onChange={set('mentor')} />
+        <input className="glass-input" style={{ flex: '0 1 90px' }} type="number" min="1" aria-label="Batch capacity" placeholder="Seats" value={form.capacity} onChange={set('capacity')} />
+        <button type="button" className="btn-secondary" onClick={add}>Add batch</button>
+      </div>
+    </fieldset>
+  );
+};
+
 const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
   const [form, setForm] = useState(course ? { ...COURSE_BLANK, ...course, college: course.college || '', fee_total: course.fee_total ?? '', registration_fee: course.registration_fee ?? '', pipeline_id: course.pipeline_id ?? '' } : COURSE_BLANK);
   const [saving, setSaving] = useState(false);
@@ -142,6 +178,7 @@ const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
         </fieldset>
         <Field id="crs-status" label="Show on the website?"><StatusSelect id="crs-status" value={form.status} onChange={set('status')} /></Field>
         {course && <IntakeEditor courseId={course.id} />}
+        {course && <BatchEditor courseId={course.id} />}
       </form>
     </Dialog>
   );

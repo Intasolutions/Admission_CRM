@@ -159,6 +159,8 @@ export default function LeadPage() {
           <Btn kind="ghost" title={`Course guide: ${lead.course_name}`} onPress={() => router.push({ pathname: '/guide/[id]', params: { id: String(lead.course), phone: canCall ? lead.phone! : '' } })} />
         ) : null}
 
+        <Btn kind="ghost" title="Admission and fees" onPress={() => router.push({ pathname: '/admit/[id]', params: { id: String(lead.id), name: lead.name, phone: canCall ? lead.phone! : '' } })} />
+
         <Btn kind="ghost" title="Application form" onPress={() => router.push({ pathname: '/application/[id]', params: { id: String(lead.id), name: lead.name, phone: canCall ? lead.phone! : '' } })} />
 
         {!lead.assigned_to && (can('leads.edit') || can('leads.change_stage')) ? <Btn title="Claim this lead" onPress={claim} /> : null}

@@ -292,6 +292,9 @@ One new permission, **`targets.manage`** (Set sales targets): Admin has it; any 
 | `/api/call-lists/` | `leads.view` to use your own; `calllists.manage` to make, see all and delete | A named list of leads for one person. It only ever holds leads that person may open and never changes who owns them. Logging a call ticks the lead off |
 | `/api/leads/{id}/application/` | `leads.view` to read, `activities.create` to make the link or fill it in | The application form of an enquiry. The public form `/api/public/application/{token}/` needs no login, shows only the first name and course, and can be sent once |
 | `GET /api/courses/{id}/guide/` | `leads.view` | The counsellor's course guide. Writing it needs `catalog.manage`; the website never shows it |
+| `/api/leads/{id}/admission/` | `leads.view` to read, `admissions.create` to admit | Admission number, batch, agreed fee, first payment. A fee other than the course fee needs `admissions.discount` and a reason. Never moves a stage or pays a commission |
+| `/api/admissions/`, `/api/admissions/{id}/payments/`, `/api/payments/{id}/cancel/` | `fees.collect` | Balances, further payments, cancelling a wrong one (kept on record) |
+| `/api/batches/` | `leads.view` to read, `catalog.manage` to change | Batches of a course |
 | `/api/sales-targets/` | `targets.manage` | Admin's daily / weekly / monthly targets: calls logged, follow-ups set, leads handed to Paperwork. A target with no person is the default for everybody without a personal one. A target only measures; it never blocks or changes a lead |
 
 ## Outside users: partners and students (Phase 5 and 6)

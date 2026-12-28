@@ -16,6 +16,7 @@ from .views_messaging import MessagingViewSet
 from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity, TeamReport
 from .views_calllists import CallListViewSet
 from .views_application import LeadApplicationView, public_application
+from .views_fees import AdmissionList, AdmissionPayments, BatchViewSet, CancelPayment, LeadAdmission, Receipt
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
@@ -44,6 +45,7 @@ router.register(r'courses', CourseViewSet, basename='course')
 router.register(r'split-rules', SplitRuleViewSet, basename='split-rule')
 router.register(r'incentives', IncentiveViewSet, basename='incentive')
 router.register(r'call-lists', CallListViewSet, basename='call-list')
+router.register(r'batches', BatchViewSet, basename='batch')
 router.register(r'sales-targets', SalesTargetViewSet, basename='sales-target')
 router.register(r'colleges', CollegeViewSet, basename='college')
 router.register(r'course-intakes', CourseIntakeViewSet, basename='course-intake')
@@ -54,6 +56,11 @@ router.register(r'rbac/audit', RoleAuditLogViewSet, basename='rbac-audit')
 # `leads/sheet_import/` (pk='sheet_import') and the webhook is unreachable.
 urlpatterns = [
     path('leads/sheet_import/', SheetImportView.as_view(), name='sheet-import'),
+    path('leads/<int:pk>/admission/', LeadAdmission.as_view(), name='lead-admission'),
+    path('admissions/', AdmissionList.as_view(), name='admission-list'),
+    path('admissions/<int:pk>/payments/', AdmissionPayments.as_view(), name='admission-payments'),
+    path('payments/<int:pk>/cancel/', CancelPayment.as_view(), name='payment-cancel'),
+    path('payments/<int:pk>/receipt/', Receipt.as_view(), name='payment-receipt'),
     path('leads/<int:pk>/application/', LeadApplicationView.as_view(), name='lead-application'),
     path('public/application/<str:token>/', public_application, name='public-application'),
     path('rbac/catalog/', CatalogView.as_view(), name='rbac-catalog'),

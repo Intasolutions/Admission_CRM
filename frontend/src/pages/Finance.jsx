@@ -5,6 +5,7 @@ import { incentivesApi, money } from '../api/incentives';
 import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import Dialog from '../components/ui/Dialog';
+import FeeBalances from '../components/FeeBalances';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -126,6 +127,8 @@ const Finance = () => {
           </div>
         </>
       )}
+
+      <FeeBalances />
 
       {paying && <SettleDialog person={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); load(); }} />}
     </div>

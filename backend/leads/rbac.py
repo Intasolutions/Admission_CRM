@@ -97,6 +97,11 @@ CATALOG = [
     {'key': 'catalog', 'label': 'Course catalog and website', 'description': 'Colleges, courses, fees and brochures shown on the public website.', 'permissions': [
         ('catalog.manage', 'Manage colleges, courses and brochures', 'Create, edit, publish and archive what the public website shows.', [], True),
     ]},
+    {'key': 'admissions', 'label': 'Admissions and fees', 'description': 'Admitting students, the fee agreed and the money received.', 'permissions': [
+        ('admissions.create', 'Admit students', 'Record an admission: batch, fee, first payment and admission number.', ['leads.view'], False),
+        ('admissions.discount', 'Change the fee', 'Admit at a fee other than the course fee (a reason is required).', ['admissions.create'], True),
+        ('fees.collect', 'Collect fees', 'Record further payments, see fee balances and cancel a wrong payment.', [], True),
+    ]},
     {'key': 'finance', 'label': 'Finance', 'description': 'Paying commissions.', 'permissions': [
         ('finance.settle', 'Settle (mark paid) incentives', 'Pay a person and reset their payable balance to zero. Recorded permanently.', ['incentives.view_all'], True),
         ('finance.view_ledger', 'See the settlement ledger', 'Open the permanent record of every payment and download statements.', [], False),

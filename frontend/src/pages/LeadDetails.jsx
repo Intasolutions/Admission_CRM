@@ -24,6 +24,7 @@ import { moveLeadToCampaign, nextOpenStage, pipelinesApi, serverMessage } from '
 import Dialog from '../components/ui/Dialog';
 import StudentPanel from '../components/StudentPanel';
 import EnquiryPanel from '../components/EnquiryPanel';
+import AdmissionPanel from '../components/AdmissionPanel';
 import { confirmDialog, promptDialog } from '../components/ui/confirm';
 import { askExitReason } from '../api/lostReasons';
 
@@ -1233,6 +1234,8 @@ const LeadDetails = () => {
               </div>
             </div>
           </div>
+
+          <AdmissionPanel key={`adm-${lead.id}-${lead.course || ''}`} leadId={lead.id} />
 
           <EnquiryPanel key={`app-${lead.id}`} leadId={lead.id} canMake={canCreateActivity} />
 
