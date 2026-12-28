@@ -75,3 +75,10 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 - **Admit student** (Paperwork, Manager, Admin): on the lead page. It records batch, fee, payment and receipt and gives the admission number. It does **not** move the stage: keep doing that with proof as before. Only a Manager or Admin can change the fee. Wrong payments are cancelled with a reason, never deleted.
 - **Fee balances**: Finance page, or Me > Fee balances in the phone app.
 - **Call recording**: tell callers they are recorded. See `mobile/README.md`.
+
+## College and course details (Admin: Settings > Colleges, Courses and Website)
+
+- **Universities** tab: add each university once, then pick it on a course.
+- **College**: save it first, then open it again for **Photos** (logo, cover, up to 12 more; public), **Brochure** (PDF) and **Courses**. Contact person and phone are never shown on the website.
+- **Course fee table**: set the number of years and whether the fee is per year or per semester, then add one row per fee item. Tick **Optional** for hostel or transport so it is not added to the total. With a table, the total fee is worked out for you.
+- Changing a table does not change the fee of students already admitted.

@@ -1,6 +1,6 @@
 # Plan: college and course details, university, fee structure, brochures, photos
 
-Written 28 Dec 2026. **Status: waiting for the owner's approval. Nothing is built yet.**
+Written 28 Dec 2026. **Status: approved 28 Dec 2026 ("go ahead") with the suggested answers in section 7; built (C1 to C3).**
 
 ## 1. What you have today
 

@@ -57,7 +57,12 @@ There is exactly **one** local database: `backend/db.sqlite3` (what `npm run dev
 The browser tests still use their own throw-away database (`frontend/e2e/.tmp`), rebuilt on every run; it is not a second copy of your data.
 
 ## College and course details (requested 28 Dec 2026)
-Plan: `docs/plan-college-catalog.md` (university per course, fee table, college brochure and photos). **Waiting for the owner to approve; nothing built.**
+Plan: `docs/plan-college-catalog.md`. Owner approved 28 Dec 2026 ("go ahead", suggested answers). **BUILT, waiting for the owner to test; not on `main` yet.**
+- [x] C1 `University`, `CollegeImage`, `CourseFee`, extra college fields (migration 0067), `/api/universities/`, `/api/college-images/`, public image and university endpoints, `tests_college_catalog.py`. Needs `Pillow`.
+- [x] C2 Catalog screens (`features/catalog/`): Universities tab, college tabs (Details, Photos, Brochure, Courses), fee table in the course form.
+- [x] C3 Website (college photos and campus details, fee table, university filter and compare row), phone app course guide, demo data, `e2e/14-college-catalog.spec.js`.
+- Checks (28 Dec 2026): 705 backend tests OK, no missing migrations, web lint and build OK, phone app type check and lint OK. Browser: 153 passed, 1 failed, 6 not run in the full run (`07-student-portal` "Admin can change which student step" hit the 60 s limit, as it has once before); that file alone passed 20 of 20.
+- Not checked: upload of photos to real Cloudinary (only local storage is tested); phone app on a device.
 
 ## Phase status
 | Phase | Status | Branch | Notes |

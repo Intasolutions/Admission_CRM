@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { animate, motion, useInView, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion';
 import { ArrowUpRight, Check, Clock, MapPin, Plus } from 'lucide-react';
-import { rupees } from '../../api/public';
+import { publicApi, rupees } from '../../api/public';
 import { EASE, plural, tone } from './kit';
 
 export function Reveal({ as = 'div', index = 0, y = 48, children, ...rest }) {
@@ -80,7 +80,9 @@ export function Tilt({ className = '', children, ...rest }) {
 export function CollegeCard({ college, index }) {
   return (
     <Reveal as="article" index={index} className={`card college ${tone(index)}`}>
-      <span className="letter" aria-hidden="true">{college.name.charAt(0)}</span>
+      {college.cover
+        ? <img className="card-cover" src={publicApi.fileUrl(college.cover)} alt="" loading="lazy" />
+        : <span className="letter" aria-hidden="true">{college.name.charAt(0)}</span>}
       <p className="eyebrow"><MapPin size={14} aria-hidden="true" /> {[college.city, college.state].filter(Boolean).join(', ') || college.country}</p>
       <h3><Link to={`/site/colleges/${college.slug}`}>{college.name}</Link></h3>
       {college.accreditation && <p className="note">{college.accreditation}</p>}
@@ -102,6 +104,7 @@ export function CourseCard({ course, index, compare }) {
       </div>
       <h3><Link to={`/site/courses/${course.slug}`}>{course.name}</Link></h3>
       <p className="note">{course.college?.name}{course.college?.city ? `, ${course.college.city}` : ''}</p>
+      {course.university && <p className="note">{course.university.name}</p>}
       <div className="card-foot">
         <div className="fee"><small>Total fee</small><strong>{rupees(course.fee_total)}</strong></div>
         {compare && (

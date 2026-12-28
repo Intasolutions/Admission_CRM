@@ -11,8 +11,10 @@ export const publicApi = {
   course: (slug) => pub.get(`public/courses/${slug}/`).then((r) => r.data),
   compare: (slugs) => pub.get('public/compare/', { params: { slugs: slugs.join(',') } }).then((r) => r.data),
   cities: () => pub.get('public/cities/').then((r) => r.data),
+  universities: () => pub.get('public/universities/').then((r) => r.data),
   inquire: (body) => pub.post('public/inquiries/', body).then((r) => r.data),
-  brochureUrl: (url) => `${API_BASE_URL.replace(/api\/$/, '')}${url.replace(/^\//, '')}`,
+  // brochures and college photos come from the API's own address
+  fileUrl: (url) => `${API_BASE_URL.replace(/api\/$/, '')}${url.replace(/^\//, '')}`,
 };
 
 export const rupees = (v) => (v == null ? 'On request' : `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`);

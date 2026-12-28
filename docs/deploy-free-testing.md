@@ -117,3 +117,7 @@ Afterwards the password variables can be removed; nothing reads them again once 
 ## What has and has not been tested
 - **Tested:** the whole backend suite (384 tests, 18 of them new in `tests_hosting.py`) passes. The build sequence (`collectstatic`, `migrate`, `deploy_boot`) ran with production settings (debug off) on a throw-away database: demo data loads, a second run adds nothing, generated passwords work and the well-known ones are refused, plain http is redirected to https, only the Vercel address may call the API from a browser. The **real Cloudinary package** was run against a local recording server standing in for Cloudinary: uploads are sent as private raw files, signed, with the file bytes; the same build sent all ~230 demo files through the storage and nothing to the local disk; wrong keys stop the build with a message.
 - **Not tested** (needs your accounts): any of it on **Render, Vercel, Neon or Cloudinary themselves**. In particular, the demo data has never been seeded into a real PostgreSQL here (the seeder runs in one transaction and never triggers a database error on purpose, which is what PostgreSQL is strict about), and the exact answers of the live Cloudinary service (for example its PDF delivery setting) are unconfirmed.
+
+## College photos
+
+Photos are stored on Cloudinary as **public** images (documents and brochures stay private). The server needs `Pillow`, which `requirements-deploy.txt` now installs.

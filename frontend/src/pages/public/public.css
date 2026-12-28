@@ -290,3 +290,19 @@
   .site *, .site *::before, .site *::after { animation: none !important; transition: none !important; }
   .progress { display: none; }
 }
+
+/* college logo, photos and campus details */
+.college-logo { width: 72px; height: 72px; object-fit: contain; background: var(--card); border-radius: 16px; padding: 6px; margin: 12px 0; }
+.college-cover { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1.5px solid var(--ink); border-radius: 24px; }
+.card-cover { display: block; width: calc(100% + 40px); margin: -20px -20px 4px; aspect-ratio: 16 / 9; object-fit: cover; border-bottom: 1.5px solid var(--ink); }
+.gallery { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.gallery figure { margin: 0; }
+.gallery img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 1.5px solid var(--ink); border-radius: 20px; }
+.gallery figcaption { color: var(--soft); font-size: 14px; margin-top: 6px; }
+.facilities { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 10px 0 18px; }
+.lines { white-space: pre-line; }
+tr.total > * { font-weight: 800; }
+@media (min-width: 640px) {
+  .gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card-cover { width: calc(100% + 48px); margin: -24px -24px 8px; }
+}

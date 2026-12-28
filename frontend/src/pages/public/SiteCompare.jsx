@@ -21,7 +21,7 @@ const SiteCompare = () => {
   if (loading && !data) return <>{head}<p role="status" className="wrap page-wait">Loading…</p></>;
   if (error) return <>{head}<p role="alert" className="wrap page-wait error">Could not load the comparison. Please try again.</p></>;
   const rows = [
-    ['College', (c) => c.college?.name], ['City', (c) => c.college?.city], ['Total fee', (c) => rupees(c.fee_total)],
+    ['College', (c) => c.college?.name], ['City', (c) => c.college?.city], ['University', (c) => c.university?.name || '—'], ['Total fee', (c) => rupees(c.fee_total)],
     ['Duration', (c) => c.duration || '—'], ['Eligibility', (c) => c.eligibility || '—'],
     ['Next intake', (c) => c.intakes[0]?.label || '—'],
   ];

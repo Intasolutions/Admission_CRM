@@ -8,10 +8,11 @@ import { api } from '../../lib/api';
 import { dialable, money, openLink, whatsappNumber } from '../../lib/data';
 
 type Guide = {
-  name: string; college: string | null; duration: string; fee_total: string | null; registration_fee: string | null;
+  name: string; college: string | null; university: string | null; duration: string; fee_total: string | null; registration_fee: string | null;
   eligibility: string; class_mode: string; timings: string; sales_pitch: string; outcomes: string[];
   faqs: { question: string; answer: string }[]; brochures: { title: string; url: string }[];
   next_batch: { label: string; start_date: string } | null; whatsapp_text: string;
+  fee_table: { periods: string[]; items: { name: string; amounts: string[]; optional: boolean }[]; period_totals: string[]; total: string } | null;
 };
 
 export default function CourseGuide() {
@@ -39,6 +40,7 @@ export default function CourseGuide() {
             <Card>
               <H>{data.name}</H>
               {data.college ? <T muted>{data.college}</T> : null}
+              {data.university ? <T muted>{data.university}</T> : null}
               {data.sales_pitch ? <T bold>{data.sales_pitch}</T> : null}
               {facts.map(([label, value]) => <T key={label}>{label}: {value}</T>)}
             </Card>
@@ -46,6 +48,17 @@ export default function CourseGuide() {
               <Btn title="Send on WhatsApp" onPress={() => whatsappNumber(phone!, data.whatsapp_text)} />
             ) : null}
             <Btn kind="ghost" title="Share the details" onPress={() => Share.share({ message: data.whatsapp_text })} />
+            {data.fee_table ? (
+              <Card>
+                <H>Fees</H>
+                {data.fee_table.periods.map((period, i) => (
+                  <T key={period}>
+                    {[`${period}: ${money(data.fee_table!.period_totals[i])}`, ...data.fee_table!.items.filter((item) => Number(item.amounts[i]))
+                      .map((item) => `${item.name}${item.optional ? ' (optional)' : ''}: ${money(item.amounts[i])}`)].join('\n')}
+                  </T>
+                ))}
+              </Card>
+            ) : null}
             {data.outcomes.length ? (
               <Card>
                 <H>Why this course</H>

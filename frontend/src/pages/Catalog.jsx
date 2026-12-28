@@ -7,10 +7,15 @@ import { asList } from '../api/lists';
 import { apiErrorMessage } from '../api/errors';
 import Dialog from '../components/ui/Dialog';
 import { pipelinesApi } from '../api/pipelines';
+import FeeTable from '../features/catalog/FeeTable';
+import { periodCount, tableTotal } from '../features/catalog/fees';
+import Universities from '../features/catalog/Universities';
+import { CollegeBrochures, CollegeCourses, CollegePhotos } from '../features/catalog/CollegeExtras';
 
 const STATUS = { draft: 'Draft (hidden)', active: 'Active (on website)', archived: 'Archived' };
-const COLLEGE_BLANK = { name: '', city: '', state: '', country: 'India', description: '', accreditation: '', website: '', status: 'draft' };
-const COURSE_BLANK = { name: '', college: '', duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft', pipeline_id: '',
+const COLLEGE_BLANK = { name: '', city: '', state: '', country: 'India', description: '', accreditation: '', website: '', status: 'draft',
+  address: '', map_link: '', established_year: '', facilities: '', hostel_details: '', contact_person: '', contact_phone: '' };
+const COURSE_BLANK = { name: '', college: '', university: '', duration_years: '', fee_period: 'year', fee_items: [], duration: '', fee_total: '', eligibility: '', description: '', fee_structure: '', status: 'draft', pipeline_id: '',
   sales_pitch: '', class_mode: '', timings: '', registration_fee: '', career_outcomes: '', faqs: '', whatsapp_text: '', application_questions: '' };
 
 const Field = ({ id, label, children }) => (
@@ -26,30 +31,49 @@ const StatusSelect = ({ id, value, onChange }) => (
   </select>
 );
 
-const CollegeDialog = ({ college, onClose, onSaved }) => {
-  const [form, setForm] = useState(college || COLLEGE_BLANK);
+const COLLEGE_TABS = ['Details', 'Photos', 'Brochure', 'Courses'];
+
+const CollegeDialog = ({ college, courses, brochures, onClose, onSaved, onChanged, onAddCourse, onEditCourse }) => {
+  const [form, setForm] = useState(college ? { ...college, established_year: college.established_year ?? '' } : COLLEGE_BLANK);
   const [saving, setSaving] = useState(false);
+  const [section, setSection] = useState('Details');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      if (college) await api.patch(`colleges/${college.id}/`, form); else await api.post('colleges/', form);
+      const body = { ...form, established_year: form.established_year === '' ? null : form.established_year };
+      if (college) await api.patch(`colleges/${college.id}/`, body); else await api.post('colleges/', body);
       toast.success(college ? 'College saved' : 'College added');
       onSaved();
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not save the college')); } finally { setSaving(false); }
   };
   return (
     <Dialog open onClose={onClose} title={college ? 'Edit college' : 'Add college'} maxWidth={560}
-      footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-        <button type="submit" form="college-form" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save college'}</button></>}>
-      <form id="college-form" onSubmit={submit} noValidate>
+      footer={<><button type="button" className="btn-secondary" onClick={onClose}>{section === 'Details' ? 'Cancel' : 'Close'}</button>
+        {section === 'Details' && <button type="submit" form="college-form" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save college'}</button>}</>}>
+      {college ? (
+        <div role="tablist" aria-label="College sections" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+          {COLLEGE_TABS.map((t) => <button key={t} type="button" role="tab" aria-selected={section === t} className={section === t ? 'btn-primary' : 'btn-secondary'} onClick={() => setSection(t)}>{t}</button>)}
+        </div>
+      ) : <p className="rbac-muted" style={{ fontSize: 12 }}>Save the college first, then open it again to add photos, the brochure and courses.</p>}
+      {section === 'Photos' && <CollegePhotos collegeId={college.id} />}
+      {section === 'Brochure' && <CollegeBrochures college={college} brochures={brochures} onChanged={onChanged} />}
+      {section === 'Courses' && <CollegeCourses college={college} courses={courses} onAdd={onAddCourse} onEdit={onEditCourse} />}
+      <form id="college-form" onSubmit={submit} noValidate hidden={section !== 'Details'}>
         <Field id="col-name" label="College name *"><input id="col-name" className="glass-input" value={form.name} onChange={set('name')} data-autofocus="" /></Field>
         <Field id="col-city" label="City"><input id="col-city" className="glass-input" value={form.city} onChange={set('city')} /></Field>
         <Field id="col-state" label="State"><input id="col-state" className="glass-input" value={form.state} onChange={set('state')} /></Field>
         <Field id="col-accr" label="Accreditation"><input id="col-accr" className="glass-input" value={form.accreditation} onChange={set('accreditation')} /></Field>
         <Field id="col-web" label="College website"><input id="col-web" className="glass-input" value={form.website} onChange={set('website')} placeholder="https://" /></Field>
         <Field id="col-desc" label="Description"><textarea id="col-desc" className="glass-input" rows={3} value={form.description} onChange={set('description')} /></Field>
+        <Field id="col-addr" label="Address"><textarea id="col-addr" className="glass-input" rows={2} maxLength={500} value={form.address} onChange={set('address')} /></Field>
+        <Field id="col-map" label="Map link"><input id="col-map" className="glass-input" value={form.map_link} onChange={set('map_link')} placeholder="https://maps.google.com/..." /></Field>
+        <Field id="col-year" label="Year established"><input id="col-year" className="glass-input" type="number" value={form.established_year} onChange={set('established_year')} /></Field>
+        <Field id="col-fac" label="Facilities (one per line)"><textarea id="col-fac" className="glass-input" rows={3} value={form.facilities} onChange={set('facilities')} /></Field>
+        <Field id="col-hostel" label="Hostel details"><textarea id="col-hostel" className="glass-input" rows={2} value={form.hostel_details} onChange={set('hostel_details')} /></Field>
+        <Field id="col-cperson" label="Contact person (staff only)"><input id="col-cperson" className="glass-input" value={form.contact_person} onChange={set('contact_person')} /></Field>
+        <Field id="col-cphone" label="Contact phone (staff only)"><input id="col-cphone" className="glass-input" value={form.contact_phone} onChange={set('contact_phone')} /></Field>
         <Field id="col-status" label="Show on the website?"><StatusSelect id="col-status" value={form.status} onChange={set('status')} /></Field>
       </form>
     </Dialog>
@@ -121,16 +145,21 @@ const BatchEditor = ({ courseId }) => {
   );
 };
 
-const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
-  const [form, setForm] = useState(course ? { ...COURSE_BLANK, ...course, college: course.college || '', fee_total: course.fee_total ?? '', registration_fee: course.registration_fee ?? '', pipeline_id: course.pipeline_id ?? '' } : COURSE_BLANK);
+const CourseDialog = ({ course, collegeId, colleges, universities, onClose, onSaved }) => {
+  const [form, setForm] = useState(course ? { ...COURSE_BLANK, ...course, college: course.college || '', fee_total: course.fee_total ?? '', registration_fee: course.registration_fee ?? '', pipeline_id: course.pipeline_id ?? '',
+    university: course.university || '', duration_years: course.duration_years ? Number(course.duration_years) : '' } : { ...COURSE_BLANK, college: collegeId || '' });
   const [saving, setSaving] = useState(false);
   const [pipelines, setPipelines] = useState([]);
   useEffect(() => { pipelinesApi.list().then((rows) => setPipelines(rows.filter((p) => p.is_active !== false))).catch(() => {}); }, []);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const periods = periodCount(form.duration_years, form.fee_period);
+  const hasTable = form.fee_items.length > 0;
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
     const body = { name: form.name, college: form.college || null, duration: form.duration, fee_total: form.fee_total === '' ? null : form.fee_total,
+      university: form.university || null, duration_years: form.duration_years === '' ? null : form.duration_years, fee_period: form.fee_period,
+      fee_items: form.fee_items,
       eligibility: form.eligibility, description: form.description, fee_structure: form.fee_structure, status: form.status,
       pipeline_id: form.pipeline_id === '' ? null : Number(form.pipeline_id),
       sales_pitch: form.sales_pitch, class_mode: form.class_mode, timings: form.timings, career_outcomes: form.career_outcomes, faqs: form.faqs,
@@ -153,8 +182,25 @@ const CourseDialog = ({ course, colleges, onClose, onSaved }) => {
             {colleges.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
+        <Field id="crs-uni" label="University">
+          <select id="crs-uni" className="glass-input" value={form.university} onChange={set('university')}>
+            <option value="">— none —</option>
+            {universities.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+          <span className="rbac-muted" style={{ fontSize: 12 }}>Add names in the Universities tab.</span>
+        </Field>
         <Field id="crs-dur" label="Duration"><input id="crs-dur" className="glass-input" value={form.duration} onChange={set('duration')} placeholder="4 years" /></Field>
-        <Field id="crs-fee" label="Total fee (₹)"><input id="crs-fee" className="glass-input" type="number" min="0" step="0.01" value={form.fee_total} onChange={set('fee_total')} /></Field>
+        <Field id="crs-years" label="Number of years (for the fee table)"><input id="crs-years" className="glass-input" type="number" min="0.5" max="10" step="0.5" value={form.duration_years} onChange={set('duration_years')} /></Field>
+        <Field id="crs-period" label="Fee is charged">
+          <select id="crs-period" className="glass-input" value={form.fee_period} onChange={set('fee_period')}>
+            <option value="year">Per year</option>
+            <option value="semester">Per semester</option>
+          </select>
+        </Field>
+        <FeeTable rows={form.fee_items} periods={periods} period={form.fee_period} onChange={(fee_items) => setForm({ ...form, fee_items })} />
+        <Field id="crs-fee" label="Total fee (₹)">
+          <input id="crs-fee" className="glass-input" type="number" min="0" step="0.01" disabled={hasTable} value={hasTable ? tableTotal(form.fee_items, periods) : form.fee_total} onChange={set('fee_total')} />
+        </Field>
         <Field id="crs-elig" label="Eligibility"><textarea id="crs-elig" className="glass-input" rows={2} value={form.eligibility} onChange={set('eligibility')} /></Field>
         <Field id="crs-struct" label="Fee structure"><textarea id="crs-struct" className="glass-input" rows={3} value={form.fee_structure} onChange={set('fee_structure')} /></Field>
         <Field id="crs-desc" label="Description"><textarea id="crs-desc" className="glass-input" rows={3} value={form.description} onChange={set('description')} /></Field>
@@ -224,12 +270,15 @@ const Catalog = () => {
   const [colleges, setColleges] = useState([]);
   const [courses, setCourses] = useState([]);
   const [brochures, setBrochures] = useState([]);
+  const [universities, setUniversities] = useState([]);
+  const [newCourseCollege, setNewCourseCollege] = useState('');
   const [editCollege, setEditCollege] = useState(undefined);
   const [editCourse, setEditCourse] = useState(undefined);
 
   const load = useCallback(async () => {
     try {
-      const [a, b, c] = await Promise.all([api.get('colleges/'), api.get('courses/'), api.get('brochures/')]);
+      const [a, b, c, d] = await Promise.all([api.get('colleges/'), api.get('courses/'), api.get('brochures/'), api.get('universities/')]);
+      setUniversities(asList(d.data));
       setColleges(asList(a.data)); setCourses(asList(b.data)); setBrochures(asList(c.data));
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not load the catalog')); }
   }, []);
@@ -257,7 +306,7 @@ const Catalog = () => {
       </div>
       <p style={{ color: 'var(--text-secondary)' }}>Only items marked <strong>Active</strong> appear on the website, immediately. Archive instead of deleting.</p>
       <div role="tablist" aria-label="Catalog" style={{ display: 'flex', gap: 8, margin: '12px 0' }}>
-        {tabBtn('colleges', 'Colleges')}{tabBtn('courses', 'Courses')}{tabBtn('brochures', 'Brochures')}
+        {tabBtn('colleges', 'Colleges')}{tabBtn('courses', 'Courses')}{tabBtn('brochures', 'Brochures')}{tabBtn('universities', 'Universities')}
       </div>
 
       {tab === 'colleges' && (
@@ -318,8 +367,14 @@ const Catalog = () => {
         </section>
       )}
 
-      {editCollege !== undefined && <CollegeDialog college={editCollege} onClose={() => setEditCollege(undefined)} onSaved={() => { setEditCollege(undefined); load(); }} />}
-      {editCourse !== undefined && <CourseDialog course={editCourse} colleges={colleges} onClose={() => setEditCourse(undefined)} onSaved={() => { setEditCourse(undefined); load(); }} />}
+      {tab === 'universities' && <Universities rows={universities} onChanged={load} />}
+
+      {editCollege !== undefined && <CollegeDialog college={editCollege} courses={courses} brochures={brochures} onChanged={load}
+        onAddCourse={() => { setNewCourseCollege(editCollege.id); setEditCollege(undefined); setEditCourse(null); }}
+        onEditCourse={(c) => { setEditCollege(undefined); setEditCourse(c); }}
+        onClose={() => setEditCollege(undefined)} onSaved={() => { setEditCollege(undefined); load(); }} />}
+      {editCourse !== undefined && <CourseDialog course={editCourse} collegeId={newCourseCollege} colleges={colleges} universities={universities}
+        onClose={() => { setEditCourse(undefined); setNewCourseCollege(''); }} onSaved={() => { setEditCourse(undefined); setNewCourseCollege(''); load(); }} />}
     </div>
   );
 };

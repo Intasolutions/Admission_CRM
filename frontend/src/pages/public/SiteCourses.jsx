@@ -13,10 +13,12 @@ const SiteCourses = () => {
   const [q, setQ] = useState(params.get('q') || '');
   const [city, setCity] = useState(params.get('city') || '');
   const [maxFee, setMaxFee] = useState('');
+  const [university, setUniversity] = useState('');
+  const { data: universities } = useLoad(() => publicApi.universities(), []);
   const compare = useCompare();
   const { slugs } = compare;
   const { data: cities } = useLoad(() => publicApi.cities(), []);
-  const { loading, error, data } = useLoad(() => publicApi.courses({ q, city, max_fee: maxFee }), [q, city, maxFee]);
+  const { loading, error, data } = useLoad(() => publicApi.courses({ q, city, university, max_fee: maxFee }), [q, city, university, maxFee]);
   return (
     <>
       <PageHead eyebrow="Catalog" title="Courses" text="Search, filter by city and fee, and compare up to four side by side." />
@@ -29,6 +31,12 @@ const SiteCourses = () => {
             <option value="">All cities</option>
             {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
+          {universities?.length > 0 && (
+            <select aria-label="University" value={university} onChange={(e) => setUniversity(e.target.value)}>
+              <option value="">All universities</option>
+              {universities.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          )}
           <input aria-label="Maximum fee" type="number" min="0" placeholder="Max fee (₹)" value={maxFee} onChange={(e) => setMaxFee(e.target.value)} />
         </div>
         {error && <p className="error" role="alert">Could not load courses. Please try again.</p>}

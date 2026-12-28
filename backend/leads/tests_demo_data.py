@@ -671,6 +671,25 @@ class DemoDataTests(TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(seed_demo_data.run())
 
+    def test_the_college_details_demo_keeps_every_total_and_can_be_added_later(self):
+        from decimal import Decimal
+        from .models import College, Course, CourseFee, University
+        from .fee_table import table
+        self.assertEqual(University.objects.count(), 3)
+        nursing = Course.objects.get(name='B.Sc Nursing')
+        self.assertEqual(Decimal(table(nursing)['total']), nursing.fee_total)
+        totals = dict(Course.objects.values_list('name', 'fee_total'))
+        lotus = College.objects.get(name='Lotus Institute of Management')
+        self.assertEqual(lotus.courses.exclude(university=None).values('university').distinct().count(), 2)
+        CourseFee.objects.all().delete()
+        Course.objects.update(university=None)
+        University.objects.all().delete()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn('college details demo part is added', out.getvalue())
+        self.assertEqual(dict(Course.objects.values_list('name', 'fee_total')), totals)
+
     @staticmethod
     def _remove_phase10():
         """Turn the seeded database back into one that has the older demo data and Short Diploma, but not the Phase 10 part."""

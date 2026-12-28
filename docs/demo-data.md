@@ -281,3 +281,7 @@ The demo calls carry direction, answered or not, and talk time. Open a lead whos
 - Follow-up times are relative to the moment the data was built. "Due today" items become overdue as the hours pass: run `npm run db:reset` for a fresh set.
 - The WhatsApp and Google Sheets / ads leads are tagged directly (their real feeds need outside accounts). Integrations is empty for the same reason, and the WhatsApp/AI work (Phase 8) is not built.
 - E-mail addresses use `example.com`; nothing is ever sent.
+
+## College details
+
+Three demo universities; the demo colleges have addresses and facilities, and most courses have a fee table that adds up to their total fee. Lotus Institute has courses under two universities. No demo photos: add your own to see them.

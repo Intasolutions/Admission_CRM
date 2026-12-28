@@ -45,7 +45,7 @@ from leads.models import (  # noqa: E402
     Activity, Brochure, CallList, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
     LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Pipeline, Reminder, Role,
     SplitRule, UserProfile, Workflow, WorkflowLog, IncentiveAccrual, IncentiveAllocation,
-    IncentiveEntry, LibraryStage, SalesTarget,
+    IncentiveEntry, LibraryStage, SalesTarget, University,
 )
 from leads import stage_library  # noqa: E402
 from seed_data import seed  # noqa: E402
@@ -1378,6 +1378,54 @@ def add_a_series_to_existing_data():
     return True
 
 
+def college_catalog_demo():
+    """Universities, a fee table and campus details for the demo colleges. Each table adds up to the course's
+    present total fee, so no amount anywhere changes."""
+    universities = {}
+    for short, name in (('KHSU', 'Kerala Health Sciences University (demo)'), ('CTU', 'Coastal Technical University (demo)'),
+                        ('SMU', 'State Management University (demo)')):
+        universities[short] = call('admin', 'post', 'universities/', {'name': name, 'short_name': short, 'state': 'Kerala'}, expect=(201,))['id']
+    for name, short, years in (('B.Sc Nursing', 'KHSU', 4), ('GNM Nursing', 'KHSU', 3.5), ('BMLT (Medical Lab Technology)', 'KHSU', 3),
+                               ('D.Pharm', 'KHSU', 2), ('B.Tech Computer Science', 'CTU', 4), ('MBA (Marketing & Finance)', 'SMU', 2),
+                               ('BBA', 'CTU', 3)):   # one college (Lotus) with courses under two universities
+        course = Course.objects.filter(name=name, fee_total__isnull=False).first()
+        if course is None:
+            continue
+        columns = int(-(-years // 1))
+        admission, exam = 20000, 5000
+        tuition, extra = divmod(int(course.fee_total) - admission - exam * columns, columns)
+        if tuition <= 0:
+            continue
+        call('admin', 'patch', f'courses/{course.id}/', {
+            'university': universities[short], 'duration_years': years, 'fee_period': 'year', 'fee_items': [
+                {'name': 'Admission fee', 'amounts': [str(admission)]},
+                {'name': 'Tuition fee', 'amounts': [str(tuition + (extra if n == 0 else 0)) for n in range(columns)]},
+                {'name': 'Exam fee', 'amounts': [str(exam)] * columns},
+                {'name': 'Hostel', 'amounts': ['60000'] * columns, 'optional': True}]})
+    for college in College.objects.filter(status='active', address=''):
+        call('admin', 'patch', f'colleges/{college.id}/', {
+            'address': f'College Road, {college.city} (demo address)', 'established_year': 1998,
+            'facilities': 'Library\nLaboratories\nTransport\nSports ground',
+            'hostel_details': 'Separate hostels for men and women near the campus (demo text).',
+            'contact_person': 'Admissions office', 'contact_phone': '9000000000'})
+
+
+def add_college_catalog_to_existing_data():
+    """An older demo database has no universities: add them, in a savepoint. Keyed on any university."""
+    if University.objects.exists() or not User.objects.filter(username='rahul.sales').exists():
+        return False
+    print('Adding universities, fee tables and campus details to the demo colleges...')
+    prepare()
+    try:
+        with transaction.atomic():
+            college_catalog_demo()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f'Could not add them ({error!r}). The existing demo data was not changed.')
+        return False
+    print('The college details demo part is added.')
+    return True
+
+
 def add_to_existing_data():
     """The older demo data is already here: add whichever newer parts are missing, one after the other."""
     added = add_short_diploma_to_existing_data()
@@ -1385,6 +1433,7 @@ def add_to_existing_data():
     added = add_phase11_to_existing_data() or added
     added = add_sales_targets_to_existing_data() or added
     added = add_a_series_to_existing_data() or added
+    added = add_college_catalog_to_existing_data() or added
     if call_details_demo():
         print('Added call details (answered, talk time) to the demo calls.')
         added = True
@@ -1432,6 +1481,7 @@ def run():
     sales_targets_demo()
     call_details_demo()
     a_series_demo()
+    college_catalog_demo()
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()

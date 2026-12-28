@@ -17,7 +17,7 @@ const SiteCourse = () => {
   if (error === 'notfound') return <PageHead title="Course not found"><p className="lead">This course is not available. <Link to="/site/courses">See all courses</Link>.</p></PageHead>;
   if (error) return <p className="wrap page-wait error" role="alert">Could not load this course. Please try again.</p>;
   const chosen = slugs.includes(data.slug);
-  const sections = [['About the course', data.description], ['Eligibility', data.eligibility], ['Fee structure', data.fee_structure]].filter(([, text]) => text);
+  const sections = [['About the course', data.description], ['Eligibility', data.eligibility], [data.fee_table ? 'Fee notes' : 'Fee structure', data.fee_structure]].filter(([, text]) => text);
   return (
     <>
       <PageHead eyebrow="Course" title={data.name}>
@@ -29,16 +29,32 @@ const SiteCourse = () => {
           <strong className="big">{rupees(data.fee_total)}</strong>
           <small>Duration</small>
           <strong>{data.duration || '—'}</strong>
+          {data.university && <><small>University</small><strong>{data.university.name}</strong></>}
           <a className="btn jump" href="#ask">Ask about it <ArrowDown size={18} aria-hidden="true" /></a>
           <button type="button" className="btn ghost" onClick={() => toggle(data.slug)} disabled={!chosen && full}>
             {chosen ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />} {chosen ? 'Remove from comparison' : 'Add to comparison'}
           </button>
-          {data.brochures.map((b) => <a key={b.id} className="btn ghost" href={publicApi.brochureUrl(b.url)}><Download size={18} aria-hidden="true" /> Download brochure: {b.title}</a>)}
+          {data.brochures.map((b) => <a key={b.id} className="btn ghost" href={publicApi.fileUrl(b.url)}><Download size={18} aria-hidden="true" /> Download brochure: {b.title}</a>)}
         </aside>
         <div>
           {sections.map(([title, text]) => (
             <Reveal as="section" key={title} className="block"><h2>{title}</h2><p>{text}</p></Reveal>
           ))}
+          {data.fee_table && (
+            <Reveal as="section" className="block">
+              <h2>Fees</h2>
+              <div className="table-wrap"><table aria-label="Fees">
+                <thead><tr><th scope="col">Fee item</th>{data.fee_table.periods.map((p) => <th key={p} scope="col">{p}</th>)}</tr></thead>
+                <tbody>
+                  {data.fee_table.items.map((item) => (
+                    <tr key={item.name}><th scope="row">{item.name}{item.optional ? ' (optional)' : ''}</th>{item.amounts.map((a, i) => <td key={i}>{Number(a) ? rupees(a) : '—'}</td>)}</tr>
+                  ))}
+                  <tr className="total"><th scope="row">Total</th>{data.fee_table.period_totals.map((a, i) => <td key={i}>{rupees(a)}</td>)}</tr>
+                </tbody>
+              </table></div>
+              <p className="note">Course total {rupees(data.fee_table.total)}. Optional items are not included.</p>
+            </Reveal>
+          )}
           {data.intakes.length > 0 && (
             <Reveal as="section" className="block">
               <h2>Intakes</h2>
