@@ -53,7 +53,7 @@ test.describe('Admin builds the catalog (UI)', () => {
       await page.getByLabel('Eligibility').fill('12th with Science');
       await page.getByLabel('Show on the website?').selectOption('active');
       await page.getByRole('button', { name: 'Save course' }).click();
-      await expect(page.getByText('Course added')).toBeVisible();
+      await expect(page.getByText('Course added').first()).toBeVisible();
     }
     await page.getByRole('button', { name: `Edit ${course}` }).click();
     await page.getByLabel('Intake name').fill('September 2027');

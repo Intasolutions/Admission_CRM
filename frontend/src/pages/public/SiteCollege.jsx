@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { publicApi, rupees } from '../../api/public';
 import InquiryForm from './InquiryForm';
 import { useLoad, usePageMeta } from './usePublic';
+import { Reveal } from './motion';
 
 const SiteCollege = () => {
   const { slug } = useParams();
@@ -20,11 +21,11 @@ const SiteCollege = () => {
       {data.brochures.map((b) => <p key={b.id}><a className="site-btn secondary" href={publicApi.brochureUrl(b.url)}>Download brochure: {b.title}</a></p>)}
       <h2>Courses</h2>
       <div className="site-grid">
-        {data.courses.map((c) => (
-          <article key={c.id} className="site-card">
+        {data.courses.map((c, i) => (
+          <Reveal as="article" key={c.id} index={i} className="site-card link">
             <h3><Link to={`/site/courses/${c.slug}`}>{c.name}</Link></h3>
             <p className="site-muted">{c.duration} · {rupees(c.fee_total)}</p>
-          </article>
+          </Reveal>
         ))}
         {data.courses.length === 0 && <p className="site-muted">Courses will be listed soon.</p>}
       </div>
