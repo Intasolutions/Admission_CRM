@@ -35,6 +35,8 @@ function Gate() {
       <Stack.Screen name="application/[id]" options={{ title: 'Application form' }} />
       <Stack.Screen name="admit/[id]" options={{ title: 'Admit student' }} />
       <Stack.Screen name="fees" options={{ title: 'Fee balances' }} />
+      <Stack.Screen name="phonecalls" options={{ title: 'Calls from this phone' }} />
+      <Stack.Screen name="recording" options={{ title: 'Call recordings' }} />
       <Stack.Screen name="guides" options={{ title: 'Course guides' }} />
       <Stack.Screen name="guide/[id]" options={{ title: 'Course guide' }} />
     </Stack>

@@ -68,7 +68,7 @@ export default function CallListPage() {
         ) : null}
       </Screen>
       <Sheet visible={!!logging} title={logging ? `How did the call with ${logging.name} go?` : ''} onClose={() => setLogging(null)}>
-        {logging ? <CallForm leadId={logging.lead_id} onDone={() => { setLogging(null); silentReload(); }} /> : null}
+        {logging ? <CallForm leadId={logging.lead_id} phone={logging.phone} onDone={() => { setLogging(null); silentReload(); }} /> : null}
       </Sheet>
     </>
   );

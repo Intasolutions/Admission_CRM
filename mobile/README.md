@@ -22,6 +22,14 @@ The Sales team's phone app (Android first). It is another front door to the **sa
 - **Team** (managers and Admin only): every sales person's open leads, uncalled leads, overdue follow-ups, calls and target progress, and how long the oldest queue lead has waited
 - Follow-up **alerts** are local notifications set on the phone from today's follow-ups every time My Day loads
 
+## Call log and recordings (installed build only)
+Expo Go cannot read the call log, so these need the app built and installed from this computer (Android SDK and JDK 17 or newer):
+```bash
+cd mobile
+npx expo run:android --device     # phone on USB with USB debugging on
+```
+Then: **Me > Call recordings** (turn on the phone's own recorder, allow the call log, choose its folder) and **My Day > Calls from this phone**. The call form fills in the talk time from the log, sends the recording to the lead, and keeps both on the phone until there is a signal. Notes: the app records nothing itself; only mp3, m4a, wav and ogg files are accepted; an uploaded recording counts as proof for a stage change, like any recording; the Play Store restricts the call-log permission, so use private installs; tell callers they are recorded. Incoming and missed calls are picked up when you open "Calls from this phone", not in the background.
+
 ## Try it on an Android phone (about 5 minutes)
 Needs the computer and the phone on the **same Wi-Fi**, the **Expo Go** app from the Play Store (it must support Expo SDK 58, so update it), and Node 22.13 or newer (Expo warns on 22.12 but it still runs).
 

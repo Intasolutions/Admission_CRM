@@ -120,7 +120,7 @@ function Walk({ day }: { day: Day }) {
         ) : null}
       </Screen>
       <Sheet visible={logging && !!step} title={step ? `How did the call with ${step.name} go?` : ''} onClose={() => setLogging(false)}>
-        {step ? <CallForm leadId={step.leadId} onDone={saved} /> : null}
+        {step ? <CallForm leadId={step.leadId} phone={step.phone} onDone={saved} /> : null}
       </Sheet>
     </>
   );

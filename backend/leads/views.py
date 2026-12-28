@@ -1468,6 +1468,15 @@ class ActivityViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
     def get_queryset(self):
         return self.scoped(Activity).select_related('user').order_by('-timestamp')
 
+    def create(self, request, *args, **kwargs):
+        # A phone that retries (no signal, app closed half-way) sends the same call again: answer with the saved one
+        key = str(request.data.get('device_call_id') or '') if hasattr(request.data, 'get') else ''
+        if key:
+            saved = self.scoped(Activity).filter(user=request.user, device_call_id=key).first()
+            if saved is not None:
+                return Response(self.get_serializer(saved).data)
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         user = self.request.user
         lead = serializer.validated_data.get('lead')

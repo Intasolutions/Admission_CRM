@@ -1,15 +1,16 @@
 // "How did the call go?": the outcome, an optional note and an optional next follow-up. Used on the lead page and in
 // the Start-calling queue. Saving it also clears the "Update your last call" reminder for that lead.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
 
 import { api, errorText } from '../lib/api';
 import { CALL_OUTCOMES, followUpChoices } from '../lib/data';
-import { forgetCall } from '../lib/pendingCall';
+import { callWith, saveCall, sendRecording, type DeviceCall } from '../lib/calls';
+import { forgetCall, pendingCall } from '../lib/pendingCall';
 import ProofPicker from './ProofPicker';
 import { Btn, Chips, ErrorBox, Field, T } from './ui';
 
-export default function CallForm({ leadId, onDone }: { leadId: number; onDone: () => void }) {
+export default function CallForm({ leadId, phone, onDone }: { leadId: number; phone?: string | null; onDone: () => void }) {
   const [outcome, setOutcome] = useState<string | null>(null);
   const [direction, setDirection] = useState('outgoing');
   const [minutes, setMinutes] = useState('');
@@ -19,6 +20,26 @@ export default function CallForm({ leadId, onDone }: { leadId: number; onDone: (
   const [proofCount, setProofCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const [found, setFound] = useState<DeviceCall | null>(null);
+
+  // In the installed app, the call just made is read from the phone: who called and for how long
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!phone) return;
+      const started = await pendingCall();
+      const call = await callWith(phone, started && started.leadId === leadId ? started.at - 60000 : Date.now() - 15 * 60000);
+      if (!alive || !call) return;
+      setFound(call);
+      setDirection(call.type === 'outgoing' ? 'outgoing' : 'incoming');
+      if (call.duration > 0) setMinutes(String(Math.max(0.1, Math.round(call.duration / 6) / 10)));
+      else setOutcome('no_answer');
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [leadId, phone]);
 
   const picked = CALL_OUTCOMES.find((o) => o.value === outcome);
   const label = picked?.label;
@@ -33,17 +54,17 @@ export default function CallForm({ leadId, onDone }: { leadId: number; onDone: (
     setBusy(true);
     setError('');
     try {
-      await api('/api/activities/', {
-        method: 'POST',
-        body: {
-          lead: leadId,
-          activity_type: 'call',
-          note: text,
-          call_direction: direction,
-          call_outcome: outcome || undefined,
-          call_duration: talked ? Math.round(talked * 60) : undefined,
-        },
+      await saveCall({
+        lead: leadId,
+        activity_type: 'call',
+        note: text,
+        call_direction: direction,
+        call_outcome: outcome || undefined,
+        call_duration: talked ? Math.round(talked * 60) : undefined,
+        device_call_id: found?.id,
       });
+      // The recording, if the phone made one, goes up without making the person wait
+      if (found && picked?.answered) sendRecording(leadId, found);
     } catch (e) {
       setBusy(false);
       return setError(errorText((e as { data?: unknown }).data, (e as Error).message));

@@ -8,6 +8,7 @@ import { LeadRow, ReminderRow, type DayReminder } from '../../components/rows';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { talkTime, type Lead } from '../../lib/data';
+import { available, flushQueue } from '../../lib/calls';
 import { scheduleReminders } from '../../lib/notifications';
 import { colors } from '../../lib/theme';
 
@@ -35,7 +36,9 @@ export default function MyDay() {
 
   // Alerts for the follow-ups still to come today, set again every time this screen loads
   useEffect(() => {
-    if (data) scheduleReminders(data.today);
+    if (!data) return;
+    scheduleReminders(data.today);
+    flushQueue(); // calls and recordings saved without a signal
   }, [data]);
 
   return (
@@ -103,6 +106,7 @@ export default function MyDay() {
 
           <Btn kind="ghost" title={data.upcoming_count ? `All follow-ups (${data.upcoming_count} more later)` : 'All follow-ups'} onPress={() => router.push('/followups')} />
           <Btn kind="ghost" title="Call lists" onPress={() => router.push('/calllists')} />
+          {available ? <Btn kind="ghost" title="Calls from this phone" onPress={() => router.push('/phonecalls')} /> : null}
           <Btn kind="ghost" title="Recent calls" onPress={() => router.push('/calls')} />
         </>
       ) : null}

@@ -7,14 +7,15 @@
   /api/sales-targets/               targets.manage      Admin sets the daily / weekly / monthly targets
 """
 from rest_framework import serializers, viewsets
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import sales_app
-from .models import SalesTarget
+from .models import Lead, SalesTarget
 from .permissions import HasPerm
-from .rbac import has_perm, is_external, lead_scope
+from .rbac import EXIT_KINDS, has_perm, is_external, lead_scope, lead_scope_q
+from .utils_phone import InvalidPhone, normalize_phone
 
 
 class MyDay(APIView):
@@ -72,6 +73,27 @@ class TeamReport(APIView):
         if found is None:
             raise NotFound('There is no such sales person.')
         return Response(sales_app.person_report(request.user, found, month))
+
+
+class MatchPhones(APIView):
+    """Which of these numbers belong to leads the person may open (for "calls to log" from the phone's call log)."""
+    permission_classes = [HasPerm]
+    perm_map = {'post': 'leads.view_contact'}
+
+    def post(self, request):
+        numbers = request.data.get('numbers') if hasattr(request.data, 'get') else None
+        if not isinstance(numbers, list):
+            raise ValidationError({'numbers': 'Send a list of phone numbers.'})
+        wanted = {}
+        for raw in numbers[:200]:
+            try:
+                wanted.setdefault(normalize_phone(str(raw)), []).append(str(raw))
+            except InvalidPhone:
+                continue
+        leads = Lead.objects.filter(lead_scope_q(request.user), phone__in=[n for n in wanted if n])
+        if not has_perm(request.user, 'leads.view_closed'):
+            leads = leads.exclude(stage__kind__in=EXIT_KINDS)
+        return Response({raw: {'lead_id': lead.id, 'name': lead.name} for lead in leads for raw in wanted[lead.phone]})
 
 
 class SalesTargetSerializer(serializers.ModelSerializer):

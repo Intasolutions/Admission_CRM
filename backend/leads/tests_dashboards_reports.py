@@ -557,6 +557,7 @@ MATRIX = [
     ('GET',  '/api/admissions/',                     'A', 'D', 'D', 'A', 'A', 'D', 'D'),
     ('GET',  '/api/batches/',                        'A', 'A', 'A', 'A', 'D', 'A', 'D'),
     ('POST', '/api/batches/',                        'A', 'D', 'D', 'D', 'D', 'D', 'D'),
+    ('POST', '/api/match-phones/',                   'A', 'A', 'A', 'A', 'D', 'D', 'D'),
     ('POST', '/api/call-lists/',                     'A', 'A', 'D', 'D', 'D', 'D', 'D'),
     ('GET',  '/api/sales-targets/',                  'A', 'D', 'D', 'D', 'D', 'D', 'D'),
     ('GET',  '/api/partner/leads/',                  'D', 'D', 'D', 'D', 'D', 'D', 'A'),

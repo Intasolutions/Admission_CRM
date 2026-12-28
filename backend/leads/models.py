@@ -395,9 +395,13 @@ class Activity(models.Model):
     call_status = models.CharField(max_length=10, choices=CALL_STATUSES, blank=True, default='')
     call_duration = models.PositiveIntegerField(null=True, blank=True, help_text='Talk time in seconds')
     call_outcome = models.CharField(max_length=20, choices=CALL_OUTCOMES, blank=True, default='')
+    # The phone's own id for a call read from its call log, so sending it twice saves it once
+    device_call_id = models.CharField(max_length=64, blank=True, default='')
 
     class Meta:
         indexes = [models.Index(fields=['lead', 'timestamp'], name='activity_lead_ts_idx')]
+        constraints = [models.UniqueConstraint(fields=['user', 'device_call_id'], condition=~models.Q(device_call_id=''),
+                                               name='unique_device_call_per_person')]
 
 class Reminder(models.Model):
     STATUS_CHOICES = [

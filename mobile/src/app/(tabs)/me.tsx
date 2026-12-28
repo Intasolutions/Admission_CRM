@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { Btn, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
 import { api, getServer } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { available } from '../../lib/calls';
 import { money } from '../../lib/data';
 import { clock } from '../../lib/theme';
 
@@ -68,6 +69,7 @@ export default function Me() {
       ) : null}
 
       {can('fees.collect') ? <Btn kind="ghost" title="Fee balances" onPress={() => router.push('/fees')} /> : null}
+      {available ? <Btn kind="ghost" title="Call recordings" onPress={() => router.push('/recording')} /> : null}
       <Btn kind="ghost" title="Course guides" onPress={() => router.push('/guides')} />
 
       <Card>

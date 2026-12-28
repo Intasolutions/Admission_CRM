@@ -13,7 +13,7 @@ from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
 from .views_library import StageLibraryViewSet
 from .views_messaging import MessagingViewSet
-from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity, TeamReport
+from .views_sales import MatchPhones, MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity, TeamReport
 from .views_calllists import CallListViewSet
 from .views_application import LeadApplicationView, public_application
 from .views_fees import AdmissionList, AdmissionPayments, BatchViewSet, CancelPayment, LeadAdmission, Receipt
@@ -83,6 +83,7 @@ urlpatterns = [
     # Role dashboards and reports (server-side, same visibility rule as every lead query)
     path('my-day/', MyDay.as_view(), name='my-day'),
     path('my-followups/', MyFollowUps.as_view(), name='my-followups'),
+    path('match-phones/', MatchPhones.as_view(), name='match-phones'),
     path('recent-calls/', RecentCalls.as_view(), name='recent-calls'),
     path('team-report/', TeamReport.as_view(), name='team-report'),
     path('team-report/<int:person>/', TeamReport.as_view(), name='team-report-person'),

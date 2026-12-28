@@ -252,3 +252,24 @@ class AdmissionTests(ManagerBase):
         a = self.admit(payment={'amount': '5', 'mode': 'cash'}).json()['admission']
         self.assertEqual(self.as_user(self.pw).get(self.url()).status_code, 404)
         self.assertEqual(self.as_user(self.pw).get(f"/api/payments/{a['payments'][0]['id']}/receipt/").status_code, 404)
+
+
+class DeviceCallTests(ManagerBase):
+    """A6: calls read from the phone's call log."""
+
+    def test_the_same_device_call_is_saved_once(self):
+        lead = self.lead(1, self.sales1)
+        body = {'lead': lead.id, 'activity_type': 'call', 'note': 'called', 'device_call_id': 'log-7', 'call_duration': 30, 'call_status': 'connected'}
+        first = self.as_user(self.sales1).post('/api/activities/', body, format='json')
+        again = self.as_user(self.sales1).post('/api/activities/', body, format='json')
+        self.assertEqual((first.status_code, again.status_code, first.json()['id']), (201, 200, again.json()['id']))
+        self.assertEqual(lead.activities.count(), 1)
+        other = self.as_user(self.admin).post('/api/activities/', body, format='json')      # another phone's log-7
+        self.assertEqual(other.status_code, 201)
+
+    def test_numbers_are_matched_only_to_leads_the_person_may_open(self):
+        mine, theirs = self.lead(1, self.sales1), self.lead(2, self.sales2)
+        numbers = ['+91 ' + mine.phone[-10:], theirs.phone, '12', 'abc']
+        data = self.as_user(self.sales1).post('/api/match-phones/', {'numbers': numbers}, format='json').json()
+        self.assertEqual([v['lead_id'] for v in data.values()], [mine.id])
+        self.assertEqual(self.as_user(self.sales1).post('/api/match-phones/', {}, format='json').status_code, 400)

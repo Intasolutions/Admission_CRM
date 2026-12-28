@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Read the call log to fill in talk time. Play Store restricts this permission: private installs only. -->
+  <uses-permission android:name="android.permission.READ_CALL_LOG" />
+</manifest>

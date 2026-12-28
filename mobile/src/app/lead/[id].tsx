@@ -215,7 +215,7 @@ export default function LeadPage() {
       </Screen>
 
       <Sheet visible={sheet === 'call'} title="How did the call go?" onClose={() => setSheet(null)}>
-        <CallForm leadId={lead.id} onDone={done} />
+        <CallForm leadId={lead.id} phone={lead.phone} onDone={done} />
       </Sheet>
       <Sheet visible={sheet === 'whatsapp'} title="What happened on WhatsApp?" onClose={() => setSheet(null)}>
         <WhatsappForm lead={lead} onDone={done} />

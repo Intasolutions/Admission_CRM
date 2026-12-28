@@ -169,7 +169,10 @@ def recent_calls(user, everyone=False):
     if not everyone:
         rows, today = rows.filter(user=user), today.filter(user=user)
     totals = today.aggregate(**_call_numbers())
+    mine = (Activity.objects.filter(user=user, timestamp__gte=timezone.now() - timedelta(days=7))
+            .exclude(device_call_id='').values_list('device_call_id', flat=True))
     return {
+        'device_ids': list(mine),
         'today': {**totals, 'talk_seconds': totals['talk_seconds'] or 0},
         'calls': [{
             'id': a.id, 'lead_id': a.lead_id, 'lead_name': a.lead.name, 'phone': mask(a.lead.phone, user),

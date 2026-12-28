@@ -916,8 +916,9 @@ class ActivitySerializer(LeadFixedOnUpdateMixin, serializers.ModelSerializer):
         model = Activity
         fields = '__all__'
         read_only_fields = ['user']
+        validators = []   # "one device call once" is answered by the view (the same call again is not an error)
 
-    CALL_FIELDS = ('call_direction', 'call_status', 'call_duration', 'call_outcome')
+    CALL_FIELDS = ('call_direction', 'call_status', 'call_duration', 'call_outcome', 'device_call_id')
     MAX_CALL_SECONDS = 6 * 60 * 60
 
     def validate(self, data):
