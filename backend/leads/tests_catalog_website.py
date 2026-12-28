@@ -15,6 +15,11 @@ PDF = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'
 FORBIDDEN_WORDS = ('commission', 'split', 'incentive', 'assigned', 'password', 'username', 'staff', 'lead_', 'deal_value')
 
 
+from .tests import CRMTestCase
+from datetime import timedelta
+from django.utils import timezone
+from rest_framework.test import APIClient
+
 class CatalogBase(PipelineBase):
     @classmethod
     def setUpTestData(cls):
@@ -326,3 +331,35 @@ class CatalogMigrationTests(MigrationTestCase):
         self.assertEqual(apps.get_model('leads', 'Course').objects.count(), 2)
         self.assertNotIn('catalog.manage', apps.get_model('leads', 'Role').objects.get(key='admin').permissions)
         self.migrate([('leads', '0039_catalog_permissions_slugs')])
+
+
+class CourseGuideTests(CRMTestCase):
+    """A4: the counsellor's course guide."""
+
+    def make(self, **extra):
+        college = College.objects.create(name='Guide College', status='active')
+        course = Course.objects.create(name='BBA', college=college, status='active', fee_total=200000, duration='3 years', **extra)
+        CourseIntake.objects.create(course=course, label='July', start_date=timezone.localdate() + timedelta(days=30))
+        return course
+
+    def test_the_guide_has_outcomes_questions_next_batch_and_a_ready_message(self):
+        course = self.make(sales_pitch='Start a business career.', career_outcomes='Analyst\n\nManager',
+                           faqs='Is there a hostel?\nYes, on campus.\n\nCan I pay monthly?\nYes.')
+        data = self.as_user(self.sales1).get(f'/api/courses/{course.id}/guide/').json()
+        self.assertEqual(data['outcomes'], ['Analyst', 'Manager'])
+        self.assertEqual(data['faqs'][0], {'question': 'Is there a hostel?', 'answer': 'Yes, on campus.'})
+        self.assertEqual(data['next_batch']['label'], 'July')
+        self.assertIn('Start a business career.', data['whatsapp_text'])
+        self.assertIn('200,000', data['whatsapp_text'])
+
+    def test_admins_own_message_wins(self):
+        course = self.make(whatsapp_text='Our own words')
+        self.assertTrue(self.as_user(self.sales1).get(f'/api/courses/{course.id}/guide/').json()['whatsapp_text'].startswith('Our own words'))
+
+    def test_only_catalog_managers_write_the_guide_and_the_website_never_shows_it(self):
+        course = self.make(sales_pitch='secret pitch')
+        self.assertEqual(self.as_user(self.sales1).patch(f'/api/courses/{course.id}/', {'sales_pitch': 'x'}, format='json').status_code, 403)
+        r = self.as_user(self.admin).patch(f'/api/courses/{course.id}/', {'registration_fee': '-1'}, format='json')
+        self.assertEqual(r.status_code, 400)
+        public = APIClient().get(f'/api/public/courses/{course.slug}/').content.decode()
+        self.assertNotIn('secret pitch', public)

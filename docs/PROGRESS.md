@@ -131,7 +131,7 @@ Decisions made while building (not asked, easy to change): the follow-ups screen
   - Decided while building: details are on `Activity`, not the Twilio `CallRecord` (no double counting); typed in by hand; never proof for a stage change; "Wrong number" counts as neither answered nor unanswered
   - Noticed, not changed: the web lead page's WhatsApp button still logs a **call** activity, so it adds to "calls today" (the `whatsapp` type now exists; ask the owner before changing it)
 - [x] A3 Manager tools - BUILT: call lists (`/api/call-lists/`, web **Call lists** page, app screens), counsellor and team report (`/api/team-report/`, web Reports > Counsellors, app), admissions target (`Lead.admitted_at` / `admitted_by`, set on reaching a won stage; migrations 0059, 0060). 670 backend tests
-- [ ] A4 Course guide
+- [x] A4 Course guide - BUILT: guide fields on the course (migration 0061, web course form), `GET /api/courses/{id}/guide/`, app guide screen with WhatsApp and share
 - [ ] A5 Application link for an enquiry
 - [ ] A7 Admit student / fees (built before A6, which needs a native build)
 - [ ] A6 Native call capture and recordings (development build)

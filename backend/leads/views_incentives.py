@@ -1,5 +1,8 @@
 """Phase 3 API: courses, split rules, earnings dashboards, allocation and Finance settlement."""
 import datetime
+import re
+from django.db.models import Q
+from django.utils import timezone
 from decimal import Decimal, InvalidOperation
 from html import escape
 
@@ -14,6 +17,7 @@ from rest_framework.response import Response
 
 from . import incentives
 from .models import (
+    Brochure,
     Course, IncentiveAccrual, IncentiveAllocation, IncentiveEntry, Lead, LedgerEntry, Pipeline, Settlement, SplitRule,
 )
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
@@ -22,7 +26,8 @@ from .rbac import has_perm
 PCT_FIELDS = ['marketer_pct', 'sales_pct', 'paperwork_pct', 'admin_pct', 'b2b_tier1_pct', 'b2b_tier2_pct']
 
 
-CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_total', 'fee_structure', 'status']
+GUIDE_FIELDS = ['sales_pitch', 'class_mode', 'timings', 'registration_fee', 'career_outcomes', 'faqs', 'whatsapp_text']
+CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_total', 'fee_structure', 'status'] + GUIDE_FIELDS
 
 
 class CourseSerializer(serializers.ModelSerializer):
@@ -60,10 +65,50 @@ class CourseSerializer(serializers.ModelSerializer):
         college = data.get('college', getattr(self.instance, 'college', None))
         if status == 'active' and college is None:
             raise serializers.ValidationError({'college': 'Choose the college before publishing this course.'})
-        fee = data.get('fee_total')
-        if fee is not None and fee < 0:
-            raise serializers.ValidationError({'fee_total': 'The fee cannot be negative.'})
+        for name in ('fee_total', 'registration_fee'):
+            if data.get(name) is not None and data[name] < 0:
+                raise serializers.ValidationError({name: 'The fee cannot be negative.'})
         return data
+
+
+def parse_faqs(text):
+    """Blocks separated by a blank line: the first line is the question, the rest the answer."""
+    out = []
+    for block in re.split(r'\n\s*\n', (text or '').replace('\r\n', '\n').strip()):
+        lines = [l.strip() for l in block.split('\n') if l.strip()]
+        if lines:
+            out.append({'question': lines[0], 'answer': ' '.join(lines[1:])})
+    return out
+
+
+def course_guide(course, request):
+    today = timezone.localdate()
+    intake = course.intakes.filter(start_date__gte=today).order_by('start_date').first()
+    college = course.college
+    # Only brochures the public website would serve, so that the link works for the student
+    brochures = []
+    if college is not None and college.status == 'active' and course.status == 'active':
+        brochures = [{'title': b.title, 'url': request.build_absolute_uri(f'/api/public/brochures/{b.id}/download/')}
+                     for b in Brochure.objects.filter(Q(course=course) | Q(college=college, course__isnull=True))]
+    money = lambda v: None if v is None else f'{v:.2f}'
+    guide = {
+        'id': course.id, 'name': course.name, 'college': college.name if college else None,
+        'duration': course.duration, 'fee_total': money(course.fee_total), 'registration_fee': money(course.registration_fee),
+        'eligibility': course.eligibility, 'class_mode': course.class_mode, 'timings': course.timings,
+        'sales_pitch': course.sales_pitch, 'outcomes': [l.strip() for l in course.career_outcomes.splitlines() if l.strip()],
+        'faqs': parse_faqs(course.faqs), 'brochures': brochures,
+        'next_batch': {'label': intake.label, 'start_date': intake.start_date} if intake else None,
+    }
+    text = course.whatsapp_text.strip()
+    if not text:
+        fee = f"Fee: Rs {course.fee_total:,.0f}." if course.fee_total is not None else ''
+        text = '\n'.join(x for x in [
+            course.name + (f' at {college.name}' if college else ''), course.sales_pitch,
+            f'Duration: {course.duration}.' if course.duration else '', fee,
+            f'Eligibility: {course.eligibility}' if course.eligibility else '',
+            f'Next batch starts {intake.start_date:%d %b %Y}.' if intake else ''] if x)
+    guide['whatsapp_text'] = '\n'.join([text] + [f"{b['title']}: {b['url']}" for b in brochures])
+    return guide
 
 
 class CourseViewSet(viewsets.ModelViewSet):
@@ -72,7 +117,7 @@ class CourseViewSet(viewsets.ModelViewSet):
     pagination_class = None
     _write = AnyOf('incentives.configure', 'catalog.manage')
     perm_map = {'list': AUTHENTICATED, 'retrieve': AUTHENTICATED, 'create': _write,
-                'update': _write, 'partial_update': _write, 'destroy': _write, 'archive': 'catalog.manage'}
+                'update': _write, 'partial_update': _write, 'destroy': _write, 'archive': 'catalog.manage', 'guide': 'leads.view'}
 
     def get_queryset(self):
         queryset = Course.objects.select_related('college')
@@ -84,6 +129,11 @@ class CourseViewSet(viewsets.ModelViewSet):
         if instance.leads.exists() or instance.accrual_set_exists():
             raise ValidationError('This course is used by leads. Turn it off or archive it instead of deleting it.')
         instance.delete()
+
+    @action(detail=True, methods=['get'])
+    def guide(self, request, pk=None):
+        """What a counsellor needs on the phone: the pitch, fees, next batch, outcomes, questions and a ready message."""
+        return Response(course_guide(self.get_object(), request))
 
     @action(detail=True, methods=['post'])
     def archive(self, request, pk=None):

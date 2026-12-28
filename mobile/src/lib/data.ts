@@ -12,6 +12,7 @@ export type Lead = {
   pipeline_name: string;
   campaign_name: string | null;
   course_name: string | null;
+  course: number | null;
   assigned_to: number | null;
   assigned_to_name: string | null;
   last_contacted_at: string | null;
@@ -55,11 +56,11 @@ export async function openLink(url: string, failure: string) {
 
 export const callNumber = (phone: string) => openLink(`tel:${digits(phone)}`, 'This phone cannot place calls.');
 export const smsNumber = (phone: string) => openLink(`sms:${digits(phone)}`, 'This phone cannot send text messages.');
-export const whatsappNumber = (phone: string) => {
+export const whatsappNumber = (phone: string, text?: string) => {
   // wa.me wants the country code without "+". A 10-digit Indian number gets 91.
   let d = digits(phone).replace('+', '');
   if (d.length === 10) d = `91${d}`;
-  return openLink(`https://wa.me/${d}`, 'WhatsApp is not installed on this phone.');
+  return openLink(`https://wa.me/${d}${text ? `?text=${encodeURIComponent(text)}` : ''}`, 'WhatsApp is not installed on this phone.');
 };
 
 const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf', 'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/ogg': 'ogg' };

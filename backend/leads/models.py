@@ -720,6 +720,14 @@ class Course(models.Model):
     status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
     # Website inquiries about this course start in this pipeline (empty = the default pipeline)
     pipeline = models.ForeignKey('Pipeline', on_delete=models.SET_NULL, null=True, blank=True, related_name='courses')
+    # The course guide: what a counsellor says about the course. Staff only, never on the public website.
+    sales_pitch = models.TextField(blank=True, default='', max_length=500)
+    class_mode = models.CharField(max_length=100, blank=True, default='')
+    timings = models.CharField(max_length=200, blank=True, default='')
+    registration_fee = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    career_outcomes = models.TextField(blank=True, default='', max_length=2000)    # one per line
+    faqs = models.TextField(blank=True, default='', max_length=5000)               # a question line, its answer, a blank line
+    whatsapp_text = models.TextField(blank=True, default='', max_length=2000)      # empty = written from the fields above
 
     class Meta:
         ordering = ['name']

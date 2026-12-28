@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { Btn, Card, Empty, ErrorBox, H, Loading, Pill, Screen, T, useLoad } from '../../components/ui';
@@ -65,6 +66,8 @@ export default function Me() {
           ) : null}
         </>
       ) : null}
+
+      <Btn kind="ghost" title="Course guides" onPress={() => router.push('/guides')} />
 
       <Card>
         <H>Account</H>
