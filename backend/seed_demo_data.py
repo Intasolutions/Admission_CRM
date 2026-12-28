@@ -1408,7 +1408,7 @@ def prepare():
 
 def run():
     seed()   # the admin login and the BRD lead stages, only if they are missing
-    if User.objects.filter(username=MARKER_USER).exists():
+    if User.objects.filter(username__in=[MARKER_USER, 'sales']).exists():
         return add_to_existing_data()
     prepare()
     make_people()
