@@ -331,11 +331,23 @@ function StageForm({ lead, stages, proofCount, onProof, onDone, onLost }: FormPr
   const others = stages.filter((s) => EXIT_KINDS.includes(s.kind) && s.kind !== 'lost' && s.id !== lead.stage);
   const hasLost = stages.some((s) => s.kind === 'lost');
 
+  // Tapping a stage opens the note box; the move happens on confirm
+  const [picked, setPicked] = useState<Stage | null>(null);
+  const [note, setNote] = useState('');
+  const pick = (stage: Stage) => {
+    setPicked(stage);
+    setNote('');
+    setError('');
+  };
+
   const move = async (stage: Stage) => {
+    const text = note.trim();
+    if (stage.reason_required && !text) return setError('Write the reason for this move.');
     setBusy(stage.id);
     setError('');
     try {
-      await api(`/api/leads/${lead.id}/`, { method: 'PATCH', body: { stage: stage.id } });
+      const why = !text ? {} : EXIT_KINDS.includes(stage.kind) ? { lost_reason: text } : { stage_note: text };
+      await api(`/api/leads/${lead.id}/`, { method: 'PATCH', body: { stage: stage.id, ...why } });
       if (stage.kind === 'handoff') {
         Alert.alert('Handed over', 'This lead now belongs to the Paperwork team.');
         router.back();
@@ -352,27 +364,40 @@ function StageForm({ lead, stages, proofCount, onProof, onDone, onLost }: FormPr
       <T muted>Now: <Text style={{ fontWeight: '700', color: colors.text }}>{current?.name || 'no stage'}</Text></T>
       <ProofPicker leadId={lead.id} count={proofCount} onAdded={onProof} />
       <ErrorBox text={error} />
-      {options.length ? options.map((s) => <Btn key={s.id} title={`Move to ${s.name}`} onPress={() => move(s)} busy={busy === s.id} />) : <Empty text="This is the last stage. There is no next stage." />}
-      {others.map((s) => <Btn key={s.id} kind="ghost" title={`Move to ${s.name}`} onPress={() => move(s)} busy={busy === s.id} />)}
-      {hasLost ? <Btn kind="danger" title="Mark as lost…" onPress={onLost} /> : null}
+      {picked ? (
+        <>
+          <Field label={picked.reason_required ? `Reason for moving to ${picked.name}` : `Note about moving to ${picked.name} (optional)`} value={note} onChangeText={setNote} multiline />
+          <Btn title={`Move to ${picked.name}`} onPress={() => move(picked)} busy={busy === picked.id} />
+          <Btn kind="ghost" title="Choose another stage" onPress={() => setPicked(null)} />
+        </>
+      ) : (
+        <>
+          {options.length ? options.map((s) => <Btn key={s.id} title={`Move to ${s.name}`} onPress={() => pick(s)} />) : <Empty text="This is the last stage. There is no next stage." />}
+          {others.map((s) => <Btn key={s.id} kind="ghost" title={`Move to ${s.name}`} onPress={() => pick(s)} />)}
+          {hasLost ? <Btn kind="danger" title="Mark as lost…" onPress={onLost} /> : null}
+        </>
+      )}
     </>
   );
 }
 
 function LostForm({ lead, stages, proofCount, onProof }: FormProps & { stages: Stage[] }) {
-  const { data: reasons } = useLoad(() => api('/api/lost-reasons/').then((d) => asList<{ id: number; name: string }>(d)));
+  const { data: reasons } = useLoad(() => api('/api/lost-reasons/').then((d) => asList<{ id: number; name: string; requires_note: boolean }>(d)));
   const [reason, setReason] = useState<number | null>(null);
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lostStage = stages.find((s) => s.kind === 'lost');
 
   const save = async () => {
     if (!lostStage) return setError('This pipeline has no Lost stage.');
-    if (reason === null) return setError('Choose why the lead was lost.');
+    if (reason === null && lostStage.reason_required) return setError('Choose why the lead was lost.');
+    const text = note.trim();
+    if (!text && reasons?.find((r) => r.id === reason)?.requires_note) return setError('Write a note for this reason.');
     setBusy(true);
     setError('');
     try {
-      await api(`/api/leads/${lead.id}/`, { method: 'PATCH', body: { stage: lostStage.id, lost_reason_ref: reason } });
+      await api(`/api/leads/${lead.id}/`, { method: 'PATCH', body: { stage: lostStage.id, lost_reason_ref: reason, lost_reason: text || undefined } });
       Alert.alert('Marked as lost', 'The lead moved to the Lost vault. An Admin can restore it.');
       router.back();
     } catch (e) {
@@ -386,6 +411,7 @@ function LostForm({ lead, stages, proofCount, onProof }: FormProps & { stages: S
     <>
       <T bold>Why was it lost?</T>
       {reasons ? <Chips items={reasons.map((r) => ({ label: r.name, value: r.id }))} value={reason} onPick={setReason} /> : <Loading />}
+      <Field label="Note" value={note} onChangeText={setNote} placeholder="What happened" multiline />
       <ProofPicker leadId={lead.id} count={proofCount} onAdded={onProof} />
       <ErrorBox text={error} />
       <Btn kind="danger" title="Mark as lost" onPress={save} busy={busy} />

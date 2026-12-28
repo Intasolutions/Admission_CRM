@@ -26,7 +26,7 @@ import StudentPanel from '../components/StudentPanel';
 import EnquiryPanel from '../components/EnquiryPanel';
 import AdmissionPanel from '../components/AdmissionPanel';
 import { confirmDialog, promptDialog } from '../components/ui/confirm';
-import { askExitReason } from '../api/lostReasons';
+import { askStageReason } from '../api/lostReasons';
 
 const LeadDetails = () => {
   const { id } = useParams();
@@ -310,11 +310,11 @@ const LeadDetails = () => {
 
     let payload = { stage: stageId };
 
-    if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
+    if (targetStage) {
       setShowOptions(false);
-      const answer = await askExitReason(targetStage, { leadName: lead?.name });
+      const answer = await askStageReason(targetStage, { leadName: lead?.name });
       if (!answer) {
-        toast.error('Stage not changed: a reason is required for this stage.');
+        toast.error('Stage not changed.');
         return;
       }
       payload = { ...payload, ...answer };

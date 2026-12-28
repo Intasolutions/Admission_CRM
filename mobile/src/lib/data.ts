@@ -27,7 +27,7 @@ export type Lead = {
   missing_required?: unknown[];
 };
 
-export type Stage = { id: number; name: string; order: number; kind: string; pipeline_id: number; probability: number };
+export type Stage = { id: number; name: string; order: number; kind: string; pipeline_id: number; probability: number; reason_required: boolean };
 export type Reminder = { id: number; lead: number; scheduled_at: string; status: string; note: string | null };
 
 export const EXIT_KINDS = ['lost', 'next_intake', 'domestic'];

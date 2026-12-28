@@ -312,6 +312,11 @@ class LeadStageSerializer(serializers.ModelSerializer):
         # DRF would turn the "one library stage per pipeline" constraint into a required pipeline_id; the library routes check it
         validators = []
 
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        data['reason_required'] = obj.needs_reason
+        return data
+
     def get_library_used_in(self, obj):
         if hasattr(obj, 'library_used_in'):            # the stage list counts them in one query
             return obj.library_used_in
@@ -586,9 +591,11 @@ class LeadSerializer(serializers.ModelSerializer):
     # Need leads.assign; without it these are read-only (silently ignored)
     ASSIGN_FIELDS = ('assigned_to', 'external_id', 'last_contacted_at', 'last_contacted_by')
     # Writable with leads.change_stage even without leads.edit
-    STAGE_FIELDS = ('stage', 'lost_reason', 'lost_reason_ref')
+    STAGE_FIELDS = ('stage', 'lost_reason', 'lost_reason_ref', 'stage_note')
 
     stage_name = serializers.ReadOnlyField(source='stage.name')
+    # The note or reason written while moving the lead; kept in its history (for exit stages it is the reason)
+    stage_note = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=2000)
     stage_kind = serializers.ReadOnlyField(source='stage.kind', default=None)
     # Chosen when the lead is created, then fixed (an Admin can move it with change_pipeline)
     pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline', queryset=Pipeline.objects.all(), required=False)
@@ -628,7 +635,7 @@ class LeadSerializer(serializers.ModelSerializer):
             'id', 'name', 'email', 'phone', 'company', 'lead_source', 'campaign', 'campaign_name',
             'assigned_to', 'assigned_to_name', 'assigned_to_is_lst', 'stage', 'stage_name', 'stage_kind', 'is_final',
             'pipeline_id', 'pipeline_name', 'campaign_pipeline_id', 'campaign_pipeline_name', 'pipeline_matches_campaign',
-            'probability', 'lost_reason', 'lost_reason_ref', 'deal_value', 'forecasted_value', 'lead_score',
+            'probability', 'lost_reason', 'lost_reason_ref', 'stage_note', 'deal_value', 'forecasted_value', 'lead_score',
             'ai_status_summary', 'last_contacted_at', 'last_contacted_by', 'last_contacted_by_name',
             'created_at', 'updated_at', 'external_id', 'age', 'place', 'qualification',
             'created_by', 'created_by_name', 'custom_values', 'custom_data', 'call_records',
@@ -860,26 +867,33 @@ class LeadSerializer(serializers.ModelSerializer):
         if not stage and self.instance:
             stage = self.instance.stage
 
-        lost_reason = data.get('lost_reason')
-        if not lost_reason and self.instance:
-            lost_reason = data.get('lost_reason', self.instance.lost_reason)
+        note = str(data.pop('stage_note', '') or '').strip()
+        self.stage_note = note
+        entering = bool(stage and (self.instance is None or self.instance.stage_id != stage.id))
+        exit_stage = bool(stage and stage.kind in EXIT_KINDS)
+        typed = str(data.get('lost_reason') or '').strip()
+        if exit_stage and entering:
+            typed = typed or note
 
         # Lost uses the standard reason list (Admin-managed); a note is the free text beside it.
         reason_ref = data.get('lost_reason_ref')
-        becomes_lost = bool(stage and stage.kind == 'lost' and (
-            self.instance is None or self.instance.stage_id != stage.id))
-        if becomes_lost and LostReason.objects.filter(is_active=True).exists():
-            if reason_ref is None:
-                raise serializers.ValidationError({"lost_reason_ref": "Choose a reason from the list when marking a lead Lost."})
+        if (entering and stage.kind == 'lost' and stage.needs_reason and reason_ref is None
+                and LostReason.objects.filter(is_active=True).exists()):
+            raise serializers.ValidationError({"lost_reason_ref": "Choose a reason from the list when marking a lead Lost."})
         if reason_ref is not None:
-            note = str(data.get('lost_reason') or '').strip()
-            if reason_ref.requires_note and not note:
+            if reason_ref.requires_note and not typed:
                 raise serializers.ValidationError({"lost_reason": f"Please write a note for the reason '{reason_ref.name}'."})
-            lost_reason = data['lost_reason'] = f"{reason_ref.name}: {note}" if note else reason_ref.name
+            typed = data['lost_reason'] = f"{reason_ref.name}: {typed}" if typed else reason_ref.name
 
-        if stage and stage.kind in EXIT_KINDS:
-            if not lost_reason or not str(lost_reason).strip():
+        if exit_stage and entering:
+            # Each move needs its own reason: one left over from an earlier move does not count
+            if stage.needs_reason and not typed:
                 raise serializers.ValidationError({"lost_reason": "A reason must be provided when moving to this stage."})
+            data['lost_reason'], data['lost_reason_ref'] = typed or None, reason_ref
+        elif exit_stage and stage.needs_reason and 'lost_reason' in data and not typed:
+            raise serializers.ValidationError({"lost_reason": "A reason must be provided for a lead in this stage."})
+        elif entering and self.instance is not None and stage.needs_reason and not note:
+            raise serializers.ValidationError({"stage_note": f"Write a reason to move the lead to '{stage.name}'."})
 
         return data
 

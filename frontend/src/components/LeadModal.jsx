@@ -262,6 +262,16 @@ const LeadModal = ({
   const selectedStage = stages.find(s => String(s.id) === String(stageId));
   const isExitStage = Boolean(selectedStage && EXIT_KINDS.includes(selectedStage.kind));
   const isLostStage = Boolean(selectedStage && selectedStage.kind === 'lost');
+  const reasonRequired = Boolean(selectedStage?.reason_required);
+  const stageChanges = Boolean(editLead && selectedStage && String(editLead.stage || '') !== String(selectedStage.id));
+  // A reason belongs to one move: picking another stage starts empty, going back restores what the lead had
+  const pickStage = (value) => {
+    const same = String(value) === String(editLead?.stage || '');
+    setFormData(prev => ({
+      ...prev, stage: value, stage_note: '',
+      lost_reason: same ? editLead?.lost_reason || '' : '', lost_reason_ref: same ? editLead?.lost_reason_ref || '' : '',
+    }));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -304,8 +314,9 @@ const LeadModal = ({
       if (editLead || !pipelineId || submissionData.campaign) delete submissionData.pipeline_id;
       else submissionData.pipeline_id = Number(pipelineId);
       if (!canPickStage) delete submissionData.stage;
+      if (!stageChanges || isExitStage) delete submissionData.stage_note;
       if (!isExitStage) { delete submissionData.lost_reason; delete submissionData.lost_reason_ref; }
-      else if (isLostStage && lostReasons.length) {
+      else if (isLostStage && lostReasons.length && (reasonRequired || submissionData.lost_reason_ref)) {
         if (!submissionData.lost_reason_ref) { toast.error('Choose a reason from the list.'); setSaving(false); return; }
         // the server builds the stored reason from the list item + note
         if (editLead && String(editLead.lost_reason_ref || '') === String(submissionData.lost_reason_ref)) delete submissionData.lost_reason;
@@ -501,7 +512,7 @@ const LeadModal = ({
               id="lead-stage"
               className="glass-input"
               value={stageId}
-              onChange={e => setField('stage', e.target.value)}
+              onChange={e => pickStage(e.target.value)}
               disabled={!canPickStage}
               title={!canPickStage ? 'You do not have permission to change the stage' : undefined}
             >
@@ -572,14 +583,25 @@ const LeadModal = ({
           )}
         </div>
 
+        {stageChanges && !isExitStage && (
+          <div style={{ marginBottom: '16px' }}>
+            <label htmlFor="lead-stage-note" style={labelStyle}>
+              {reasonRequired ? 'Reason for the stage change' : 'Note about the stage change (optional)'}
+              {reasonRequired && <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}> *</span>}
+            </label>
+            <textarea id="lead-stage-note" required={reasonRequired} className="glass-input" style={{ minHeight: '80px', width: '100%', resize: 'vertical' }}
+              value={formData.stage_note || ''} onChange={e => setField('stage_note', e.target.value)} />
+          </div>
+        )}
+
         {isExitStage && (
           <div style={{ marginBottom: '16px' }}>
             {isLostStage && lostReasons.length > 0 && (
               <>
-                <label htmlFor="lead-lost-reason-ref" style={labelStyle}>Lost reason <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}>*</span></label>
+                <label htmlFor="lead-lost-reason-ref" style={labelStyle}>Lost reason{reasonRequired && <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}> *</span>}</label>
                 <select
                   id="lead-lost-reason-ref"
-                  required
+                  required={reasonRequired}
                   className="glass-input"
                   style={{ width: '100%', marginBottom: '10px' }}
                   value={formData.lost_reason_ref}
@@ -591,11 +613,11 @@ const LeadModal = ({
               </>
             )}
             <label htmlFor="lead-lost-reason" style={labelStyle}>
-              {isLostStage && lostReasons.length > 0 ? 'Note' : 'Status Reason'}{!(isLostStage && lostReasons.length > 0) && <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}> *</span>}
+              {isLostStage && lostReasons.length > 0 ? 'Note' : 'Status Reason'}{reasonRequired && !(isLostStage && lostReasons.length > 0) && <span aria-hidden="true" style={{ color: 'var(--danger-text, #dc2626)' }}> *</span>}
             </label>
             <textarea
               id="lead-lost-reason"
-              required={!(isLostStage && lostReasons.length > 0)}
+              required={reasonRequired && !(isLostStage && lostReasons.length > 0)}
               className="glass-input"
               style={{ minHeight: '80px', width: '100%', resize: 'vertical' }}
               value={formData.lost_reason}

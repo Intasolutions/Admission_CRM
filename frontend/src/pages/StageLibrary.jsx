@@ -8,7 +8,7 @@ import { confirmDialog } from '../components/ui/confirm';
 import UpdatePipelinesDialog from '../features/stageLibrary/UpdatePipelinesDialog';
 import usePipelines from '../features/pipelines/usePipelines';
 import PipelineSelect from '../features/pipelines/PipelineSelect';
-import { KindBadge, StageKindField, StageTeamField } from '../features/stageLibrary/StageParts';
+import { KindBadge, StageKindField, StageReasonField, StageTeamField } from '../features/stageLibrary/StageParts';
 import {
   DEFAULT_STAGE, FIELD_LABELS, STAGE_KINDS, STUDENT_STEP_NAMES, TEAMS, labelStyle, normaliseProbability, teamInfo, usedInLabel,
 } from '../features/stageLibrary/stageOptions';
@@ -18,7 +18,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const emptyForm = () => ({ ...DEFAULT_STAGE, partner_label: '', student_label: '', student_step: '', addToPipeline: false, pipelineId: '' });
 const formFrom = (entry) => ({
-  name: entry.name, color: entry.color, is_final: entry.is_final, probability: entry.probability, kind: entry.kind, pipeline: entry.team,
+  name: entry.name, color: entry.color, is_final: entry.is_final, probability: entry.probability, kind: entry.kind, pipeline: entry.team, reason_required: entry.reason_required,
   partner_label: entry.partner_label || '', student_label: entry.student_label || '', student_step: entry.student_step || '',
 });
 
@@ -44,6 +44,7 @@ const StageFields = ({ idPrefix, form, setForm }) => (
     </div>
     <StageKindField id={`${idPrefix}-kind`} value={form.kind} onChange={(kind) => setForm({ ...form, kind })} />
     <StageTeamField id={`${idPrefix}-team`} value={form.pipeline} onChange={(pipeline) => setForm({ ...form, pipeline })} />
+    <StageReasonField id={`${idPrefix}-reason`} form={form} onChange={(reason_required) => setForm({ ...form, reason_required })} />
     <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
       <div>
         <label htmlFor={`${idPrefix}-plabel`} className="ui-label">Words partners see</label>
@@ -74,7 +75,7 @@ const StageFields = ({ idPrefix, form, setForm }) => (
 const bodyFrom = (form) => ({
   name: form.name.trim(), color: form.color, is_final: form.is_final, probability: normaliseProbability(form.probability), kind: form.kind,
   team: form.pipeline, partner_label: form.partner_label, student_label: form.student_label,
-  student_step: form.student_step ? Number(form.student_step) : null,
+  student_step: form.student_step ? Number(form.student_step) : null, reason_required: form.reason_required,
 });
 
 /** One line per pipeline that has a copy of this stage */

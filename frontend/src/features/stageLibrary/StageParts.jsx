@@ -1,5 +1,6 @@
 import React from 'react';
 import { STAGE_KINDS, TEAMS, kindInfo, labelStyle, teamInfo } from './stageOptions';
+import { EXIT_KINDS } from '../../constants/stageKinds';
 
 /** A small coloured badge with the stage type ("Open", "Lost" ...) */
 export const KindBadge = ({ kind }) => {
@@ -34,5 +35,14 @@ export const StageTeamField = ({ id, value, onChange }) => (
     <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.4 }}>
       {teamInfo(value).help}
     </p>
+  </div>
+);
+
+/** "Reason required" tick. Until someone ticks or unticks it, exit types require a reason and the others do not. */
+export const StageReasonField = ({ id, form, onChange }) => (
+  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+    <input type="checkbox" id={id} checked={form.reason_required ?? EXIT_KINDS.includes(form.kind)}
+      onChange={(e) => onChange(e.target.checked)} style={{ width: 18, height: 18 }} />
+    <label htmlFor={id} style={{ fontSize: 14 }}>Reason required when a lead is moved into this stage</label>
   </div>
 );

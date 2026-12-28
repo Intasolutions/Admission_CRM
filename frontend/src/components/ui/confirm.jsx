@@ -86,6 +86,7 @@ export function lostReasonDialog({
   title = 'Mark as Lost',
   message = '',
   reasons = [],
+  required = true,
   confirmText = 'Mark as Lost',
   cancelText = 'Cancel',
 } = {}) {
@@ -94,6 +95,7 @@ export function lostReasonDialog({
       title={title}
       message={message}
       reasons={reasons}
+      required={required}
       confirmText={confirmText}
       cancelText={cancelText}
       onDone={finish}

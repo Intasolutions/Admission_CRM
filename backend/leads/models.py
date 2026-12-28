@@ -53,7 +53,17 @@ class Pipeline(models.Model):
             Pipeline.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
 
 
-class LeadStage(models.Model):
+class StageReasonRule:
+    """Whether moving a lead into the stage needs a reason. Empty = the default of the type: exit stages yes, others no."""
+
+    @property
+    def needs_reason(self):
+        if self.reason_required is None:
+            return self.kind in ('lost', 'next_intake', 'domestic')
+        return self.reason_required
+
+
+class LeadStage(StageReasonRule, models.Model):
     name = models.CharField(max_length=100)
     # The real pipeline this stage belongs to (see Pipeline). `pipeline` just below is the TEAM that works the stage.
     pipeline_ref = models.ForeignKey('Pipeline', on_delete=models.PROTECT, related_name='stages', default=default_pipeline_id)
@@ -85,6 +95,7 @@ class LeadStage(models.Model):
     student_label = models.CharField(max_length=60, blank=True, default='')
     # Which of the student's 7 tracker steps this stage shows (1-7). Empty = worked out from the stage's team and kind.
     student_step = models.PositiveSmallIntegerField(null=True, blank=True)
+    reason_required = models.BooleanField(null=True, blank=True)  # see StageReasonRule
     # The Stage library entry this stage was taken from (Phase 11). A stage always belongs to ONE pipeline; the link only
     # lets the library say "used in 3 pipelines" and update the copies together. Empty = a stage of its own.
     library_stage = models.ForeignKey('LibraryStage', on_delete=models.SET_NULL, null=True, blank=True, related_name='copies')
@@ -101,7 +112,7 @@ class LeadStage(models.Model):
         return self.name
 
 
-class LibraryStage(models.Model):
+class LibraryStage(StageReasonRule, models.Model):
     """The Stage library: a stage that pipelines can take a copy of (Phase 11). Pipelines keep their own copy (their own
     order, forecast % and rules); the copy remembers this entry (LeadStage.library_stage). Changing an entry changes nothing
     in a pipeline until an Admin presses "Update pipelines" (and then never the type, team, order or forecast %)."""
@@ -114,6 +125,7 @@ class LibraryStage(models.Model):
     partner_label = models.CharField(max_length=60, blank=True, default='')
     student_label = models.CharField(max_length=60, blank=True, default='')
     student_step = models.PositiveSmallIntegerField(null=True, blank=True)
+    reason_required = models.BooleanField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)            # hidden from search; copies already in pipelines keep working
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

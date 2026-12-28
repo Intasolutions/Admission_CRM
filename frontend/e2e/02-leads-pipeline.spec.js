@@ -66,6 +66,7 @@ test.describe('the proof rule on stage changes (UI)', () => {
 
     await uploadProofOnPage(page);
     await page.getByLabel('Lead stage').selectOption({ label: 'Contact Initiated' });
+    await page.getByRole('dialog').getByRole('button', { name: 'Move lead' }).click();
     await expect(page.getByText('Moved to Contact Initiated')).toBeVisible();
   });
 });
@@ -139,6 +140,7 @@ test.describe('handoff from Sales to Paperwork (UI + API)', () => {
     await loginUI(page, 'sales1');
     await page.goto(`/leads/${lead.id}`);
     await page.getByLabel('Lead stage').selectOption({ label: 'Handoff to Paperwork' });
+    await page.getByRole('dialog').getByRole('button', { name: 'Move lead' }).click();
     await expect(page.getByText('Moved to Handoff to Paperwork')).toBeVisible();
 
     expect((await (await client('sales1')).get(`leads/${lead.id}/`)).status).toBe(404);

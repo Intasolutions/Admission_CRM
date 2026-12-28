@@ -12,7 +12,7 @@ from .models import Lead, LeadStage, Pipeline, default_pipeline_id
 from .rbac import EXIT_KINDS
 
 STAGE_COPY_FIELDS = ('name', 'color', 'order', 'is_final', 'probability', 'kind', 'pipeline',
-                     'partner_label', 'student_label', 'student_step')
+                     'partner_label', 'student_label', 'student_step', 'reason_required')
 
 
 def active_pipeline_or_error(pipeline, field='pipeline_id'):

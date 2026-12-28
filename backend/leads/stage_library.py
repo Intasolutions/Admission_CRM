@@ -16,10 +16,10 @@ from . import rbac
 from .rbac import EXIT_KINDS
 
 # What "Update pipelines" may change on a copy. The name is offered but not ticked by default (a pipeline often renames).
-UPDATABLE_FIELDS = ('color', 'partner_label', 'student_label', 'student_step', 'name')
+UPDATABLE_FIELDS = ('color', 'reason_required', 'partner_label', 'student_label', 'student_step', 'name')
 FIELD_LABELS = {
     'color': 'Colour', 'partner_label': 'Words partners see', 'student_label': 'Words students see',
-    'student_step': 'Student tracker step', 'name': 'Name',
+    'student_step': 'Student tracker step', 'name': 'Name', 'reason_required': 'Reason required',
 }
 # The three stages every pipeline needs (the rules use them): the library entries a new pipeline starts with
 EXIT_DEFAULTS = {
@@ -37,14 +37,16 @@ def library_values(stage):
     """The library fields of a pipeline stage (used to put an existing stage into the library)."""
     return dict(name=str(stage.name).strip()[:100], color=stage.color, probability=stage.probability, is_final=stage.is_final,
                 kind=stage.kind, team=stage.pipeline, partner_label=stage.partner_label, student_label=stage.student_label,
-                student_step=stage.student_step)
+                student_step=stage.student_step,
+                **({'reason_required': stage.reason_required} if hasattr(stage, 'reason_required') else {}))
 
 
 def stage_values(library):
     """The fields a pipeline's copy gets from a library entry (not the order or the pipeline)."""
     return dict(name=library.name, color=library.color, probability=library.probability, is_final=library.is_final,
                 kind=library.kind, pipeline=library.team, partner_label=library.partner_label,
-                student_label=library.student_label, student_step=library.student_step, library_stage=library)
+                student_label=library.student_label, student_step=library.student_step,
+                reason_required=library.reason_required, library_stage=library)
 
 
 def link_existing_stages(LeadStage, LibraryStage):
@@ -172,11 +174,15 @@ def add_new(pipeline, values, save_to_library=True):
 
 # ── Which copies look different, and updating them together ──────────────────
 
+def field_value(obj, field):
+    return obj.needs_reason if field == 'reason_required' else getattr(obj, field)
+
+
 def differences(library, stage):
     """The fields on which a pipeline's copy no longer matches its library entry."""
     out = []
     for field in UPDATABLE_FIELDS:
-        mine, theirs = getattr(stage, field), getattr(library, field)
+        mine, theirs = field_value(stage, field), field_value(library, field)
         if isinstance(mine, str):
             mine, theirs = mine.strip(), str(theirs or '').strip()
         if mine != theirs:
@@ -210,7 +216,7 @@ def preview_update(library, user):
         rows.append({
             'stage_id': stage.id, 'stage_name': stage.name, 'pipeline_id': stage.pipeline_ref_id,
             'pipeline_name': stage.pipeline_ref.name, 'lead_count': stage.lead_total,
-            'changes': [{'field': f, 'label': FIELD_LABELS[f], 'from': getattr(stage, f), 'to': getattr(library, f),
+            'changes': [{'field': f, 'label': FIELD_LABELS[f], 'from': field_value(stage, f), 'to': field_value(library, f),
                          'default_ticked': f != 'name'} for f in fields],
         })
     return {'library_stage_id': library.id, 'library_stage_name': library.name, 'copies': rows,
@@ -243,7 +249,7 @@ def apply_update(library, user, picks):
                     .exclude(pk=stage.pk).exists():
                 raise ValidationError({'copies': f"'{stage.pipeline_ref.name}' already has a stage called '{library.name}'."})
             for field in changing:
-                setattr(stage, field, getattr(library, field))
+                setattr(stage, field, field_value(library, field))
             stage.save(update_fields=changing)
             done += 1
             fields_changed += len(changing)

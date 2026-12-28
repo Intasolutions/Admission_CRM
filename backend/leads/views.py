@@ -481,13 +481,17 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
                 evidence_documents, evidence_calls)
 
         if old_stage != new_stage:
+            if new_stage is not None and new_stage.kind in EXIT_KINDS:
+                why = f" Reason: {new_instance.lost_reason}" if new_instance.lost_reason else ""
+            else:
+                why = f" Note: {serializer.stage_note}" if serializer.stage_note else ""
             # Written BEFORE the handoff record below, so a Sales rep's move into the handoff stage
             # counts as Sales work, not as Paperwork work, when incentives look at who worked the lead.
             Activity.objects.create(
                 lead=new_instance,
                 user=user,
                 activity_type='task',
-                note=f"Lead moved from {old_stage.name if old_stage else 'New Lead'} to {new_stage.name if new_stage else 'New Lead'}."
+                note=f"Lead moved from {old_stage.name if old_stage else 'New Lead'} to {new_stage.name if new_stage else 'New Lead'}.{why}"
             )
 
         if old_stage != new_stage and new_stage is not None and new_stage.kind == 'won':
@@ -516,7 +520,7 @@ class LeadViewSet(RBACViewMixin, viewsets.ModelViewSet):
         if not isinstance(request.data, dict):
             raise ValidationError({'detail': 'Send a JSON object.'})
         ids = id_list(request.data.get('ids'))
-        payload = {key: request.data[key] for key in ('stage', 'assigned_to', 'lost_reason', 'lost_reason_ref') if key in request.data}
+        payload = {key: request.data[key] for key in ('stage', 'assigned_to', 'lost_reason', 'lost_reason_ref', 'stage_note') if key in request.data}
         if not payload:
             raise ValidationError({'detail': 'Nothing to update: send stage, assigned_to and/or lost_reason.'})
         if 'assigned_to' in payload and not has_perm(request.user, 'leads.assign'):

@@ -8,7 +8,7 @@ import { CLOSED_KINDS, EXIT_KINDS } from '../constants/stageKinds';
 import { apiErrorMessage as extractApiError } from '../api/errors';
 import LeadModal from '../components/LeadModal';
 import { useAuth } from '../context/AuthContext';
-import { askExitReason } from '../api/lostReasons';
+import { askStageReason } from '../api/lostReasons';
 import { nextOpenStage, pipelineLabel } from '../api/pipelines';
 import usePipelines from '../features/pipelines/usePipelines';
 
@@ -211,16 +211,13 @@ const Pipeline = () => {
       return;
     }
 
-    const isExit = EXIT_KINDS.includes(targetStage.kind);
     const payload = { stage: targetStage.id };
-    if (isExit) {
-      const answer = await askExitReason(targetStage, { leadName: currentLead.name });
-      if (!answer) {
-        toast.error('A reason is required for this stage.');
-        return;
-      }
-      Object.assign(payload, answer);
+    const answer = await askStageReason(targetStage, { leadName: currentLead.name });
+    if (!answer) {
+      toast.error('Stage not changed.');
+      return;
     }
+    Object.assign(payload, answer);
 
     const previousStage = currentLead.stage;
     setMovingLeadId(currentLead.id);

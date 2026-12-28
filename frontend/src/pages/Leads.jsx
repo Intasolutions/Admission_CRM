@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import Dialog from '../components/ui/Dialog';
 import { confirmDialog } from '../components/ui/confirm';
-import { askExitReason } from '../api/lostReasons';
+import { askStageReason } from '../api/lostReasons';
 import { pipelinesApi } from '../api/pipelines';
 import PipelineSelect from '../features/pipelines/PipelineSelect';
 
@@ -348,11 +348,11 @@ const Leads = () => {
       }
     }
 
-    let exitAnswer = null;
-    if (targetStage && EXIT_KINDS.includes(targetStage.kind)) {
-      exitAnswer = await askExitReason(targetStage);
-      if (!exitAnswer) {
-        toast.error('A reason is required for this stage.');
+    let answer = null;
+    if (targetStage) {
+      answer = await askStageReason(targetStage);
+      if (!answer) {
+        toast.error('Stage not changed.');
         return;
       }
     }
@@ -360,7 +360,7 @@ const Leads = () => {
     setIsBulkSaving(true);
     try {
       const payload = { ids: selectedLeads, stage: targetStageId };
-      if (exitAnswer) Object.assign(payload, exitAnswer);
+      if (answer) Object.assign(payload, answer);
       const res = await api.post('leads/bulk_update/', payload);
       reportBulkResult(res, 'updated');
       setSelectedLeads([]);

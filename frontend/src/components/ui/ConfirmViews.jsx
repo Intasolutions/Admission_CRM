@@ -99,7 +99,7 @@ export const PromptView = ({ title, message, label, placeholder, required, defau
 };
 
 // Lost dialog: pick a reason from the standard list (Admin-managed), plus a note when required
-export const LostReasonView = ({ title, message, reasons, confirmText, cancelText, onDone }) => {
+export const LostReasonView = ({ title, message, reasons, required = true, confirmText, cancelText, onDone }) => {
   const [open, setOpen] = useState(true);
   const [reasonId, setReasonId] = useState('');
   const [note, setNote] = useState('');
@@ -113,7 +113,8 @@ export const LostReasonView = ({ title, message, reasons, confirmText, cancelTex
   };
   const submit = (e) => {
     e?.preventDefault();
-    if (!chosen) return setError('Choose a reason from the list.');
+    if (!chosen && required) return setError('Choose a reason from the list.');
+    if (!chosen) return close({ lost_reason: note.trim() });
     if (chosen.requires_note && !note.trim()) return setError(`Please write a note for "${chosen.name}".`);
     close({ lost_reason_ref: chosen.id, lost_reason: note.trim() });
   };
@@ -133,7 +134,7 @@ export const LostReasonView = ({ title, message, reasons, confirmText, cancelTex
     >
       <form id={`${formId}-form`} onSubmit={submit} noValidate>
         {message && <p className="ui-dialog-message">{message}</p>}
-        <label htmlFor={`${formId}-reason`} className="ui-label">Reason <span aria-hidden="true" style={{ color: 'var(--danger-text)' }}>*</span></label>
+        <label htmlFor={`${formId}-reason`} className="ui-label">Reason{required ? <span aria-hidden="true" style={{ color: 'var(--danger-text)' }}> *</span> : ' (optional)'}</label>
         <select
           id={`${formId}-reason`}
           className="glass-input"

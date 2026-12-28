@@ -25,7 +25,7 @@ class LibraryStageSerializer(serializers.ModelSerializer):
     class Meta:
         model = LibraryStage
         fields = ['id', 'name', 'color', 'probability', 'is_final', 'kind', 'team', 'partner_label', 'student_label',
-                  'student_step', 'is_archived', 'created_at', 'updated_at', 'used_in_count', 'differs_count', 'copies',
+                  'student_step', 'reason_required', 'is_archived', 'created_at', 'updated_at', 'used_in_count', 'differs_count', 'copies',
                   'in_pipeline']
         read_only_fields = ['created_at', 'updated_at']
 
@@ -36,6 +36,11 @@ class LibraryStageSerializer(serializers.ModelSerializer):
             rows = list(stage_library.copies_of(obj))
         allowed = self.context.get('allowed_pipelines')
         return [s for s in rows if allowed is None or s.pipeline_ref_id in allowed]
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        data['reason_required'] = obj.needs_reason
+        return data
 
     def get_used_in_count(self, obj):
         return len(self._copies(obj))

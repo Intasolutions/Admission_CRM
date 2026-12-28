@@ -10,6 +10,7 @@ const keyOf = (stageId, field) => `${stageId}:${field}`;
 
 /** How one value is shown ("#ff0000" gets a small swatch, a student step its name, an empty value says so) */
 const Value = ({ field, value }) => {
+  if (field === 'reason_required') return <span>{value ? 'Yes' : 'No'}</span>;
   if (field === 'color') {
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

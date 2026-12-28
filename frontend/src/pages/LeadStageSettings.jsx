@@ -7,7 +7,7 @@ import { pipelinesApi } from '../api/pipelines';
 import { addStageToPipeline, unlinkStageFromLibrary } from '../api/stageLibrary';
 import { confirmDialog } from '../components/ui/confirm';
 import { useAuth } from '../context/AuthContext';
-import { KindBadge, StageKindField, StageTeamField } from '../features/stageLibrary/StageParts';
+import { KindBadge, StageKindField, StageReasonField, StageTeamField } from '../features/stageLibrary/StageParts';
 import StageSearch from '../features/stageLibrary/StageSearch';
 import { DEFAULT_STAGE, STUDENT_STEP_NAMES, TEAMS, labelStyle, normaliseProbability, usedInLabel } from '../features/stageLibrary/stageOptions';
 
@@ -150,7 +150,8 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
             pipeline: stage.pipeline || 'none',
             partner_label: stage.partner_label || '',
             student_label: stage.student_label || '',
-            student_step: stage.student_step || ''
+            student_step: stage.student_step || '',
+            reason_required: stage.reason_required
         });
     };
 
@@ -267,6 +268,7 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
 
                             <StageKindField id="new-stage-kind" value={newStage.kind} onChange={kind => setNewStage({ ...newStage, kind })} />
                             <StageTeamField id="new-stage-team" value={newStage.pipeline} onChange={pipeline => setNewStage({ ...newStage, pipeline })} />
+                            <StageReasonField id="new-stage-reason" form={newStage} onChange={reason_required => setNewStage({ ...newStage, reason_required })} />
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--accent-soft)', padding: '12px', borderRadius: '8px' }}>
                                 <input
@@ -377,6 +379,7 @@ const LeadStageSettings = ({ pipelineId, onChanged }) => {
 
                                             <StageKindField id={`edit-kind-${stage.id}`} value={editFormData.kind} onChange={kind => setEditFormData({ ...editFormData, kind })} />
                                             <StageTeamField id={`edit-team-${stage.id}`} value={editFormData.pipeline} onChange={pipeline => setEditFormData({ ...editFormData, pipeline })} />
+                                            <StageReasonField id={`edit-reason-${stage.id}`} form={editFormData} onChange={reason_required => setEditFormData({ ...editFormData, reason_required })} />
                                             <div style={{ display: 'grid', gap: '10px', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
                                                 <div>
                                                     <label htmlFor={`edit-plabel-${stage.id}`} className="ui-label">Words partners see</label>
