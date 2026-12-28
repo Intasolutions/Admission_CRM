@@ -56,6 +56,9 @@ There is exactly **one** local database: `backend/db.sqlite3` (what `npm run dev
 `npm run db:reset` wipes it and rebuilds it with demo data (~30 s); `npm run db:reset -- --empty` keeps only the admin login and stages. Code: `backend/seed_demo_data.py` (drives the real API as the right person, so every rule runs), `backend/reset_local_db.py`. Logins, named leads and a screen-by-screen guide: **`docs/demo-data.md`** (password `Demo@12345`; admin keeps `admin` / `admin123`). Test: `tests_demo_data.py` (seeds a test database, opens the main screens for every role, proves a second run changes nothing). If a business rule changes and the seeder breaks, that test fails first.
 The browser tests still use their own throw-away database (`frontend/e2e/.tmp`), rebuilt on every run; it is not a second copy of your data.
 
+## College and course details (requested 28 Dec 2026)
+Plan: `docs/plan-college-catalog.md` (university per course, fee table, college brochure and photos). **Waiting for the owner to approve; nothing built.**
+
 ## Phase status
 | Phase | Status | Branch | Notes |
 |---|---|---|---|
