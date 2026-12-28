@@ -103,6 +103,11 @@ def execute_workflow_action(lead, workflow, user=None):
             action_taken=f"Alert triggered: {message}"
         )
 
+def _kind(activity_type):
+    """The activity type as it reads in a sentence."""
+    return {'whatsapp': 'a WhatsApp message', 'email': 'an email'}.get(activity_type, f'a {activity_type}')
+
+
 def summarize_lead_activities(lead):
     """
     Uses AI (or a smart simulation) to summarize the last 10 activities of a lead
@@ -124,10 +129,10 @@ def summarize_lead_activities(lead):
     latest = activities[0]
     
     if len(notes) == 1:
-        summary = f"The most recent interaction was a {latest.activity_type} on {latest.timestamp.strftime('%Y-%m-%d')}: '{latest.note}'."
+        summary = f"The most recent interaction was {_kind(latest.activity_type)} on {latest.timestamp.strftime('%Y-%m-%d')}: '{latest.note}'."
     else:
         summary = f"Currently, the lead is in the '{lead.stage.name if lead.stage else 'New'}' stage. "
-        summary += f"The latest activity was a {latest.activity_type} saying: '{latest.note}'. "
+        summary += f"The latest activity was {_kind(latest.activity_type)} saying: '{latest.note}'. "
         
         # Look for patterns in the last 10 activities
         call_count = len([a for a in activities if a.activity_type == 'call'])

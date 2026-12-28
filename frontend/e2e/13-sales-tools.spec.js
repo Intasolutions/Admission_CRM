@@ -66,3 +66,20 @@ test.describe('application form and admission', () => {
     await admin.dispose();
   });
 });
+
+test.describe('WhatsApp from the web lead page', () => {
+  test('is kept as a WhatsApp message, not as a call', async ({ page }) => {
+    const admin = await client('admin');
+    const lead = await makeLead(admin);
+    await page.context().route('https://wa.me/**', (route) => route.abort());   // never leave the test machine
+    await loginUI(page, 'admin');
+    await page.goto(`/leads/${lead.id}`);
+    await page.getByRole('button', { name: `Send WhatsApp message to ${lead.name}` }).click();
+    await expect(page.getByText(`Opened WhatsApp chat with ${lead.name}.`, { exact: true })).toBeVisible();
+    const { body } = await admin.get(`activities/?lead=${lead.id}`);
+    const types = (body.results || body).filter((a) => a.lead === lead.id).map((a) => a.activity_type);
+    expect(types).toContain('whatsapp');
+    expect(types).not.toContain('call');
+    await admin.dispose();
+  });
+});

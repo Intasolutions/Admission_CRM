@@ -385,11 +385,10 @@ const LeadDetails = () => {
     }
   };
 
-  const logContactActivity = async (note) => {
-    // The Activity model has no 'whatsapp' type, so outreach is logged as a call activity.
+  const logContactActivity = async (activity_type, note) => {
     if (!canCreateActivity) return; // users without activities.create cannot add activities
     try {
-      await api.post('activities/', { lead: id, activity_type: 'call', note });
+      await api.post('activities/', { lead: id, activity_type, note });
       fetchData();
     } catch (err) {
       toast.error(apiErrorMessage(err, 'Could not log this contact in the activity history.'));
@@ -403,13 +402,13 @@ const LeadDetails = () => {
     // Open synchronously (before any await) so popup blockers allow it
     const text = encodeURIComponent(`Hello ${lead.name}, this is ${user?.username} from CRM. I wanted to follow up with you regarding our recent discussion.`);
     window.open(`https://wa.me/${phone}?text=${text}`, '_blank', 'noopener,noreferrer');
-    logContactActivity(`Opened WhatsApp chat with ${lead.name}.`);
+    logContactActivity('whatsapp', `Opened WhatsApp chat with ${lead.name}.`);
   };
 
   // The Call button is a plain tel: link (opens the phone / softphone app). There is no
   // telephony integration, so we only log that a call was started from the CRM.
   const handlePhoneCall = () => {
-    logContactActivity(`Call started from the CRM (phone dialer) to ${lead.name}.`);
+    logContactActivity('call', `Call started from the CRM (phone dialer) to ${lead.name}.`);
   };
 
   const handleFileUpload = async (e, isRecording = false) => {
