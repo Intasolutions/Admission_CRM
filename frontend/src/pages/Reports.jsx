@@ -8,6 +8,7 @@ import { money } from '../api/incentives';
 import { apiErrorMessage } from '../api/errors';
 import { useAuth } from '../context/AuthContext';
 import TeamOverview from './reports/TeamOverview';
+import Counsellors from './reports/Counsellors';
 import { campaignsApi } from '../api/pipelines';
 import usePipelines from '../features/pipelines/usePipelines';
 import PipelineSelect from '../features/pipelines/PipelineSelect';
@@ -192,6 +193,7 @@ const TABS = [
   // `byPipeline`: the tab follows the "All pipelines / one pipeline" filter at the top (the Funnel has its own selector).
   // `byCampaign`: the tab also follows the Campaign filter
   { id: 'team', label: 'Team & campaigns', perm: 'reports.view', Panel: TeamOverview, byPipeline: true, byCampaign: true },
+  { id: 'counsellors', label: 'Counsellors', perm: 'calllists.manage', Panel: Counsellors },
   { id: 'funnel', label: 'Funnel', perm: 'reports.view', Panel: Funnel, byCampaign: true, funnel: true },
   { id: 'sources', label: 'Lead sources', perm: 'reports.view', Panel: Sources, byPipeline: true, byCampaign: true },
   { id: 'lost', label: 'Lost reasons', perm: 'reports.lost', Panel: LostReasons, byPipeline: true, byCampaign: true },

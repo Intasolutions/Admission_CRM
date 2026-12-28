@@ -130,10 +130,13 @@ Decisions made while building (not asked, easy to change): the follow-ups screen
   - Checks: 658 backend tests; app type check, lint and Android bundle; web lint and build; browser: 143 passed in the full run, then specs 02 and 11 rerun alone 22 of 22 (my new test had a wrong selector, one campaign test timed out and skipped the rest of its file), 154 tests in all
   - Decided while building: details are on `Activity`, not the Twilio `CallRecord` (no double counting); typed in by hand; never proof for a stage change; "Wrong number" counts as neither answered nor unanswered
   - Noticed, not changed: the web lead page's WhatsApp button still logs a **call** activity, so it adds to "calls today" (the `whatsapp` type now exists; ask the owner before changing it)
-- [ ] A3 Manager tools (call lists, counsellor report, admissions target) - waits for owner answers
-- [ ] A4 Course guide, A5 application link - not started
-- [ ] A6 Native call capture and recordings (development build) - not started
-- [ ] A7 Admit student / fees - only if the owner wants it
+- [x] A3 Manager tools - BUILT: call lists (`/api/call-lists/`, web **Call lists** page, app screens), counsellor and team report (`/api/team-report/`, web Reports > Counsellors, app), admissions target (`Lead.admitted_at` / `admitted_by`, set on reaching a won stage; migrations 0059, 0060). 670 backend tests
+- [ ] A4 Course guide
+- [ ] A5 Application link for an enquiry
+- [ ] A7 Admit student / fees (built before A6, which needs a native build)
+- [ ] A6 Native call capture and recordings (development build)
+
+Owner, 28 Dec 2026: "can you complete all the steps please". Taken as yes to the open questions, using how the Annex app does it (change any of these if wrong): call lists AND the shared queue; admissions per month is a target type; Admin edits the course guide and application questions; this CRM records batches, agreed fee, payments, receipts and admission numbers (additive: it never moves a stage, and the fee-receipt proof rule and incentives are unchanged); call recording uses the phone's own recorder, private installs only.
 
 ## Phase 12 checklist (Sales mobile app; plan `docs/plan-sales-app.md`, app in `mobile/`)
 Branch `feat/sales-app-s1` (stacked on `feat/whatsapp-foundation` because migrations 0055 and 0056 follow 0054). Defaults used for the questions left open in the plan: real app now (Expo, not a PWA), targets = calls logged / follow-ups set / leads handed to Paperwork, plain phone dialer plus "log the call", the manager view for anyone with `reports.view` and the see-all scope, private test installs (Expo Go), English only.

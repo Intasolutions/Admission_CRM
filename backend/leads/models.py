@@ -218,6 +218,24 @@ class Lead(models.Model):
     def __str__(self):
         return self.name
 
+    # Set when the lead first reaches a won stage, for the admissions target and the team report. Credit goes to the
+    # Sales person who handed the lead over, else to whoever owns it.
+    admitted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    admitted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='admissions_credit')
+
+    def _mark_admission(self):
+        """Keep ``admitted_at`` in step with the stage. True when it changed."""
+        kind = self.stage.kind
+        if kind == 'won' and self.admitted_at is None:
+            handoff = self.handoffs.order_by('created_at').first() if self.pk else None
+            self.admitted_at = timezone.now()
+            self.admitted_by_id = (handoff.from_user_id if handoff else None) or self.assigned_to_id
+            return True
+        if kind not in ('won', 'closed') and self.admitted_at is not None:
+            self.admitted_at, self.admitted_by = None, None      # it went back: no longer an admission
+            return True
+        return False
+
     def calculate_score(self):
         """Rule-based score (0-100): contact details, deal value and stage probability."""
         score = 0
@@ -256,6 +274,10 @@ class Lead(models.Model):
             self.phone = normalize_phone(self.phone)
         elif self.phone == '':
             self.phone = None
+
+        fields = kwargs.get('update_fields')
+        if (fields is None or 'stage' in fields) and self.stage_id and self._mark_admission() and fields is not None:
+            kwargs['update_fields'] = list(fields) + ['admitted_at', 'admitted_by']
 
         # A lead's stage and pipeline always agree. On creation the stage wins (old code that only names a
         # stage keeps working); afterwards a stage of another pipeline is refused (use change_pipeline).
@@ -593,7 +615,7 @@ class InternalTask(models.Model):
 
 from .models_integrations import IntegrationSetting
 from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
-from .models_sales import SalesTarget  # noqa: E402,F401
+from .models_sales import CallList, CallListItem, SalesTarget  # noqa: E402,F401
 
 
 class LostReason(models.Model):

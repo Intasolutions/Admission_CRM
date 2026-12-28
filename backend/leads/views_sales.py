@@ -7,7 +7,7 @@
   /api/sales-targets/               targets.manage      Admin sets the daily / weekly / monthly targets
 """
 from rest_framework import serializers, viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -52,6 +52,26 @@ class TeamActivity(APIView):
         if lead_scope(request.user) != 'all':
             raise PermissionDenied('The team view is for people who can see every lead.')
         return Response(sales_app.team_activity(request.user))
+
+
+def _team_only(user):
+    if lead_scope(user) != 'all':
+        raise PermissionDenied('The team view is for people who can see every lead.')
+
+
+class TeamReport(APIView):
+    permission_classes = [HasPerm]
+    perm_map = {'get': 'reports.view'}
+
+    def get(self, request, person=None):
+        _team_only(request.user)
+        month = request.query_params.get('month')
+        if person is None:
+            return Response(sales_app.team_report(request.user, month))
+        found = sales_app.sales_people().filter(pk=person).first()
+        if found is None:
+            raise NotFound('There is no such sales person.')
+        return Response(sales_app.person_report(request.user, found, month))
 
 
 class SalesTargetSerializer(serializers.ModelSerializer):

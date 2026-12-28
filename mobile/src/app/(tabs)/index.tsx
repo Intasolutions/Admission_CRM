@@ -102,6 +102,7 @@ export default function MyDay() {
           ) : null}
 
           <Btn kind="ghost" title={data.upcoming_count ? `All follow-ups (${data.upcoming_count} more later)` : 'All follow-ups'} onPress={() => router.push('/followups')} />
+          <Btn kind="ghost" title="Call lists" onPress={() => router.push('/calllists')} />
           <Btn kind="ghost" title="Recent calls" onPress={() => router.push('/calls')} />
         </>
       ) : null}

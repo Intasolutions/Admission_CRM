@@ -25,6 +25,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from . import sales_app
 from .models import (
     Lead, LeadStage, CustomField, LeadCustomFieldValue, Activity, Reminder, Campaign,
     LeadDocument, LeadAuditLog, Workflow, WorkflowLog, CallRecord, InternalTask, LeadHandoff, ImportBatch, Course, StudentAccount, Role, UserProfile,
@@ -1475,6 +1476,8 @@ class ActivityViewSet(RBACViewMixin, LeadChildViewSetMixin, viewsets.ModelViewSe
         assert_lead_open(user, lead)
 
         activity = serializer.save(user=user)
+        if activity.activity_type == 'call':
+            sales_app.tick_call_lists(activity.lead, user)
 
         # Auto-update lead contact tracking
         if activity.activity_type in ['call', 'email', 'meeting']:

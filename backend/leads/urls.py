@@ -13,7 +13,8 @@ from .views_incentives import CourseViewSet, IncentiveViewSet, SplitRuleViewSet
 from .views_catalog import BrochureViewSet, CollegeViewSet, CourseIntakeViewSet
 from .views_library import StageLibraryViewSet
 from .views_messaging import MessagingViewSet
-from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity
+from .views_sales import MyDay, MyFollowUps, RecentCalls, SalesTargetViewSet, TeamActivity, TeamReport
+from .views_calllists import CallListViewSet
 from . import views_public, views_partner, views_student, views_reports
 
 router = DefaultRouter()
@@ -41,6 +42,7 @@ router.register(r'lost-vault', LostVaultViewSet, basename='lost-vault')
 router.register(r'courses', CourseViewSet, basename='course')
 router.register(r'split-rules', SplitRuleViewSet, basename='split-rule')
 router.register(r'incentives', IncentiveViewSet, basename='incentive')
+router.register(r'call-lists', CallListViewSet, basename='call-list')
 router.register(r'sales-targets', SalesTargetViewSet, basename='sales-target')
 router.register(r'colleges', CollegeViewSet, basename='college')
 router.register(r'course-intakes', CourseIntakeViewSet, basename='course-intake')
@@ -72,6 +74,8 @@ urlpatterns = [
     path('my-day/', MyDay.as_view(), name='my-day'),
     path('my-followups/', MyFollowUps.as_view(), name='my-followups'),
     path('recent-calls/', RecentCalls.as_view(), name='recent-calls'),
+    path('team-report/', TeamReport.as_view(), name='team-report'),
+    path('team-report/<int:person>/', TeamReport.as_view(), name='team-report-person'),
     path('team-activity/', TeamActivity.as_view(), name='team-activity'),
     path('dashboard/overview/', views_reports.Overview.as_view(), name='dashboard-overview'),
     path('reports/funnel/', views_reports.Funnel.as_view(), name='report-funnel'),

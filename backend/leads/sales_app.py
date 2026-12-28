@@ -8,7 +8,7 @@ from datetime import timedelta
 from django.db.models import Count, Min, Q, Sum
 from django.utils import timezone
 
-from .models import Activity, Lead, LeadHandoff, Reminder, SalesTarget
+from .models import Activity, CallListItem, Lead, LeadHandoff, Reminder, SalesTarget
 from .rbac import CLOSED_KINDS, EXIT_KINDS, has_perm, lead_scope_q
 from .views_reports import _is_open
 
@@ -37,6 +37,9 @@ def counts_since(kind, since, user_ids=None):
     elif kind == 'followups':
         rows = Reminder.objects.filter(created_at__gte=since)
         key = 'user_id'
+    elif kind == 'admissions':
+        rows = Lead.objects.filter(admitted_at__gte=since, admitted_by__isnull=False)
+        key = 'admitted_by_id'
     else:  # handoffs
         rows = LeadHandoff.objects.filter(created_at__gte=since, from_user__isnull=False)
         key = 'from_user_id'
@@ -214,3 +217,107 @@ def team_activity(viewer):
             'targets': progress[p.id],
         } for p in people],
     }
+
+
+# ── the manager's reports ─────────────────────────────────────────────────────
+def month_range(text=None):
+    """``(start, end, 'YYYY-MM')`` of a month in local time; this month when nothing (or nonsense) is asked."""
+    start = period_start('month')
+    try:
+        year, month = (int(x) for x in str(text).split('-'))
+        start = start.replace(year=year, month=month)
+    except (ValueError, TypeError):
+        pass
+    end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+    return start, end, start.strftime('%Y-%m')
+
+
+def sales_people():
+    from django.contrib.auth import get_user_model
+    return (get_user_model().objects.filter(is_active=True, profile__role__pipeline_access='sales', profile__role__is_external=False)
+            .select_related('profile__role').order_by('username'))
+
+
+def _by(rows, key, **numbers):
+    return {r[key]: r for r in rows.values(key).annotate(**numbers)}
+
+
+def _rate(part, whole):
+    return round(part * 100 / whole) if whole else 0
+
+
+def people_numbers(viewer, people, start, end):
+    """One row per person for a month, with a fixed number of queries."""
+    ids = [p.id for p in people]
+    leads = Lead.objects.filter(lead_scope_q(viewer))
+    open_rows = _by(leads.filter(_is_open(), assigned_to__in=ids), 'assigned_to', n=Count('id'))
+    calls = Activity.objects.filter(activity_type='call', user_id__in=ids, timestamp__gte=start, timestamp__lt=end)
+    call_rows = _by(calls, 'user_id', contacted=Count('lead', distinct=True), **_call_numbers())
+    followups = _by(Reminder.objects.filter(user_id__in=ids, created_at__gte=start, created_at__lt=end), 'user_id', n=Count('id'))
+    admitted = _by(Lead.objects.filter(admitted_by__in=ids, admitted_at__gte=start, admitted_at__lt=end), 'admitted_by', n=Count('id'))
+    targets = target_table(ids)
+    out = []
+    for p in people:
+        c = call_rows.get(p.id, {})
+        out.append({
+            'id': p.id, 'username': p.username, 'name': p.get_full_name() or p.username,
+            'open_leads': open_rows.get(p.id, {}).get('n', 0),
+            'contacted': c.get('contacted', 0), 'calls': c.get('calls', 0), 'answered': c.get('answered', 0),
+            'answered_percent': _rate(c.get('answered', 0), c.get('calls', 0)),
+            'talk_seconds': c.get('talk_seconds') or 0,
+            'followups': followups.get(p.id, {}).get('n', 0),
+            'admissions': admitted.get(p.id, {}).get('n', 0),
+            'admission_target': targets.get((p.id, 'admissions', 'month')),
+        })
+    return out
+
+
+def team_report(viewer, month=None):
+    start, end, label = month_range(month)
+    people = list(sales_people())
+    rows = people_numbers(viewer, people, start, end)
+    rows.sort(key=lambda r: (-r['admissions'], -r['calls'], r['name']))
+    leads = Lead.objects.filter(lead_scope_q(viewer))
+    stages = (leads.filter(_is_open(), stage__isnull=False).values('pipeline__name', 'stage__name', 'stage__order')
+              .annotate(n=Count('id')).order_by('pipeline__name', 'stage__order'))
+    calls = Activity.objects.filter(activity_type='call', timestamp__gte=start, timestamp__lt=end).filter(lead_scope_q(viewer, 'lead__'))
+    totals = calls.aggregate(incoming=Count('id', filter=Q(call_direction='incoming')), **_call_numbers())
+    return {
+        'month': label,
+        'enquiries': leads.filter(created_at__gte=start, created_at__lt=end).count(),
+        'admitted': leads.filter(admitted_at__gte=start, admitted_at__lt=end).count(),
+        'not_assigned': leads.filter(_is_open(), assigned_to__isnull=True).count(),
+        'calls': totals['calls'], 'calls_in': totals['incoming'], 'calls_out': totals['calls'] - totals['incoming'],
+        'answered': totals['answered'], 'talk_seconds': totals['talk_seconds'] or 0,
+        'admission_target': sum(r['admission_target'] or 0 for r in rows) or None,
+        'stages': [{'pipeline': s['pipeline__name'], 'stage': s['stage__name'], 'count': s['n']} for s in stages],
+        'people': rows,
+    }
+
+
+def person_report(viewer, person, month=None):
+    start, end, label = month_range(month)
+    now = timezone.now()
+    row = people_numbers(viewer, [person], start, end)[0]
+    mine = Lead.objects.filter(lead_scope_q(viewer)).filter(_is_open(), assigned_to=person)
+    reached = mine.filter(activities__activity_type='call', activities__call_status='connected').distinct().count()
+    calls = (Activity.objects.filter(activity_type='call', user=person, timestamp__gte=start, timestamp__lt=end)
+             .filter(lead_scope_q(viewer, 'lead__')).select_related('lead'))
+
+    def call_row(a):
+        return {'id': a.id, 'lead_id': a.lead_id, 'lead_name': a.lead.name, 'timestamp': a.timestamp, 'note': a.note,
+                'call_direction': a.call_direction, 'call_status': a.call_status, 'call_duration': a.call_duration}
+
+    return {
+        **row, 'month': label, 'reached': reached, 'not_reached': row['open_leads'] - reached,
+        'followups_overdue': Reminder.objects.filter(user=person, status__in=ACTIVE_REMINDER, scheduled_at__lt=now)
+                                             .filter(lead_scope_q(viewer, 'lead__')).count(),
+        'longest_calls': [call_row(a) for a in calls.filter(call_duration__gt=0).order_by('-call_duration', '-id')[:10]],
+        'recent_calls': [call_row(a) for a in calls.order_by('-timestamp', '-id')[:20]],
+    }
+
+
+# ── call lists ────────────────────────────────────────────────────────────────
+def tick_call_lists(lead, user):
+    """A logged call finishes that lead on every open call list of the person who made it."""
+    CallListItem.objects.filter(lead=lead, call_list__assigned_to=user, done_at__isnull=True).update(done_at=timezone.now())

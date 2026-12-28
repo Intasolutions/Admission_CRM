@@ -9,6 +9,7 @@ class SalesTarget(models.Model):
         ('calls', 'Calls logged'),
         ('followups', 'Follow-ups set'),
         ('handoffs', 'Leads handed to Paperwork'),
+        ('admissions', 'Admissions'),
     ]
     PERIOD_CHOICES = [('day', 'Per day'), ('week', 'Per week'), ('month', 'Per month')]
 
@@ -31,3 +32,25 @@ class SalesTarget(models.Model):
     def __str__(self):
         who = self.user.username if self.user_id else 'everyone'
         return f'{who}: {self.value} {self.get_kind_display()} {self.get_period_display().lower()}'
+
+
+class CallList(models.Model):
+    """A named list of leads a manager asks one person to call. It never changes who owns a lead."""
+    name = models.CharField(max_length=120)
+    note = models.CharField(max_length=300, blank=True, default='')
+    assigned_to = models.ForeignKey(User, on_delete=models.CASCADE, related_name='call_lists')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class CallListItem(models.Model):
+    call_list = models.ForeignKey(CallList, on_delete=models.CASCADE, related_name='items')
+    lead = models.ForeignKey('Lead', on_delete=models.CASCADE, related_name='call_list_items')
+    done_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['call_list', 'lead'], name='unique_lead_per_call_list')]

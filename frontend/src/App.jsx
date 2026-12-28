@@ -5,7 +5,7 @@ import { BRAND_NAME, BRAND_TAG } from './constants/brand';
 import {
   LayoutDashboard, Users, LogOut, SquareKanban,
   Megaphone, ChartColumn, Menu, X, Archive, Bell, Search, ListChecks, ShieldAlert,
-  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, Library, SlidersHorizontal, Workflow, Plug, Wallet, Landmark
+  KeyRound, PieChart, Upload, ChevronDown, UserCog, Layers, Library, SlidersHorizontal, Workflow, Plug, Wallet, Landmark, PhoneCall
 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import NotificationManager from './components/NotificationManager';
@@ -31,6 +31,7 @@ const Campaigns = lazy(() => import('./pages/Campaigns'));
 const Reports = lazy(() => import('./pages/Reports'));
 const InternalTasks = lazy(() => import('./pages/InternalTasks'));
 const LostTaskReport = lazy(() => import('./pages/LostTaskReport'));
+const CallLists = lazy(() => import('./pages/CallLists'));
 const BulkUpload = lazy(() => import('./pages/BulkUpload'));
 const LostVault = lazy(() => import('./pages/LostVault'));
 const LostReasonSettings = lazy(() => import('./pages/LostReasonSettings'));
@@ -68,6 +69,7 @@ const ROUTE_TITLES = [
   ['/my-earnings', 'My Earnings'],
   ['/finance', 'Finance'],
   ['/leads/upload', 'Bulk Upload'],
+  ['/call-lists', 'Call lists'],
   ['/leads/:id', 'Lead Details'],
   ['/leads', 'All Leads'],
   ['/pipeline', 'Pipeline'],
@@ -172,6 +174,7 @@ const NAV_GROUPS = [
       // Lead detail pages (/leads/123) belong to "All Leads"; the import page has its own item.
       { to: '/leads', icon: Users, label: 'All Leads', perm: 'leads.view', match: (p) => p === '/leads' || /^\/leads\/\d+/.test(p) },
       { to: '/pipeline', icon: SquareKanban, label: 'Pipeline', perm: 'pipeline.view' },
+      { to: '/call-lists', icon: PhoneCall, label: 'Call lists', perm: 'leads.view' },
       { to: '/archive', icon: Archive, label: 'Lost & Next Intake', perm: 'reports.lost' },
       { to: '/lost-vault', icon: ShieldAlert, label: 'Lost Vault', perm: 'vault.view' },
       { to: '/leads/upload', icon: Upload, label: 'Bulk Upload', perm: 'leads.import' },
@@ -690,6 +693,7 @@ function App() {
           <Route element={<RequirePerm perm="leads.view" />}>
             <Route path="leads" element={<Leads />} />
             <Route path="leads/:id" element={<LeadDetails />} />
+            <Route path="call-lists" element={<CallLists />} />
           </Route>
           <Route element={<RequirePerm perm="leads.import" />}>
             <Route path="leads/import" element={<Navigate to="/leads/upload" replace />} />

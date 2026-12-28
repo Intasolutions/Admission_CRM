@@ -92,6 +92,7 @@ CATALOG = [
     ]},
     {'key': 'targets', 'label': 'Sales targets', 'description': 'What each sales person is expected to reach (calls, follow-ups, hand-overs).', 'permissions': [
         ('targets.manage', 'Set sales targets', 'Choose the daily, weekly or monthly targets shown to sales people in the mobile app.', [], False),
+        ('calllists.manage', 'Make call lists', 'Give a sales person a named list of leads to call, and follow its progress.', ['leads.view'], False),
     ]},
     {'key': 'catalog', 'label': 'Course catalog and website', 'description': 'Colleges, courses, fees and brochures shown on the public website.', 'permissions': [
         ('catalog.manage', 'Manage colleges, courses and brochures', 'Create, edit, publish and archive what the public website shows.', [], True),

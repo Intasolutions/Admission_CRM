@@ -33,10 +33,11 @@ export default function TeamTab() {
             <H>Shared queue</H>
             <T>{data.queue.waiting} waiting{data.queue.waiting ? `, the oldest for ${data.queue.oldest_waiting_hours} hours` : ''}</T>
           </Card>
+          <Btn kind="ghost" title="Call lists" onPress={() => router.push('/calllists')} />
           <Btn kind="ghost" title="Recent calls" onPress={() => router.push('/calls')} />
           {!data.people.length ? <Empty text="No active sales people found." /> : null}
           {data.people.map((p) => (
-            <Card key={p.id} onPress={() => router.push({ pathname: '/(tabs)/leads', params: { assigned: String(p.id) } })}>
+            <Card key={p.id} onPress={() => router.push(`/report/${p.id}`)}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <T bold>{p.name}</T>
                 {p.overdue_followups ? <Pill text={`${p.overdue_followups} overdue`} tone="danger" /> : <Pill text="On track" tone="ok" />}
