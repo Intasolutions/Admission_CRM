@@ -1,12 +1,15 @@
 """Phase 4 staff API: colleges, course intakes and PDF brochures (Admin: catalog.manage)."""
 from django.conf import settings
+from django.core import signing
+from django.utils import timezone
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from .models import Brochure, College, Course, CourseIntake
+from .images import prepare_image
+from .models import Brochure, College, CollegeImage, Course, CourseIntake, University
 from .permissions import HasPerm
 
 
@@ -25,19 +28,121 @@ def validate_pdf(upload):
         raise ValidationError({'file': 'This does not look like a real PDF.'})
 
 
+MAX_GALLERY = 12
+PREVIEW_SALT = 'college-image-preview'
+
+
+def image_path(image):
+    return f'/api/public/college-images/{image.id}/'
+
+
+class CollegeImageSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CollegeImage
+        fields = ['id', 'college', 'kind', 'caption', 'image', 'url']
+        extra_kwargs = {'image': {'write_only': True}}
+
+    def get_url(self, obj):
+        # Signed, so the staff screen can also show the photos of a college that is not on the website yet
+        path = f'{image_path(obj)}?preview={signing.dumps(obj.id, salt=PREVIEW_SALT)}'
+        request = self.context.get('request')
+        return request.build_absolute_uri(path) if request else path
+
+
+class CollegeImageViewSet(viewsets.ModelViewSet):
+    """Logo and cover replace the earlier one; the gallery holds up to 12. Only the caption can be edited."""
+    permission_classes = [HasPerm]
+    serializer_class = CollegeImageSerializer
+    pagination_class = None
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+    perm_map = {a: 'catalog.manage' for a in ['list', 'retrieve', 'create', 'update', 'partial_update', 'destroy']}
+
+    def get_queryset(self):
+        queryset = CollegeImage.objects.all()
+        college = self.request.query_params.get('college')
+        if college and college.isdigit():
+            queryset = queryset.filter(college_id=int(college))
+        return queryset
+
+    def perform_create(self, serializer):
+        upload = serializer.validated_data.get('image')
+        if upload is None:
+            raise ValidationError({'image': 'Choose a picture.'})
+        college = serializer.validated_data['college']
+        kind = serializer.validated_data.get('kind', CollegeImage.GALLERY)
+        same = list(college.images.filter(kind=kind))
+        if kind == CollegeImage.GALLERY and len(same) >= MAX_GALLERY:
+            raise ValidationError({'image': f'The gallery already has {MAX_GALLERY} photos. Remove one first.'})
+        try:
+            serializer.save(image=prepare_image(upload, kind), uploaded_by=self.request.user)
+        except OSError:
+            raise ValidationError({'image': 'The picture could not be stored. Please try again.'})
+        if kind != CollegeImage.GALLERY:
+            for old in same:
+                _remove_image(old)
+
+    def perform_update(self, serializer):
+        serializer.save(**{f: getattr(serializer.instance, f) for f in ('college', 'kind', 'image')})
+
+    def perform_destroy(self, instance):
+        _remove_image(instance)
+
+
+def _remove_image(image):
+    image.image.delete(save=False)
+    image.delete()
+
+
+class UniversitySerializer(serializers.ModelSerializer):
+    course_count = serializers.IntegerField(source='courses.count', read_only=True)
+
+    class Meta:
+        model = University
+        fields = ['id', 'name', 'short_name', 'state', 'website', 'course_count']
+
+    def validate_name(self, value):
+        value = ' '.join(value.split())
+        others = University.objects.filter(name__iexact=value).exclude(pk=getattr(self.instance, 'pk', None))
+        if others.exists():
+            raise serializers.ValidationError('This university is already in the list.')
+        return value
+
+
+class UniversityViewSet(viewsets.ModelViewSet):
+    permission_classes = [HasPerm]
+    serializer_class = UniversitySerializer
+    queryset = University.objects.all()
+    pagination_class = None
+    perm_map = {a: 'catalog.manage' for a in ['list', 'retrieve', 'create', 'update', 'partial_update', 'destroy']}
+
+    def perform_destroy(self, instance):
+        if instance.courses.exists():
+            raise ValidationError('Courses use this university. Change those courses first.')
+        instance.delete()
+
+
 class CollegeSerializer(serializers.ModelSerializer):
     course_count = serializers.IntegerField(source='courses.count', read_only=True)
 
     class Meta:
         model = College
         fields = ['id', 'name', 'slug', 'city', 'state', 'country', 'description', 'accreditation', 'website',
-                  'status', 'course_count', 'created_at', 'updated_at']
+                  'status', 'course_count', 'created_at', 'updated_at', 'address', 'map_link', 'established_year',
+                  'facilities', 'hostel_details', 'contact_person', 'contact_phone']
         read_only_fields = ['slug', 'created_at', 'updated_at']
 
     def validate_name(self, value):
         if not value.strip():
             raise serializers.ValidationError('Enter the college name.')
         return value.strip()
+
+    def validate_established_year(self, value):
+        if value is not None and not 1700 <= value <= timezone.localdate().year:
+            raise serializers.ValidationError('Enter the year the college was established, e.g. 1998.')
+        return value
 
 
 class CollegeViewSet(viewsets.ModelViewSet):
@@ -50,6 +155,8 @@ class CollegeViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.courses.exists():
             raise ValidationError('This college has courses (and maybe leads). Archive it instead of deleting it.')
+        for image in instance.images.all():
+            image.image.delete(save=False)
         instance.delete()
 
     @action(detail=True, methods=['post'])

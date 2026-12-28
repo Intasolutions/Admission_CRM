@@ -138,7 +138,8 @@ class PublicApiTests(CatalogBase):
             self.assertNotIn('90000', text)                                                  # the commissionable amount
         detail = self.public(f'courses/{self.course.slug}/').json()
         self.assertEqual(set(detail), {'id', 'slug', 'name', 'duration', 'fee_total', 'college', 'description', 'eligibility',
-                                       'fee_structure', 'intakes', 'brochures', 'inquiry_questions'})
+                                       'fee_structure', 'intakes', 'brochures', 'inquiry_questions',
+                                       'university', 'fee_table'})
         self.assertEqual(detail['fee_total'], '150000.00')
 
     def test_responses_are_never_served_stale(self):                                         # R4.3 "immediately"

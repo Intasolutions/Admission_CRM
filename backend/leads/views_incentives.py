@@ -15,9 +15,10 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from . import incentives
+from . import fee_table, incentives
 from .models import (
     Brochure,
+    CourseFee,
     Course, IncentiveAccrual, IncentiveAllocation, IncentiveEntry, Lead, LedgerEntry, Pipeline, Settlement, SplitRule,
 )
 from .permissions import AUTHENTICATED, AnyOf, HasPerm
@@ -27,7 +28,14 @@ PCT_FIELDS = ['marketer_pct', 'sales_pct', 'paperwork_pct', 'admin_pct', 'b2b_ti
 
 
 GUIDE_FIELDS = ['sales_pitch', 'class_mode', 'timings', 'registration_fee', 'career_outcomes', 'faqs', 'whatsapp_text', 'application_questions']
-CATALOG_FIELDS = ['college', 'description', 'eligibility', 'duration', 'fee_total', 'fee_structure', 'status'] + GUIDE_FIELDS
+CATALOG_FIELDS = ['college', 'university', 'description', 'eligibility', 'duration', 'duration_years', 'fee_period', 'fee_total',
+                  'fee_structure', 'status'] + GUIDE_FIELDS
+
+
+class FeeItemSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100, allow_blank=True)
+    amounts = serializers.ListField(child=serializers.CharField(allow_blank=True, allow_null=True), max_length=fee_table.MAX_PERIODS)
+    optional = serializers.BooleanField(default=False)
 
 
 class CourseSerializer(serializers.ModelSerializer):
@@ -35,10 +43,13 @@ class CourseSerializer(serializers.ModelSerializer):
     # Website inquiries about this course start in this pipeline (empty = the default pipeline)
     pipeline_id = serializers.PrimaryKeyRelatedField(source='pipeline', queryset=Pipeline.objects.all(), required=False, allow_null=True)
     pipeline_name = serializers.ReadOnlyField(source='pipeline.name', default=None)
+    university_name = serializers.ReadOnlyField(source='university.name', default=None)
+    fee_items = FeeItemSerializer(many=True, required=False)
 
     class Meta:
         model = Course
-        fields = ['id', 'name', 'commissionable_amount', 'is_active', 'slug', 'college_name', 'pipeline_id', 'pipeline_name'] + CATALOG_FIELDS
+        fields = ['id', 'name', 'commissionable_amount', 'is_active', 'slug', 'college_name', 'pipeline_id', 'pipeline_name',
+                  'university_name', 'fee_items'] + CATALOG_FIELDS
         read_only_fields = ['slug']
 
     def _can(self, code):
@@ -56,7 +67,7 @@ class CourseSerializer(serializers.ModelSerializer):
         if not self._can('incentives.configure'):
             data.pop('commissionable_amount', None)
         if not self._can('catalog.manage'):
-            for field in CATALOG_FIELDS + ['pipeline']:
+            for field in CATALOG_FIELDS + ['pipeline', 'fee_items']:
                 data.pop(field, None)
         chosen = data.get('pipeline')
         if chosen is not None and not chosen.is_active and getattr(self.instance, 'pipeline_id', None) != chosen.id:
@@ -68,7 +79,43 @@ class CourseSerializer(serializers.ModelSerializer):
         for name in ('fee_total', 'registration_fee'):
             if data.get(name) is not None and data[name] < 0:
                 raise serializers.ValidationError({name: 'The fee cannot be negative.'})
+        self._validate_fee_table(data)
         return data
+
+    def _validate_fee_table(self, data):
+        """With a fee table, the total fee is its total. The typed total only counts for a course without one."""
+        years = data.get('duration_years', getattr(self.instance, 'duration_years', None))
+        if years is not None and not 0 < years <= 10:
+            raise serializers.ValidationError({'duration_years': 'Enter the duration in years, e.g. 4 or 1.5.'})
+        rows = data.get('fee_items')
+        if rows is None:
+            rows = [{'name': f.name, 'amounts': f.amounts, 'optional': f.optional}
+                    for f in self.instance.fee_items.all()] if self.instance else []
+        periods = fee_table.period_count(years, data.get('fee_period', getattr(self.instance, 'fee_period', 'year')))
+        rows = fee_table.clean_rows(rows, periods)
+        if rows:
+            data['fee_total'] = fee_table.totals(rows, periods)[1]
+        if 'fee_items' in data or (rows and self.instance):
+            data['fee_items'] = rows
+
+    def _save_rows(self, course, rows):
+        if rows is not None:
+            course.fee_items.all().delete()
+            CourseFee.objects.bulk_create([CourseFee(course=course, order=n, **row) for n, row in enumerate(rows)])
+        return course
+
+    @transaction.atomic
+    def create(self, validated_data):
+        rows = validated_data.pop('fee_items', None)
+        return self._save_rows(super().create(validated_data), rows)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        rows = validated_data.pop('fee_items', None)
+        course = self._save_rows(super().update(instance, validated_data), rows)
+        if rows is not None:
+            getattr(course, '_prefetched_objects_cache', {}).pop('fee_items', None)
+        return course
 
 
 def parse_faqs(text):
@@ -97,6 +144,7 @@ def course_guide(course, request):
         'eligibility': course.eligibility, 'class_mode': course.class_mode, 'timings': course.timings,
         'sales_pitch': course.sales_pitch, 'outcomes': [l.strip() for l in course.career_outcomes.splitlines() if l.strip()],
         'faqs': parse_faqs(course.faqs), 'brochures': brochures,
+        'university': course.university.name if course.university_id else None, 'fee_table': fee_table.table(course),
         'next_batch': {'label': intake.label, 'start_date': intake.start_date} if intake else None,
     }
     text = course.whatsapp_text.strip()
@@ -104,6 +152,7 @@ def course_guide(course, request):
         fee = f"Fee: Rs {course.fee_total:,.0f}." if course.fee_total is not None else ''
         text = '\n'.join(x for x in [
             course.name + (f' at {college.name}' if college else ''), course.sales_pitch,
+            f'University: {course.university.name}.' if course.university_id else '',
             f'Duration: {course.duration}.' if course.duration else '', fee,
             f'Eligibility: {course.eligibility}' if course.eligibility else '',
             f'Next batch starts {intake.start_date:%d %b %Y}.' if intake else ''] if x)
@@ -120,7 +169,7 @@ class CourseViewSet(viewsets.ModelViewSet):
                 'update': _write, 'partial_update': _write, 'destroy': _write, 'archive': 'catalog.manage', 'guide': 'leads.view'}
 
     def get_queryset(self):
-        queryset = Course.objects.select_related('college')
+        queryset = Course.objects.select_related('college', 'university', 'pipeline').prefetch_related('fee_items')
         if not has_perm(self.request.user, 'incentives.configure') and not has_perm(self.request.user, 'catalog.manage'):
             queryset = queryset.filter(is_active=True)
         return queryset

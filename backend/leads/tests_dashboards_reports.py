@@ -390,6 +390,7 @@ class LostAndProofThroughEveryDoorTests(DashBase):
 # Routes that are open on purpose (no login). Everything else must refuse anonymous callers.
 PUBLIC = {'public-application', 'token_obtain_pair', 'token_refresh', 'token_blacklist', 'sheet-import', 'document-download', 'public-colleges', 'public-college',
           'public-courses', 'public-course', 'public-compare', 'public-cities', 'public-brochure', 'public-sitemap',
+          'public-universities', 'public-college-image',
           'public-inquiry'}
 # Staff routes any signed-in staff member may open without a special permission (lists the UI needs everywhere).
 OPEN_TO_SIGNED_IN_STAFF = {
@@ -542,6 +543,8 @@ MATRIX = [
     ('GET',  '/api/incentives/ledger/',              'A', 'D', 'D', 'D', 'A', 'D', 'D'),
     ('GET',  '/api/colleges/',                       'A', 'D', 'D', 'D', 'D', 'D', 'D'),
     ('POST', '/api/brochures/',                      'A', 'D', 'D', 'D', 'D', 'D', 'D'),
+    ('GET',  '/api/universities/',                   'A', 'D', 'D', 'D', 'D', 'D', 'D'),
+    ('POST', '/api/college-images/',                 'A', 'D', 'D', 'D', 'D', 'D', 'D'),
     ('GET',  '/api/dashboard/overview/',             'A', 'A', 'A', 'A', 'A', 'A', 'D'),
     ('GET',  '/api/reports/funnel/',                 'A', 'A', 'A', 'D', 'D', 'A', 'D'),
     ('GET',  '/api/reports/sources/',                'A', 'A', 'A', 'D', 'D', 'A', 'D'),

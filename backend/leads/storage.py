@@ -108,3 +108,42 @@ class CloudinaryPrivateStorage(Storage):
 
     def url(self, name):
         return ''  # private on purpose: files are served only through the CRM's signed download links
+
+
+class CloudinaryPublicImageStorage(CloudinaryPrivateStorage):
+    """College photos only. Unlike everything else these are public, so the website loads them straight from
+    Cloudinary's own servers. Never use this for documents."""
+
+    def _image_id(self, name):
+        return posixpath.splitext(self._public_id(name))[0]
+
+    def _save(self, name, content):
+        cloudinary = _sdk()
+        content.seek(0)
+        try:
+            cloudinary.uploader.upload(
+                io.BytesIO(content.read()), public_id=self._image_id(name), resource_type='image', type='upload',
+                overwrite=False, use_filename=False, unique_filename=False, timeout=TIMEOUT_SECONDS,
+            )
+        except Exception as error:
+            log.warning('Cloudinary upload failed for %s: %s', name, error)
+            raise OSError(f'Could not store the image on Cloudinary: {error}') from error
+        return name
+
+    def delete(self, name):
+        try:
+            _sdk().uploader.destroy(self._image_id(name), resource_type='image', type='upload', invalidate=True)
+        except Exception as error:  # noqa: BLE001 - best effort, like the private storage
+            log.warning('Cloudinary could not delete %s: %s', name, error)
+
+    def url(self, name):
+        url, _ = _sdk().utils.cloudinary_url(self._image_id(name), format='webp', resource_type='image', type='upload', secure=True)
+        return url
+
+
+def public_image_storage():
+    """Cloudinary's public images when the CRM keeps its files there, else the same storage as everything else."""
+    from django.core.files.storage import default_storage
+    if settings.STORAGES['default']['BACKEND'] == 'leads.storage.CloudinaryPrivateStorage':
+        return CloudinaryPublicImageStorage()
+    return default_storage

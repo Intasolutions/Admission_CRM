@@ -631,6 +631,7 @@ class InternalTask(models.Model):
 
 from .models_integrations import IntegrationSetting
 from .models_messaging import MessageLog, MessagingSettings  # noqa: E402,F401
+from .models_catalog import CollegeImage, CourseFee, University  # noqa: E402,F401
 from .models_fees import Admission, Batch, FeePayment  # noqa: E402,F401
 from .models_sales import CallList, CallListItem, LeadApplication, SalesTarget  # noqa: E402,F401
 
@@ -703,6 +704,13 @@ class College(models.Model):
     description = models.TextField(blank=True, default='')
     accreditation = models.CharField(max_length=255, blank=True, default='')
     website = models.URLField(blank=True, default='')
+    address = models.TextField(blank=True, default='', max_length=500)
+    map_link = models.URLField(blank=True, default='', max_length=500)
+    established_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    facilities = models.TextField(blank=True, default='', max_length=2000)       # one per line
+    hostel_details = models.TextField(blank=True, default='', max_length=2000)
+    contact_person = models.CharField(max_length=100, blank=True, default='')    # staff only, never public
+    contact_phone = models.CharField(max_length=30, blank=True, default='')      # staff only, never public
     status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -734,6 +742,9 @@ class Course(models.Model):
     duration = models.CharField(max_length=100, blank=True, default='')
     fee_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     fee_structure = models.TextField(blank=True, default='')
+    university = models.ForeignKey('University', on_delete=models.PROTECT, null=True, blank=True, related_name='courses')
+    duration_years = models.DecimalField(max_digits=3, decimal_places=1, null=True, blank=True)
+    fee_period = models.CharField(max_length=10, choices=[('year', 'Per year'), ('semester', 'Per semester')], default='year')
     status = models.CharField(max_length=10, choices=PUBLISH_CHOICES, default='draft', db_index=True)
     # Website inquiries about this course start in this pipeline (empty = the default pipeline)
     pipeline = models.ForeignKey('Pipeline', on_delete=models.SET_NULL, null=True, blank=True, related_name='courses')

@@ -3,19 +3,21 @@
 import re
 
 from django.conf import settings
+from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from rest_framework import serializers
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from . import messaging, pipeline_fields, pipelines
-from .models import Brochure, College, Course, Lead, LeadAuditLog, LeadCustomFieldValue
+from . import fee_table, messaging, pipeline_fields, pipelines
+from .models import Brochure, College, CollegeImage, Course, Lead, LeadAuditLog, LeadCustomFieldValue, University
+from .views_catalog import PREVIEW_SALT, image_path
 from .utils_phone import InvalidPhone, normalize_phone
 
 PUBLIC = dict(authentication_classes=[], permission_classes=[AllowAny])
@@ -29,7 +31,8 @@ def public_colleges():
 
 def public_courses():
     """A course is public only while it AND its college are active."""
-    return Course.objects.filter(status='active', college__status='active').select_related('college')
+    return (Course.objects.filter(status='active', college__status='active')
+            .select_related('college', 'university').prefetch_related('college__images'))
 
 
 def public_brochures():
@@ -49,9 +52,18 @@ def brochure_row(b):
     return {'id': b.id, 'title': b.title, 'url': f'/api/public/brochures/{b.id}/download/'}
 
 
+def image_url(college, kind):
+    found = [i for i in college.images.all() if i.kind == kind]
+    return image_path(found[-1]) if found else None
+
+
 def college_brief(c):
     return {'id': c.id, 'slug': c.slug, 'name': c.name, 'city': c.city, 'state': c.state, 'country': c.country,
-            'accreditation': c.accreditation}
+            'accreditation': c.accreditation, 'logo': image_url(c, 'logo'), 'cover': image_url(c, 'cover')}
+
+
+def university_brief(u):
+    return {'id': u.id, 'name': u.name, 'short_name': u.short_name}
 
 
 def college_row(c, with_detail=False):
@@ -60,6 +72,11 @@ def college_row(c, with_detail=False):
         courses = public_courses().filter(college=c)
         row.update({
             'description': c.description, 'website': c.website,
+            # contact_person and contact_phone are staff only and are deliberately not listed here
+            'address': c.address, 'map_link': c.map_link, 'established_year': c.established_year,
+            'facilities': [line.strip() for line in c.facilities.splitlines() if line.strip()],
+            'hostel_details': c.hostel_details,
+            'images': [{'url': image_path(i), 'caption': i.caption} for i in c.images.all() if i.kind == 'gallery'],
             'courses': [course_row(x) for x in courses],
             'brochures': [brochure_row(b) for b in public_brochures().filter(college=c, course__isnull=True)],
         })
@@ -69,10 +86,12 @@ def college_row(c, with_detail=False):
 def course_row(c, with_detail=False):
     row = {'id': c.id, 'slug': c.slug, 'name': c.name, 'duration': c.duration,
            'fee_total': None if c.fee_total is None else f'{c.fee_total:.2f}',
-           'college': college_brief(c.college) if c.college_id else None}
+           'college': college_brief(c.college) if c.college_id else None,
+           'university': university_brief(c.university) if c.university_id else None}
     if with_detail:
         row.update({
             'description': c.description, 'eligibility': c.eligibility, 'fee_structure': c.fee_structure,
+            'fee_table': fee_table.table(c),
             'intakes': [{'label': i.label, 'start_date': i.start_date, 'application_deadline': i.application_deadline}
                         for i in c.intakes.all()],
             'brochures': [brochure_row(b) for b in public_brochures().filter(course=c)],
@@ -86,7 +105,7 @@ def course_row(c, with_detail=False):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def colleges(request):
-    queryset = public_colleges().annotate(
+    queryset = public_colleges().prefetch_related('images').annotate(
         public_course_count=Count('courses', filter=Q(courses__status='active'), distinct=True))
     city = (request.query_params.get('city') or '').strip()
     q = (request.query_params.get('q') or '').strip()
@@ -122,6 +141,9 @@ def courses(request):
     city = (params.get('city') or '').strip()
     if city:
         queryset = queryset.filter(college__city__iexact=city)
+    university = (params.get('university') or '').strip()
+    if university.isdigit():
+        queryset = queryset.filter(university_id=int(university))
     for key, lookup in (('min_fee', 'fee_total__gte'), ('max_fee', 'fee_total__lte')):
         value = params.get(key)
         if value:
@@ -158,6 +180,42 @@ def compare(request):
 def cities(request):
     names = sorted({c for c in public_colleges().values_list('city', flat=True) if c})
     return _cacheable(Response(names))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def universities(request):
+    """Only universities that have a course on the website."""
+    ids = public_courses().values_list('university_id', flat=True)
+    return _cacheable(Response([university_brief(u) for u in University.objects.filter(id__in=ids)]))
+
+
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def college_image(request, pk):
+    """A photo of a published college (or any college, with the staff screen's signed preview link)."""
+    image = CollegeImage.objects.select_related('college').filter(pk=pk).first()
+    if image is None:
+        raise Http404
+    if image.college.status != 'active':
+        try:
+            allowed = signing.loads(request.query_params.get('preview') or '', salt=PREVIEW_SALT, max_age=86400) == image.id
+        except signing.BadSignature:
+            allowed = False
+        if not allowed:
+            raise Http404
+    address = image.image.storage.url(image.image.name) if hasattr(image.image.storage, '_image_id') else ''
+    if address:
+        return HttpResponseRedirect(address)
+    try:
+        response = FileResponse(image.image.open('rb'), content_type='image/webp')
+    except (FileNotFoundError, ValueError):
+        raise Http404
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Cache-Control'] = 'public, max-age=86400'
+    return response
 
 
 @api_view(['GET'])
