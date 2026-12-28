@@ -1,46 +1,53 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { publicApi, rupees } from '../../api/public';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ArrowRight, Search } from 'lucide-react';
+import { publicApi } from '../../api/public';
 import { useCompare, useLoad, usePageMeta } from './usePublic';
-import { CardSkeletons, Monogram, Reveal } from './motion';
+import { CourseCard, PageHead, Skeletons } from './ui';
+import { plural } from './kit';
 
 const SiteCourses = () => {
   usePageMeta('Courses', 'Search courses, filter by city and fees, and compare up to four.');
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get('q') || '');
-  const [city, setCity] = useState('');
+  const [city, setCity] = useState(params.get('city') || '');
   const [maxFee, setMaxFee] = useState('');
-  const { slugs, toggle, full } = useCompare();
+  const compare = useCompare();
+  const { slugs } = compare;
   const { data: cities } = useLoad(() => publicApi.cities(), []);
   const { loading, error, data } = useLoad(() => publicApi.courses({ q, city, max_fee: maxFee }), [q, city, maxFee]);
   return (
     <>
-      <h1>Courses</h1>
-      <div className="site-filters">
-        <input aria-label="Search courses" placeholder="Search courses" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select aria-label="City" value={city} onChange={(e) => setCity(e.target.value)}>
-          <option value="">All cities</option>
-          {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
-        </select>
-        <input aria-label="Maximum fee" type="number" min="0" placeholder="Max fee (₹)" value={maxFee} onChange={(e) => setMaxFee(e.target.value)} />
-        {slugs.length > 1 && <Link className="site-btn" to="/site/compare">Compare {slugs.length} courses</Link>}
+      <PageHead eyebrow="Catalog" title="Courses" text="Search, filter by city and fee, and compare up to four side by side." />
+      <div className="wrap">
+        <div className="filters">
+          <label className="field grow"><Search size={18} aria-hidden="true" />
+            <input aria-label="Search courses" placeholder="Search courses" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+          <select aria-label="City" value={city} onChange={(e) => setCity(e.target.value)}>
+            <option value="">All cities</option>
+            {(cities || []).map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <input aria-label="Maximum fee" type="number" min="0" placeholder="Max fee (₹)" value={maxFee} onChange={(e) => setMaxFee(e.target.value)} />
+        </div>
+        {error && <p className="error" role="alert">Could not load courses. Please try again.</p>}
+        {!loading && !error && data.length === 0 && <p className="empty">No courses match your search.</p>}
+        {data && data.length > 0 && <p className="count" role="status">{plural(data.length, 'course')}</p>}
+        <div className="cards section-end">
+          {loading && !data && <Skeletons count={6} />}
+          {(data || []).map((c, i) => <CourseCard key={c.id} course={c} index={i} compare={compare} />)}
+        </div>
       </div>
-      {error && <p className="site-error" role="alert">Could not load courses. Please try again.</p>}
-      {!loading && !error && data.length === 0 && <p>No courses match your search.</p>}
-      <div className="site-grid">
-        {loading && !data && <CardSkeletons count={6} />}
-        {(data || []).map((c, i) => (
-          <Reveal as="article" key={c.id} index={i} className="site-card link">
-            <Monogram name={c.name} />
-            <h3><Link to={`/site/courses/${c.slug}`}>{c.name}</Link></h3>
-            <p className="site-muted">{c.college?.name}{c.college?.city ? `, ${c.college.city}` : ''}</p>
-            <p>{c.duration && `${c.duration} · `}<strong>{rupees(c.fee_total)}</strong></p>
-            <label className="site-muted">
-              <input type="checkbox" checked={slugs.includes(c.slug)} disabled={!slugs.includes(c.slug) && full} onChange={() => toggle(c.slug)} /> Compare
-            </label>
-          </Reveal>
-        ))}
-      </div>
+
+      <AnimatePresence>
+        {slugs.length > 0 && (
+          <motion.div className="tray" initial={{ y: 100, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 100, opacity: 0 }} transition={{ type: 'spring', stiffness: 220, damping: 24 }}>
+            <span>{plural(slugs.length, 'course')} picked{slugs.length === 1 ? ', pick one more' : ''}</span>
+            {slugs.length > 1 && <Link className="btn" to="/site/compare">Compare {slugs.length} courses <ArrowRight size={18} aria-hidden="true" /></Link>}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 };

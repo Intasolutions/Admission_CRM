@@ -91,7 +91,7 @@ const InquiryForm = ({ courseSlug = '', collegeSlug = '', questions = [] }) => {
       ))}
       <label>Your question (optional)<textarea rows={3} value={form.message} onChange={set('message')} /></label>
       {errors.form && <span className="site-error" role="alert">{errors.form}</span>}
-      <button className="site-btn" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Request a call back'}</button>
+      <button className="btn" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Request a call back'}</button>
     </form>
   );
 };

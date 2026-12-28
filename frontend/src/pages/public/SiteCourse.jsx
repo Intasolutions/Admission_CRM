@@ -1,8 +1,10 @@
 import React from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { ArrowDown, Check, Download, Plus } from 'lucide-react';
 import { publicApi, rupees } from '../../api/public';
 import InquiryForm from './InquiryForm';
 import { useCompare, useLoad, usePageMeta } from './usePublic';
+import { PageHead, Reveal } from './ui';
 
 const fmt = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
@@ -11,35 +13,49 @@ const SiteCourse = () => {
   const { slugs, toggle, full } = useCompare();
   const { loading, error, data } = useLoad(() => publicApi.course(slug), [slug]);
   usePageMeta(data ? `${data.name} at ${data.college?.name}` : 'Course', data?.description || (data ? `${data.name}: fees, eligibility and intakes.` : ''));
-  if (loading) return <p role="status">Loading…</p>;
-  if (error === 'notfound') return <><h1>Course not found</h1><p>This course is not available. <Link to="/site/courses">See all courses</Link>.</p></>;
-  if (error) return <p className="site-error" role="alert">Could not load this course. Please try again.</p>;
+  if (loading) return <p role="status" className="wrap page-wait">Loading…</p>;
+  if (error === 'notfound') return <PageHead title="Course not found"><p className="lead">This course is not available. <Link to="/site/courses">See all courses</Link>.</p></PageHead>;
+  if (error) return <p className="wrap page-wait error" role="alert">Could not load this course. Please try again.</p>;
+  const chosen = slugs.includes(data.slug);
+  const sections = [['About the course', data.description], ['Eligibility', data.eligibility], ['Fee structure', data.fee_structure]].filter(([, text]) => text);
   return (
     <>
-      <h1>{data.name}</h1>
-      {data.college && <p className="site-muted"><Link to={`/site/colleges/${data.college.slug}`}>{data.college.name}</Link>{data.college.city ? `, ${data.college.city}` : ''}</p>}
-      <div className="site-grid" style={{ marginBottom: 16 }}>
-        <div className="site-card"><div className="site-muted">Total fee</div><strong style={{ fontSize: 22 }}>{rupees(data.fee_total)}</strong></div>
-        <div className="site-card"><div className="site-muted">Duration</div><strong>{data.duration || '—'}</strong></div>
+      <PageHead eyebrow="Course" title={data.name}>
+        {data.college && <p className="lead"><Link to={`/site/colleges/${data.college.slug}`}>{data.college.name}</Link>{data.college.city ? `, ${data.college.city}` : ''}</p>}
+      </PageHead>
+      <div className="wrap course-layout">
+        <aside className="summary">
+          <small>Total fee</small>
+          <strong className="big">{rupees(data.fee_total)}</strong>
+          <small>Duration</small>
+          <strong>{data.duration || '—'}</strong>
+          <a className="btn jump" href="#ask">Ask about it <ArrowDown size={18} aria-hidden="true" /></a>
+          <button type="button" className="btn ghost" onClick={() => toggle(data.slug)} disabled={!chosen && full}>
+            {chosen ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />} {chosen ? 'Remove from comparison' : 'Add to comparison'}
+          </button>
+          {data.brochures.map((b) => <a key={b.id} className="btn ghost" href={publicApi.brochureUrl(b.url)}><Download size={18} aria-hidden="true" /> Download brochure: {b.title}</a>)}
+        </aside>
+        <div>
+          {sections.map(([title, text]) => (
+            <Reveal as="section" key={title} className="block"><h2>{title}</h2><p>{text}</p></Reveal>
+          ))}
+          {data.intakes.length > 0 && (
+            <Reveal as="section" className="block">
+              <h2>Intakes</h2>
+              <div className="table-wrap"><table><thead><tr><th>Intake</th><th>Starts</th><th>Apply by</th></tr></thead>
+                <tbody>{data.intakes.map((i) => <tr key={i.label}><td>{i.label}</td><td>{fmt(i.start_date)}</td><td>{fmt(i.application_deadline)}</td></tr>)}</tbody></table></div>
+            </Reveal>
+          )}
+          <Reveal as="section" className="ask single" id="ask">
+            <div><h2>Ask about this course</h2><p>Leave your number and a counselor will call you back.</p></div>
+            <InquiryForm courseSlug={data.slug} questions={data.inquiry_questions || []} />
+          </Reveal>
+        </div>
       </div>
-      {data.description && <><h2>About the course</h2><p>{data.description}</p></>}
-      {data.eligibility && <><h2>Eligibility</h2><p>{data.eligibility}</p></>}
-      {data.fee_structure && <><h2>Fee structure</h2><p style={{ whiteSpace: 'pre-wrap' }}>{data.fee_structure}</p></>}
-      {data.intakes.length > 0 && (
-        <>
-          <h2>Intakes</h2>
-          <div className="site-table-wrap"><table><thead><tr><th>Intake</th><th>Starts</th><th>Apply by</th></tr></thead>
-            <tbody>{data.intakes.map((i) => <tr key={i.label}><td>{i.label}</td><td>{fmt(i.start_date)}</td><td>{fmt(i.application_deadline)}</td></tr>)}</tbody></table></div>
-        </>
-      )}
-      <p style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {data.brochures.map((b) => <a key={b.id} className="site-btn secondary" href={publicApi.brochureUrl(b.url)}>Download brochure: {b.title}</a>)}
-        <button type="button" className="site-btn secondary" onClick={() => toggle(data.slug)} disabled={!slugs.includes(data.slug) && full}>
-          {slugs.includes(data.slug) ? 'Remove from comparison' : 'Add to comparison'}
-        </button>
-      </p>
-      <h2 style={{ marginTop: 32 }}>Ask about this course</h2>
-      <InquiryForm courseSlug={data.slug} questions={data.inquiry_questions || []} />
+      <div className="ask-bar">
+        <strong>{rupees(data.fee_total)}</strong>
+        <a className="btn" href="#ask">Ask a counselor</a>
+      </div>
     </>
   );
 };
