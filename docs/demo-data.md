@@ -269,6 +269,13 @@ Course amounts: B.Sc Nursing 60,000; MBA 45,000; BBA 25,000; B.Tech 55,000. Spli
 
 The demo calls carry direction, answered or not, and talk time. Open a lead whose history says "Called the student. Interested, asked for the fee structure." to see "Outgoing · Answered · 4 min" on the web and the **Answered** and **Talk time** tiles in the phone app. In the app, **Recent calls** on My Day lists them. The demo calls are dated on earlier days, so the "today" numbers start at zero until you log a call.
 
+## Manager tools, course guide, application form and admissions
+
+- **Call lists** (web, or the phone app): "Ring the new enquiries" for `rahul.sales`
+- **Reports > Counsellors** (Admin or Manager): the leaderboard; `rahul.sales` and `priya.sales` have an admissions target
+- One student is **admitted** with a first payment and an overdue balance: see **Finance > Student fee balances**, then open the lead for the receipt
+- Another lead of a course with a guide has an **application form link** waiting to be filled in
+
 ## Limits to know about
 
 - Follow-up times are relative to the moment the data was built. "Due today" items become overdue as the hours pass: run `npm run db:reset` for a fresh set.

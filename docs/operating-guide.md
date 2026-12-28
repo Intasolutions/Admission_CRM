@@ -65,3 +65,13 @@ What each role may open is decided by Admin in **Settings → Roles & Permission
 - A lost lead disappears from everyone except Admin (and people Admin gave the right to).
 - Paid money is permanent.
 - Partners and students can only reach their own page.
+
+## Calling work, applications and admissions
+
+- **Call lists** (Admin, Manager): Call lists > name it, choose the person and which leads, Make list. A logged call ticks the lead off.
+- **Counsellors** (Reports): a month of the team and of each person. Admin sets the admissions target there.
+- **Course guide** (Admin): Colleges, Courses and Website > edit a course. The guide fields are for staff only. Batches are added on the same form.
+- **Application form**: on the lead page, Make a link and send it. The student can send it once; staff can fill it in from the phone app.
+- **Admit student** (Paperwork, Manager, Admin): on the lead page. It records batch, fee, payment and receipt and gives the admission number. It does **not** move the stage: keep doing that with proof as before. Only a Manager or Admin can change the fee. Wrong payments are cancelled with a reason, never deleted.
+- **Fee balances**: Finance page, or Me > Fee balances in the phone app.
+- **Call recording**: tell callers they are recorded. See `mobile/README.md`.

@@ -136,8 +136,8 @@ test.describe('Reports', () => {
   test('each role sees only the reports it may open', async ({ browser }) => {
     test.slow();   // signs in as every role through the real login screen
     const expected = {
-      admin: ['Team & campaigns', 'Funnel', 'Lead sources', 'Lost reasons', 'Payouts', 'Proof completeness'],
-      manager: ['Team & campaigns', 'Funnel', 'Lead sources', 'Lost reasons', 'Proof completeness'],
+      admin: ['Team & campaigns', 'Counsellors', 'Funnel', 'Lead sources', 'Lost reasons', 'Payouts', 'Proof completeness'],
+      manager: ['Team & campaigns', 'Counsellors', 'Funnel', 'Lead sources', 'Lost reasons', 'Proof completeness'],
       sales1: ['Team & campaigns', 'Funnel', 'Lead sources'],
       mkt: ['Team & campaigns', 'Funnel', 'Lead sources'],
       fin: ['Payouts'],

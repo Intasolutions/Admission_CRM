@@ -651,6 +651,26 @@ class DemoDataTests(TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(seed_demo_data.run())
 
+    def test_the_manager_tools_demo_is_there_and_can_be_added_to_an_older_database(self):
+        from .models import Admission, CallList, FeePayment, LeadApplication
+        self.assertEqual((CallList.objects.count(), Admission.objects.count(), LeadApplication.objects.count()), (1, 1, 1))
+        rows = login('admin').get('/api/admissions/?overdue=1').json()
+        self.assertEqual(len(rows), 1)
+        CallList.objects.all().delete()
+        LeadApplication.objects.all().delete()
+        FeePayment.objects.all().delete()
+        Admission.objects.all().delete()
+        from .models import Batch, SalesTarget
+        Batch.objects.all().delete()
+        SalesTarget.objects.filter(kind='admissions').delete()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(seed_demo_data.run())
+        self.assertIn('admission demo part is added', out.getvalue())
+        self.assertEqual((CallList.objects.count(), Admission.objects.count()), (1, 1))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(seed_demo_data.run())
+
     @staticmethod
     def _remove_phase10():
         """Turn the seeded database back into one that has the older demo data and Short Diploma, but not the Phase 10 part."""

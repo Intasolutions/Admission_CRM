@@ -42,7 +42,7 @@ from django.utils import timezone  # noqa: E402
 from rest_framework.test import APIClient  # noqa: E402
 
 from leads.models import (  # noqa: E402
-    Activity, Brochure, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
+    Activity, Brochure, CallList, CallRecord, Campaign, College, Course, CourseIntake, CustomField, InternalTask, Lead,
     LeadAuditLog, LeadCustomFieldValue, LeadDocument, LeadHandoff, LeadStage, LostReason, Pipeline, Reminder, Role,
     SplitRule, UserProfile, Workflow, WorkflowLog, IncentiveAccrual, IncentiveAllocation,
     IncentiveEntry, LibraryStage, SalesTarget,
@@ -1335,12 +1335,56 @@ def call_details_demo():
     return changed
 
 
+def a_series_demo():
+    """Something to see for the manager tools, course guide, application form and admissions. Set through the API as Admin.
+    Only leads of the default pipeline are used, so the other demo parts stay independent."""
+    leads = list(Lead.objects.filter(pipeline__is_default=True, course__isnull=False, course__fee_total__isnull=False)
+                 .exclude(stage__kind__in=['lost', 'next_intake', 'domestic']).order_by('id')[:2])
+    for who, value in (('rahul.sales', 4), ('priya.sales', 3)):
+        call('admin', 'post', 'sales-targets/', {'user': uid(who), 'kind': 'admissions', 'period': 'month', 'value': value}, expect=(201,))
+    call('admin', 'post', 'call-lists/', {'name': 'Ring the new enquiries', 'assigned_to': uid('rahul.sales'), 'pick': 'all_open',
+                                         'limit': 8, 'note': 'Start with anyone who asked about hostel.'}, expect=(201,))
+    for number, lead in enumerate(leads):
+        course = lead.course_id
+        call('admin', 'patch', f'courses/{course}/', {
+            'sales_pitch': 'A practical course with placement support from the first year.', 'class_mode': 'Classroom',
+            'timings': 'Monday to Friday, 9 am to 3 pm', 'registration_fee': '5000',
+            'career_outcomes': 'Junior analyst\nOperations executive\nHigher studies',
+            'faqs': 'Is there a hostel?\nYes, separate hostels near the campus.\n\nCan the fee be paid in parts?\nYes, ask the office.',
+            'application_questions': '*Preferred batch timing\nDo you need a hostel?'})
+        if number == 0:
+            batch = call('admin', 'post', 'batches/', {'course': course, 'name': 'June morning batch', 'timing': '9 am', 'mentor': 'Meera',
+                                                      'capacity': 40}, expect=(201,))
+            call('admin', 'post', f'leads/{lead.id}/admission/', {
+                'batch': batch['id'], 'academic_note': 'Prefers mornings.', 'balance_due_date': (timezone.localdate() - timedelta(days=5)).isoformat(),
+                'payment': {'amount': '10000', 'mode': 'upi', 'reference': 'DEMO-UPI-1'}}, expect=(201,))
+        else:
+            call('admin', 'post', f'leads/{lead.id}/application/', {})
+
+
+def add_a_series_to_existing_data():
+    """An older demo database has none of this: add it, in a savepoint. Keyed on any call list, so a second run adds nothing."""
+    if CallList.objects.exists() or not User.objects.filter(username='rahul.sales').exists():
+        return False
+    print('Adding the call list, course guide, application form and admission to the demo data already in this database...')
+    prepare()
+    try:
+        with transaction.atomic():
+            a_series_demo()
+    except Exception as error:  # noqa: BLE001 - the older demo data must survive; the message says what happened
+        print(f'Could not add them ({error!r}). The existing demo data was not changed.')
+        return False
+    print('The manager tools and admission demo part is added.')
+    return True
+
+
 def add_to_existing_data():
     """The older demo data is already here: add whichever newer parts are missing, one after the other."""
     added = add_short_diploma_to_existing_data()
     added = add_phase10_to_existing_data() or added
     added = add_phase11_to_existing_data() or added
     added = add_sales_targets_to_existing_data() or added
+    added = add_a_series_to_existing_data() or added
     if call_details_demo():
         print('Added call details (answered, talk time) to the demo calls.')
         added = True
@@ -1387,6 +1431,7 @@ def run():
     phase11_demo()               # last: links every demo stage to the Stage library, then adds / changes library stages
     sales_targets_demo()
     call_details_demo()
+    a_series_demo()
     price_leads()
     custom_values(fields, intake['bulk'] + sales['contact'] + sales['counseling'] + sales['selected'])
     spread_history()
