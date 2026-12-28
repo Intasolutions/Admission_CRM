@@ -86,6 +86,8 @@ def check_passwords(environ=os.environ):
         checks.append(('DEMO_PASSWORD', environ['DEMO_PASSWORD']))
     if (environ.get('SEED_ADMIN_USERNAME') or '').strip() and environ.get('SEED_ADMIN_PASSWORD'):
         checks.append(('SEED_ADMIN_PASSWORD', environ['SEED_ADMIN_PASSWORD']))
+    if environ.get('SIMPLE_LOGINS_PASSWORD'):
+        checks.append(('SIMPLE_LOGINS_PASSWORD', environ['SIMPLE_LOGINS_PASSWORD']))
     problems = []
     for name, value in checks:
         try:
@@ -133,6 +135,45 @@ def ensure_admin(environ=os.environ):
     return True
 
 
+# Demo logins -> position names (used only when SIMPLE_LOGINS_PASSWORD is set)
+SIMPLE_NAMES = {
+    'meera.manager': 'manager', 'rahul.sales': 'sales', 'priya.sales': 'sales2', 'arjun.sales': 'sales3', 'tara.sales': 'sales4',
+    'sneha.paperwork': 'paperwork', 'vikram.paperwork': 'paperwork2', 'farhan.finance': 'finance', 'kavya.marketer': 'marketer',
+    'nikhil.marketer': 'marketer2', 'abhilash.partner': 'partner', 'sunita.partner': 'partner2',
+}
+
+
+def simple_logins(environ=os.environ):
+    """With SIMPLE_LOGINS_PASSWORD set, rename the demo logins to position names and give them (and `admin`) that password.
+
+    It acts only while demo logins still have their old names, so a later deploy changes nothing and a password
+    changed in the app stays. Runs after the demo step, which needs the old names.
+    """
+    password = environ.get('SIMPLE_LOGINS_PASSWORD') or ''
+    if not password:
+        return []
+    pairs = [(User.objects.filter(username=old).first(), new) for old, new in SIMPLE_NAMES.items()]
+    pairs = [(user, new) for user, new in pairs if user and not User.objects.filter(username__iexact=new).exists()]
+    if not pairs:
+        print('Simple logins: nothing left to rename.')
+        return []
+    if not User.objects.filter(username='student').exists():
+        student = User.objects.filter(profile__role__key='student', is_active=True).order_by('username').last()
+        if student:
+            pairs.append((student, 'student'))
+    admin = User.objects.filter(username='admin').first()
+    if admin:
+        pairs.append((admin, 'admin'))
+    with transaction.atomic():
+        for user, new in pairs:
+            user.username = new
+            user.set_password(password)
+            user.save()
+    names = [new for _, new in pairs]
+    print(f"Simple logins: {', '.join(names)}")
+    return names
+
+
 def main():
     check_hosted_settings()
     check_passwords()
@@ -140,6 +181,7 @@ def main():
     if os.environ.get('SEED_DEMO_DATA', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
         seed()
         ensure_admin()      # after seed(): on an empty database `admin` must be created first
+        simple_logins()
         return
     # The demo seeder drives the real API inside this process over plain http, so the
     # "redirect http to https" rule (meant for the public site) must not answer it.
@@ -150,6 +192,7 @@ def main():
     ensure_admin()
     with transaction.atomic():
         seed_demo_data.run()
+    simple_logins()
 
 
 if __name__ == '__main__':
